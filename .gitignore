@@ -1,0 +1,11 @@
+# 설치하면 생기는 폴더 (npm install로 다시 만들 수 있음)
+node_modules/
+
+# 플레이어 기록 · 랭크 (개인 정보라서 올리지 않음)
+data/
+
+# 스페셜 코드 (공개되면 안 됨)
+special-codes.json
+
+# 맥이 만드는 파일
+.DS_Store

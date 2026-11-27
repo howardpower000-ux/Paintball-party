@@ -1,0 +1,17 @@
+{
+  "name": "paintball-party",
+  "version": "1.0.0",
+  "description": "같은 와이파이에서 폰으로 QR 찍고 들어오는 1인칭 페인트볼 파티 게임",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "qrcode-generator": "^2.0.4",
+    "three": "^0.170.0",
+    "ws": "^8.23.0"
+  }
+}

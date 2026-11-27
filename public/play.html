@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#14151c">
+<title>Paintball Party</title>
+<style>
+  :root {
+    --bg: #14151c; --panel: #1f212c; --line: #323546; --text: #f4f2ea; --dim: #9a9cae;
+    --me: #ff3d8b;
+    --font: ui-rounded, "SF Pro Rounded", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--text); font-family: var(--font);
+    overflow: hidden; overscroll-behavior: none; touch-action: manipulation;
+    -webkit-user-select: none; user-select: none;
+  }
+  .splat { position: fixed; border-radius: 58% 42% 63% 37% / 45% 58% 42% 55%; opacity: .16; pointer-events: none; }
+  .s1 { width: 70vmin; height: 64vmin; background: #ff3d8b; top: -22vmin; right: -24vmin; transform: rotate(18deg); }
+  .s2 { width: 60vmin; height: 56vmin; background: #2f8bff; bottom: -22vmin; left: -22vmin; transform: rotate(-30deg); }
+  .s3 { width: 26vmin; height: 24vmin; background: #ffc21a; bottom: 16vmin; right: -9vmin; transform: rotate(50deg); }
+
+  main {
+    position: relative; height: 100%; height: 100dvh; display: flex; flex-direction: column;
+    align-items: center; gap: 22px; overflow-y: auto;
+    padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right))
+             max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+  }
+  .screen { display: none; width: 100%; max-width: 420px; flex-direction: column; align-items: center; gap: 20px; text-align: center; }
+  .screen.on { display: flex; margin: auto 0; }
+
+  h1 { margin: 0; font-size: clamp(34px, 11vw, 52px); line-height: .92; font-weight: 900; font-style: italic; letter-spacing: -.02em; }
+  h1 span { display: block; color: #ff3d8b; }
+  .sub { margin: 0; color: var(--dim); font-size: 16px; }
+
+  form { width: 100%; display: flex; flex-direction: column; gap: 12px; }
+  input {
+    width: 100%; height: 60px; border-radius: 18px; border: 2px solid var(--line); background: var(--panel);
+    color: var(--text); font: 700 22px var(--font); text-align: center; outline: none;
+    -webkit-user-select: text; user-select: text;
+  }
+  input:focus { border-color: #ff3d8b; }
+  input::placeholder { color: #6c6f84; font-weight: 600; }
+  button {
+    height: 60px; border: 0; border-radius: 18px; background: #ff3d8b; color: #fff;
+    font: 900 21px var(--font); box-shadow: 0 6px 0 #b31f5a; cursor: pointer;
+  }
+  button:active { transform: translateY(4px); box-shadow: 0 2px 0 #b31f5a; }
+  button:disabled { background: #3a3d50; box-shadow: 0 6px 0 #26283a; color: #7d8096; }
+  .link { background: none; box-shadow: none; height: auto; padding: 10px 14px; color: var(--dim); font: 600 15px var(--font); text-decoration: underline; text-underline-offset: 4px; }
+  .link:active { transform: none; box-shadow: none; }
+  .msg { min-height: 22px; margin: 0; color: #ffc21a; font-size: 15px; font-weight: 600; }
+
+  .badge {
+    width: 150px; height: 140px; background: var(--me);
+    border-radius: 58% 42% 63% 37% / 45% 58% 42% 55%;
+    display: grid; place-items: center; font-size: 62px; font-weight: 900; color: #14151c;
+    animation: wobble 5s ease-in-out infinite;
+  }
+  @keyframes wobble {
+    0%, 100% { border-radius: 58% 42% 63% 37% / 45% 58% 42% 55%; transform: rotate(-4deg); }
+    50% { border-radius: 44% 56% 40% 60% / 58% 42% 58% 42%; transform: rotate(4deg); }
+  }
+  .myname { margin: 0; font-size: 32px; font-weight: 900; word-break: break-all; }
+  .dots::after { content: ''; animation: dots 1.5s steps(4, end) infinite; }
+  @keyframes dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
+
+  .rec { width: 100%; padding: 14px 16px; border-radius: 18px; background: var(--panel); display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .rec-top { display: flex; align-items: baseline; gap: 10px; }
+  .rec-top .tier { font-size: 24px; font-weight: 900; }
+  .rec-top span { font-size: 18px; font-weight: 800; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .rec-stats { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 14px; font-size: 14px; font-weight: 700; color: var(--dim); }
+  .rec-stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+  .rec .link { padding: 2px 8px; font-size: 14px; }
+  .skins { width: 100%; display: flex; flex-direction: column; gap: 6px; align-items: center; margin-top: 4px; }
+  .skins small { font-size: 13px; font-weight: 800; color: var(--dim); }
+  .skins small span { font-weight: 600; opacity: .8; }
+  .skin-row { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+  .skin-row button { height: 34px; padding: 0 11px; border-radius: 11px; font-size: 13px; font-weight: 900; box-shadow: none; background: #2a2d3c; color: var(--text); border: 2px solid transparent; }
+  .skin-row button:active { transform: none; box-shadow: none; }
+  .skin-row button.on { border-color: var(--text); }
+  .skin-row button.lock { opacity: .35; }
+  .skin-row button i { font-style: normal; margin-right: 4px; }
+  .skin-next { margin: 0; font-size: 12px; color: var(--dim); }
+  .special { display: flex; gap: 6px; width: auto; flex-direction: row; justify-content: center; }
+  .special input { width: 150px; height: 36px; font-size: 14px; border-radius: 11px; letter-spacing: .08em; }
+  .special button { height: 36px; padding: 0 14px; font-size: 14px; border-radius: 11px; box-shadow: none; background: #3a3d50; }
+  .spmsg { margin: -8px 0 0; min-height: 18px; font-size: 13px; font-weight: 700; color: #ffc21a; }
+  .rec-code { display: flex; flex-direction: column; gap: 4px; }
+  .rec-code[hidden] { display: none; }
+  .rec-code b { font-size: 28px; letter-spacing: .14em; font-variant-numeric: tabular-nums; -webkit-user-select: text; user-select: text; }
+  .rec-code small { font-size: 12px; color: var(--dim); }
+  .chip .tr { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 900; }
+  .chip .tr svg { display: block; }
+  .rec-emb { line-height: 0; margin-top: 2px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+  .chip { display: flex; align-items: center; gap: 7px; padding: 7px 13px 7px 9px; background: var(--panel); border-radius: 999px; font-size: 15px; font-weight: 700; }
+  .chip i { width: 14px; height: 14px; border-radius: 50%; }
+  .chip.off { opacity: .4; }
+
+  #net {
+    position: fixed; top: 0; left: 0; right: 0; padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+    background: #ffc21a; color: #14151c; font-weight: 800; font-size: 14px; text-align: center;
+    transform: translateY(-100%); transition: transform .2s;
+  }
+  #net.on { transform: none; }
+  @media (prefers-reduced-motion: reduce) { .badge { animation: none; } }
+</style>
+</head>
+<body>
+<div class="splat s1"></div><div class="splat s2"></div><div class="splat s3"></div>
+<div id="net">연결이 끊겼어요. 다시 연결하는 중…</div>
+
+<div id="game" hidden></div>
+
+<main>
+  <section class="screen" id="scr-join">
+    <h1>PAINTBALL<span>PARTY</span></h1>
+    <p class="sub" id="join-sub">닉네임을 정하고 참가하세요</p>
+    <form id="form" autocomplete="off">
+      <input id="name" type="text" maxlength="10" placeholder="닉네임 (최대 10자)" enterkeyhint="go" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <input id="code" type="text" maxlength="7" placeholder="개인 코드 (예: K7Q-2MX)" autocapitalize="characters" autocorrect="off" spellcheck="false" style="display:none;font-size:20px;letter-spacing:.12em">
+      <button id="go" type="submit">참가하기</button>
+    </form>
+    <p class="msg" id="msg"></p>
+    <button class="link" id="usecode" type="button">다른 기기에서 쓰던 코드로 들어가기</button>
+  </section>
+
+  <section class="screen" id="scr-wait">
+    <div class="badge" id="badge"></div>
+    <p class="myname" id="myname"></p>
+    <p class="sub" id="modeline"></p>
+    <p class="sub" id="opts" style="font-size:14px;margin-top:-12px"></p>
+    <button id="swap" type="button" style="display:none;height:46px;padding:0 22px;font-size:16px">팀 바꾸기</button>
+    <p class="sub"><span class="dots">시작을 기다리는 중</span></p>
+    <div class="rec" id="rec">
+      <div class="rec-emb" id="rec-emb"></div>
+      <div class="rec-top"><b class="tier" id="rec-tier"></b><span id="rec-r"></span></div>
+      <div class="rec-stats" id="rec-stats"></div>
+      <div class="skins"><small>총 스킨 <span>(나에게만 보여요)</span></small><div class="skin-row" id="skin-row"></div><p class="skin-next" id="skin-next"></p></div>
+      <button class="link" id="showcode" type="button">내 코드 보기</button>
+      <div class="rec-code" id="rec-code" hidden><b id="rec-codev"></b><small>다른 폰·컴퓨터에서 이 코드를 넣으면 기록이 이어져요. 남에게 알려 주지 마세요.</small></div>
+    </div>
+    <div class="chips" id="chips"></div>
+    <button class="link" id="sound" type="button"></button>
+    <form class="special" id="special" autocomplete="off"><input id="spcode" type="text" maxlength="16" placeholder="스페셜 코드" autocapitalize="characters" autocorrect="off" spellcheck="false"><button type="submit">입력</button></form>
+    <p class="spmsg" id="spmsg"></p>
+    <button class="link" id="rename" type="button">닉네임 바꾸기</button>
+  </section>
+
+  <section class="screen" id="scr-game">
+    <div class="badge" id="badge2"></div>
+    <p class="myname">게임 시작!</p>
+    <p class="sub" id="game-msg">맵을 불러오는 중…</p>
+  </section>
+
+  <section class="screen" id="scr-stop">
+    <h1>PAINTBALL<span>PARTY</span></h1>
+    <p class="sub" id="stop-text"></p>
+    <button id="reload" type="button" style="width:100%">다시 접속하기</button>
+  </section>
+</main>
+
+<script src="/sfx.js"></script>
+<script src="/emblems.js"></script>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var store = {
+    get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  };
+
+  // 같은 기기에서 여러 명을 흉내 낼 때: 주소 끝에 ?p=2, ?p=3 을 붙이면 다른 플레이어로 취급
+  var slot = (new URLSearchParams(location.search).get('p') || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 8);
+  var KEY_NAME = 'pp_key' + (slot ? '_' + slot : '');
+  var NICK_NAME = 'pp_name' + (slot ? '_' + slot : '');
+  var CODE_NAME = 'pp_code' + (slot ? '_' + slot : ''); // 개인 코드 (기록·랭크가 이 코드에 저장됨)
+  var TIER_COLOR = { '브론즈': '#d08b57', '실버': '#c9cfdb', '골드': '#ffc21a', '플래티넘': '#4fe0c8', '다이아': '#8fb4ff', '마스터': '#d29bff' };
+
+  function makeKey() {
+    var a = new Uint8Array(16);
+    if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(a);
+    else for (var i = 0; i < a.length; i++) a[i] = Math.floor(Math.random() * 256);
+    return Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+  }
+  var key = store.get(KEY_NAME);
+  if (!key || !/^[A-Za-z0-9_-]{8,64}$/.test(key)) { key = makeKey(); store.set(KEY_NAME, key); }
+
+  var me = null, snap = { phase: 'lobby', players: [], max: 6 };
+  var editing = false, stopped = false, ws = null, retry = 0, notice = '', codeMode = false;
+
+  // 3D 게임 화면 (game.js) — 참가하면 미리 불러 두고, 게임이 시작되면 켬
+  var game = null, gameLoading = null, gameOn = false, lastSpawn = null;
+  var api = {
+    send: function (m) { send(m); },
+    me: function () { return me; },
+    snap: function () { return snap; },
+    spawn: function () { return lastSpawn; }
+  };
+  function loadGame() {
+    if (!gameLoading) {
+      gameLoading = import('/game.js').then(function (mod) { game = mod; window.__game = mod; return mod; });
+      gameLoading.catch(function () {
+        gameLoading = null;
+        $('game-msg').textContent = '게임 화면을 불러오지 못했어요. 새로고침해 주세요.';
+      });
+    }
+    return gameLoading;
+  }
+  function syncGame() {
+    var want = !!me && !editing && !stopped && snap.phase !== 'lobby';
+    if (want && !gameOn) {
+      gameOn = true;
+      loadGame().then(function (mod) {
+        if (!gameOn) return;
+        return mod.start(api);
+      }).catch(function (err) {
+        gameOn = false;
+        $('game-msg').textContent = '이 기기에서는 3D 화면을 켤 수 없어요. (' + (err && err.message ? err.message : '오류') + ')';
+      });
+    } else if (!want && gameOn) {
+      gameOn = false;
+      if (game) game.stop();
+    }
+  }
+
+  var ERR = {
+    full: '방이 가득 찼어요 (최대 6명)',
+    in_game: '게임이 진행 중이에요. 끝나면 참가할 수 있어요',
+    bad_name: '닉네임을 입력해 주세요',
+    bad_key: '접속 정보가 올바르지 않아요. 새로고침해 주세요',
+    bad_code: '그런 코드가 없어요. 다시 확인해 주세요',
+    code_in_use: '이 코드로 이미 누가 들어와 있어요',
+    code_in_game: '게임 중에는 코드를 바꿀 수 없어요'
+  };
+
+  function show(id) {
+    ['scr-join', 'scr-wait', 'scr-game', 'scr-stop'].forEach(function (s) {
+      $(s).classList.toggle('on', s === id);
+    });
+  }
+
+  function render() {
+    syncGame();
+    if (stopped) return show('scr-stop');
+    if (!me || editing) {
+      var busy = !me && snap.phase !== 'lobby';
+      var full = !me && snap.players.length >= snap.max;
+      $('go').disabled = busy || full;
+      $('go').textContent = editing && me ? '바꾸기' : '참가하기';
+      $('join-sub').textContent = busy ? ERR.in_game : full ? ERR.full : '닉네임을 정하고 참가하세요';
+      $('msg').textContent = notice;
+      $('code').style.display = codeMode ? '' : 'none';
+      $('usecode').textContent = codeMode ? '코드 없이 들어가기' : '다른 기기에서 쓰던 코드로 들어가기';
+      return show('scr-join');
+    }
+    // 게임 중에는 대기실 화면이 가려져 있으니 다시 그리지 않음 (점수가 바뀔 때마다 그리면 폰이 잠깐씩 멈칫함)
+    if (gameOn && snap.phase === 'game') return;
+    var TEAM = { blue: '#2f8bff', red: '#ff4a4a' };
+    var mine = null;
+    snap.players.forEach(function (p) { if (p.id === me.id) mine = p; });
+    var teamish = snap.mode === 'team' || snap.mode === 'ctf';
+    var team = teamish && mine ? mine.team : null;
+    var colorOf = function (p) { return teamish && TEAM[p.team] ? TEAM[p.team] : p.color; };
+    document.documentElement.style.setProperty('--me', team ? TEAM[team] : me.color);
+    $('modeline').textContent = team ? (snap.mode === 'ctf' ? '깃발 뺏기 · ' : '팀전 · ') + (team === 'blue' ? '블루' : '레드') + ' 팀' : snap.mode === 'train' ? '훈련장' : '개인전'; 
+    if (snap.mapLabel) $('modeline').textContent += ' · ' + snap.mapLabel;
+    var st = snap.settings || {}, on = [];
+    if (teamish && st.rpg) on.push('RPG');
+    if (teamish && st.ff) on.push('팀킬');
+    on.unshift({ normal: '일반전', sniper: '저격전', mg: '머신건전', rpg: 'RPG전' }[snap.weapon || 'normal']);
+    if (st.shield) on.push('보호막');
+    if (st.invis) on.push('투명 물약');
+    $('opts').textContent = on.length ? '켜진 설정: ' + on.join(' · ') : '';
+    $('modeline').style.color = team ? TEAM[team] : '';
+    $('swap').style.display = team ? '' : 'none';
+    $('swap').style.background = team ? TEAM[team === 'blue' ? 'red' : 'blue'] : '';
+    $('swap').style.boxShadow = 'none';
+    $('swap').textContent = team ? (team === 'blue' ? '레드' : '블루') + ' 팀으로 바꾸기' : '';
+    var initial = Array.from(me.name)[0] || '?';
+    $('badge').textContent = initial;
+    $('badge2').textContent = initial;
+    $('myname').textContent = me.name;
+    var rec = me.rec;
+    $('rec').style.display = rec ? '' : 'none';
+    if (rec) {
+      $('rec-tier').textContent = rec.t;
+      if (window.tierSvg && $('rec-emb').getAttribute('data-t') !== rec.t) { $('rec-emb').innerHTML = tierSvg(rec.t, 104); $('rec-emb').setAttribute('data-t', rec.t); }
+      $('rec-tier').style.color = TIER_COLOR[rec.t] || 'var(--dim)';
+      $('rec-r').textContent = rec.placed ? rec.r + '점' : '배치 판 ' + (3 - rec.g) + '판 남음';
+      var kd = rec.d ? (rec.k / rec.d).toFixed(2) : String(rec.k);
+      var st = [['판', rec.g], ['승', rec.w], ['K/D', kd], ['헤드샷', rec.hs], ['MVP', rec.mvp], ['최다 킬', rec.best]];
+      var box = $('rec-stats'); box.textContent = '';
+      st.forEach(function (x) { var e = document.createElement('span'); e.appendChild(document.createTextNode(x[0] + ' ')); var b = document.createElement('b'); b.textContent = x[1]; e.appendChild(b); box.appendChild(e); });
+      $('rec-codev').textContent = rec.code;
+      // 총 스킨 고르기
+      var ALL = [['default', '기본'], ['브론즈', '브론즈'], ['실버', '실버'], ['골드', '골드'], ['플래티넘', '플래티넘'], ['다이아', '다이아'], ['마스터', '마스터']];
+      if ((rec.skins || []).indexOf('퀀텀') >= 0) ALL.push(['퀀텀', '퀀텀']);
+      var SCOL = { default: '#9a9cae', '퀀텀': '#3fd8ff' };
+      var row = $('skin-row'), sig = (rec.skins || []).join(',') + '|' + rec.skin;
+      if (row.getAttribute('data-sig') !== sig) {
+        row.setAttribute('data-sig', sig); row.textContent = '';
+        ALL.forEach(function (x) {
+          var have = (rec.skins || []).indexOf(x[0]) >= 0;
+          var b = document.createElement('button'); b.type = 'button';
+          b.className = (rec.skin === x[0] ? 'on' : '') + (have ? '' : ' lock');
+          if (!have) { var i = document.createElement('i'); i.textContent = '🔒'; b.appendChild(i); }
+          b.appendChild(document.createTextNode(x[1]));
+          b.style.color = SCOL[x[0]] || TIER_COLOR[x[0]] || '';
+          b.onclick = function () { if (have) send({ t: 'skin', s: x[0] }); else { $('skin-next').textContent = x[1] + ' 등급에 오르면 열려요'; } };
+          row.appendChild(b);
+        });
+        $('skin-next').textContent = rec.next ? '다음 스킨: ' + rec.next + ' 등급 달성 시' + (rec.placed ? '' : ' (배치 3판 후 등급이 정해져요)') : '모든 등급 스킨을 열었어요!';
+      }
+    }
+    var chips = $('chips');
+    chips.textContent = '';
+    snap.players.forEach(function (p) {
+      var c = document.createElement('div');
+      c.className = 'chip' + (p.connected ? '' : ' off');
+      var dot = document.createElement('i');
+      dot.style.background = colorOf(p);
+      c.appendChild(dot);
+      c.appendChild(document.createTextNode(p.name + (p.id === me.id ? ' (나)' : '')));
+      if (p.rk && p.rk.placed) { var t = document.createElement('span'); t.className = 'tr'; if (window.tierSvg) t.innerHTML = tierSvg(p.rk.t, 20); var tt = document.createElement('span'); tt.textContent = p.rk.t; t.appendChild(tt); t.style.color = TIER_COLOR[p.rk.t] || ''; c.appendChild(t); }
+      chips.appendChild(c);
+    });
+    show(snap.phase === 'lobby' ? 'scr-wait' : 'scr-game');
+  }
+
+  function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
+
+  function connect() {
+    if (stopped) return;
+    ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+    ws.onopen = function () {
+      retry = 0;
+      $('net').classList.remove('on');
+      send({ t: 'hello', key: key });
+    };
+    ws.onmessage = function (ev) {
+      var m;
+      try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.t === 'spawn') { lastSpawn = m; }
+      if (m.t === 'w' || m.t === 'spawn' || m.t === 'shot' || m.t === 'fall' || m.t === 'item' || m.t === 'fire' || m.t === 'flag' || m.t === 'pong') { if (game) game.onMessage(m); return; }
+      if (m.t === 'you') {
+        if (m.id) {
+          me = m; editing = false; notice = ''; codeMode = false; $('code').value = ''; loadGame();
+          if (m.rec && m.rec.code) store.set(CODE_NAME, m.rec.code);
+        }
+        else {
+          me = null;
+          if (m.reason === 'kicked') notice = '방에서 내보내졌어요';
+        }
+      } else if (m.t === 'special') {
+        $('spmsg').textContent = m.ok ? '🎉 ' + m.skin + ' 스킨이 열렸어요! 바로 장착했어요' : '맞지 않는 코드예요';
+        $('spmsg').style.color = m.ok ? '#3fd8ff' : '#ffc21a';
+        if (m.ok) { $('spcode').value = ''; if (window.SFX) SFX.play('fanfare'); }
+      } else if (m.t === 'state') {
+        snap = m;
+      } else if (m.t === 'error') {
+        if (m.code === 'replaced') {
+          stopped = true;
+          $('stop-text').textContent = '다른 창에서 같은 플레이어로 접속했어요.';
+        } else {
+          notice = ERR[m.code] || '문제가 생겼어요. 다시 시도해 주세요';
+        }
+      }
+      render();
+      if (game && m.t === 'state') game.onMessage(m);
+    };
+    ws.onclose = function () {
+      if (stopped) return;
+      $('net').classList.add('on');
+      retry = Math.min(retry + 1, 5);
+      setTimeout(connect, 400 * retry);
+    };
+    ws.onerror = function () { try { ws.close(); } catch (e) {} };
+  }
+
+  $('form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var name = $('name').value.trim();
+    if (!name) { notice = ERR.bad_name; return render(); }
+    notice = '';
+    store.set(NICK_NAME, name);
+    $('name').blur();
+    if (window.SFX) SFX.unlock();
+    var typed = codeMode ? $('code').value.trim() : '';
+    if (codeMode && !typed) { notice = '코드를 입력해 주세요'; return render(); }
+    send(typed ? { t: 'join', key: key, name: name, code: typed, claim: true } : { t: 'join', key: key, name: name, code: store.get(CODE_NAME) || undefined });
+  });
+  $('special').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var c = $('spcode').value.trim();
+    if (!c) return;
+    $('spcode').blur();
+    send({ t: 'special', code: c });
+  });
+  $('usecode').addEventListener('click', function () { codeMode = !codeMode; notice = ''; render(); if (codeMode) $('code').focus(); });
+  $('showcode').addEventListener('click', function () { var h = $('rec-code').hidden; $('rec-code').hidden = !h; $('showcode').textContent = h ? '내 코드 숨기기' : '내 코드 보기'; });
+  $('rename').addEventListener('click', function () {
+    editing = true; notice = '';
+    $('name').value = me ? me.name : '';
+    render();
+    $('name').focus();
+  });
+  $('reload').addEventListener('click', function () { location.reload(); });
+  $('swap').addEventListener('click', function () { send({ t: 'team' }); });
+  function soundLabel() { $('sound').textContent = window.SFX && SFX.isMuted() ? '🔇 소리 꺼짐 (눌러서 켜기)' : '🔊 소리 켜짐 (눌러서 끄기)'; }
+  $('sound').addEventListener('click', function () { if (!window.SFX) return; SFX.unlock(); SFX.setMuted(!SFX.isMuted()); soundLabel(); if (!SFX.isMuted()) SFX.play('pickup'); });
+  soundLabel();
+  document.addEventListener('pointerdown', function () { if (window.SFX) SFX.unlock(); });
+
+  $('name').value = store.get(NICK_NAME) || '';
+  render();
+  connect();
+})();
+</script>
+</body>
+</html>
