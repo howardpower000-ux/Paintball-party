@@ -68,6 +68,21 @@
   .dots::after { content: ''; animation: dots 1.5s steps(4, end) infinite; }
   @keyframes dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
 
+  .solo { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  #solo-open { height: 52px; padding: 0 26px; font-size: 18px; border-radius: 16px; }
+  .solo-box { width: 100%; padding: 14px; border-radius: 18px; background: var(--panel); display: flex; flex-direction: column; gap: 10px; }
+  .solo-box[hidden] { display: none; }
+  .srow { display: flex; align-items: center; gap: 10px; }
+  .srow > span { width: 52px; flex: none; font-size: 13px; font-weight: 800; color: var(--dim); }
+  .sopts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .sopts button { height: 34px; padding: 0 11px; border-radius: 11px; font-size: 13px; font-weight: 900; box-shadow: none; background: #2a2d3c; color: var(--text); border: 2px solid transparent; }
+  .sopts button:active { transform: none; box-shadow: none; }
+  .sopts button.on { border-color: var(--text); background: #3a3d50; }
+  .sopts b { min-width: 24px; text-align: center; font-size: 18px; }
+  .sopts small { font-size: 12px; color: var(--dim); font-weight: 700; margin-left: 4px; }
+  #solo-go { height: 50px; font-size: 18px; border-radius: 14px; }
+  .snote { margin: 0; font-size: 12px; color: var(--dim); text-align: center; }
+  .snote[hidden] { display: none; }
   .rec { width: 100%; padding: 14px 16px; border-radius: 18px; background: var(--panel); display: flex; flex-direction: column; align-items: center; gap: 8px; }
   .rec-top { display: flex; align-items: baseline; gap: 10px; }
   .rec-top .tier { font-size: 24px; font-weight: 900; }
@@ -136,6 +151,19 @@
     <p class="sub" id="opts" style="font-size:14px;margin-top:-12px"></p>
     <button id="swap" type="button" style="display:none;height:46px;padding:0 22px;font-size:16px">팀 바꾸기</button>
     <p class="sub"><span class="dots">시작을 기다리는 중</span></p>
+    <div class="solo" id="solo">
+      <button id="solo-open" type="button">🤖 혼자 하기</button>
+      <div class="solo-box" id="solo-box" hidden>
+        <div class="srow"><span>모드</span><div class="sopts" id="so-mode"></div></div>
+        <div class="srow"><span>맵</span><div class="sopts" id="so-map"></div></div>
+        <div class="srow"><span>전투</span><div class="sopts" id="so-weapon"></div></div>
+        <div class="srow"><span>난이도</span><div class="sopts" id="so-level"></div></div>
+        <div class="srow"><span>봇</span><div class="sopts"><button type="button" id="so-minus">−</button><b id="so-n">3</b><button type="button" id="so-plus">+</button><small id="so-teams"></small></div></div>
+        <button id="solo-go" type="button">시작!</button>
+        <p class="snote">봇과 하는 판은 랭크가 바뀌지 않아요</p>
+      </div>
+      <p class="snote" id="solo-busy" hidden>다른 사람이 들어와 있으면 메인 화면에서 시작해요</p>
+    </div>
     <div class="rec" id="rec">
       <div class="rec-emb" id="rec-emb"></div>
       <div class="rec-top"><b class="tier" id="rec-tier"></b><span id="rec-r"></span></div>
@@ -237,7 +265,8 @@
     bad_key: '접속 정보가 올바르지 않아요. 새로고침해 주세요',
     bad_code: '그런 코드가 없어요. 다시 확인해 주세요',
     code_in_use: '이 코드로 이미 누가 들어와 있어요',
-    code_in_game: '게임 중에는 코드를 바꿀 수 없어요'
+    code_in_game: '게임 중에는 코드를 바꿀 수 없어요',
+    solo_busy: '다른 사람이 들어와 있어서 혼자 하기를 할 수 없어요'
   };
 
   function show(id) {
@@ -319,6 +348,7 @@
         $('skin-next').textContent = rec.next ? '다음 스킨: ' + rec.next + ' 등급 달성 시' + (rec.placed ? '' : ' (배치 3판 후 등급이 정해져요)') : '모든 등급 스킨을 열었어요!';
       }
     }
+    renderSolo();
     var chips = $('chips');
     chips.textContent = '';
     snap.players.forEach(function (p) {
@@ -396,6 +426,46 @@
     if (codeMode && !typed) { notice = '코드를 입력해 주세요'; return render(); }
     send(typed ? { t: 'join', key: key, name: name, code: typed, claim: true } : { t: 'join', key: key, name: name, code: store.get(CODE_NAME) || undefined });
   });
+  // ---------- 혼자 하기 (봇과 바로 시작) ----------
+  var SOLO_NAME = 'pp_solo';
+  var soloCfg = (function () { try { return JSON.parse(store.get(SOLO_NAME) || '') || {}; } catch (e) { return {}; } })();
+  soloCfg = { mode: soloCfg.mode || 'ffa', map: soloCfg.map || null, weapon: soloCfg.weapon || 'normal', level: soloCfg.level || 'normal', n: soloCfg.n || 3 };
+  var soloOpen = false;
+  function soloSave() { store.set(SOLO_NAME, JSON.stringify(soloCfg)); }
+  function opts(box, list, cur, pick) {
+    box.textContent = '';
+    list.forEach(function (x) {
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = x[1];
+      if (x[0] === cur) b.className = 'on';
+      b.onclick = function () { pick(x[0]); soloSave(); renderSolo(); };
+      box.appendChild(b);
+    });
+  }
+  function renderSolo() {
+    if (!snap || !me) return;
+    var alone = snap.players.filter(function (p) { return !p.bot && p.connected; }).length === 1;
+    $('solo-open').hidden = !alone;
+    $('solo-busy').hidden = alone;
+    $('solo-box').hidden = !(alone && soloOpen);
+    if (!alone || !soloOpen) return;
+    var maps = (snap.maps || []).filter(function (m) { return m[soloCfg.mode]; });
+    if (!maps.some(function (m) { return m.id === soloCfg.map; })) soloCfg.map = maps.length ? maps[0].id : null;
+    opts($('so-mode'), [['ffa', '개인전'], ['team', '팀전'], ['ctf', '깃발 뺏기']], soloCfg.mode, function (v) { soloCfg.mode = v; });
+    opts($('so-map'), maps.map(function (m) { return [m.id, m.label]; }), soloCfg.map, function (v) { soloCfg.map = v; });
+    opts($('so-weapon'), [['normal', '일반'], ['sniper', '저격'], ['mg', '머신건'], ['rpg', 'RPG']], soloCfg.weapon, function (v) { soloCfg.weapon = v; });
+    opts($('so-level'), [['normal', '보통'], ['hard', '어려움'], ['hell', '지옥']], soloCfg.level, function (v) { soloCfg.level = v; });
+    $('so-n').textContent = soloCfg.n;
+    var mine = soloCfg.mode === 'ffa' ? '' : '나 포함 ' + Math.ceil((soloCfg.n + 1) / 2) + ' 대 ' + Math.floor((soloCfg.n + 1) / 2);
+    $('so-teams').textContent = mine;
+  }
+  $('solo-open').addEventListener('click', function () { soloOpen = !soloOpen; renderSolo(); });
+  $('so-minus').addEventListener('click', function () { soloCfg.n = Math.max(1, soloCfg.n - 1); soloSave(); renderSolo(); });
+  $('so-plus').addEventListener('click', function () { soloCfg.n = Math.min(5, soloCfg.n + 1); soloSave(); renderSolo(); });
+  $('solo-go').addEventListener('click', function () {
+    if (window.SFX) SFX.unlock();
+    send({ t: 'solo', mode: soloCfg.mode, map: soloCfg.map, weapon: soloCfg.weapon, level: soloCfg.level, n: soloCfg.n });
+  });
+
   $('special').addEventListener('submit', function (e) {
     e.preventDefault();
     var c = $('spcode').value.trim();

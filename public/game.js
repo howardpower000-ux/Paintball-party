@@ -141,6 +141,15 @@ const CSS = `
 #game .rank div small { font-size: 12px; font-weight: 700; opacity: .75; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #game .rkline { display: none; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 12px; background: rgba(255,255,255,.12); font-size: 16px; font-weight: 900; font-variant-numeric: tabular-nums; }
 #game .rkline.on { display: flex; }
+#game .botnote { font-size: 13px; font-weight: 800; opacity: .75; }
+#game .botnote:empty { display: none; }
+#game .solobtns { display: none; gap: 10px; margin-top: 6px; pointer-events: auto; }
+#game .solobtns.on { display: flex; }
+#game .solobtns button { height: 46px; padding: 0 22px; border: 0; border-radius: 14px; font: 900 17px ui-rounded, system-ui, sans-serif; background: #f4f2ea; color: #14151c; }
+#game .solobtns .tolobby { background: rgba(255,255,255,.18); color: #f4f2ea; }
+#game .quit { display: none; pointer-events: auto; right: calc(12px + env(safe-area-inset-right)); top: calc(62px + env(safe-area-inset-top)); height: 28px; padding: 0 12px; border: 0; border-radius: 9px; background: rgba(20,21,28,.55); color: #f4f2ea; font: 800 12px ui-rounded, system-ui, sans-serif; }
+#game .quit.on { display: block; }
+#game .quit.sure { background: #ff4a4a; }
 #game .rkline .emb { line-height: 0; }
 #game .promo { inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: rgba(12,13,20,.82); z-index: 5; pointer-events: none; }
 #game .promo.on { display: flex; animation: promoIn .35s ease-out; }
@@ -246,7 +255,8 @@ function buildDom() {
     '<div class="ui scope"></div>' +
     '<div class="lock"><b>클릭해서 시작</b><span>WASD 이동 · 마우스로 조준 · 클릭 발사' + '<br>저격전: 누르고 있으면 조준경, 떼면 발사 · Esc로 커서 풀기</span></div>' +
     '<div class="ui cover dead"><small>KILLCAM</small><h3></h3><p class="kc"></p><div class="big"></div></div>' +
-    '<div class="ui cover result"><h3>게임 종료</h3><p></p><div class="rkline"></div><div class="rank"></div></div>' +
+    '<div class="ui cover result"><h3>게임 종료</h3><p></p><div class="rkline"></div><div class="botnote"></div><div class="rank"></div><div class="solobtns"><button class="again">다시 하기</button><button class="tolobby">대기실로</button></div></div>' +
+    '<button class="ui quit">나가기</button>' +
     '<div class="ui promo"></div>';
   const q = (s) => root.querySelector(s);
   els = {
@@ -257,7 +267,7 @@ function buildDom() {
     lock: q('.lock'),
     hide: q('.hide'), bushv: q('.bushv'), brnote: q('.brnote'),
     teams: q('.teams'), tb: q('.tb'), tr: q('.tr'), fb: q('.fb'), fr: q('.fr'), siteText: q('.teams .st'), resultTitle: q('.result h3'),
-    result: q('.result'), resultSub: q('.result p'), rank: q('.rank'), rkline: q('.rkline'), promo: q('.promo'), ctfbar: q('.ctfbar'), cb: q('.ctfbar .cb'), cr: q('.ctfbar .cr'), cfb: q('.ctfbar .fs.fb'), cfr: q('.ctfbar .fs.fr'), cst: q('.ctfbar .cst'), carry: q('.carry'),
+    result: q('.result'), resultSub: q('.result p'), rank: q('.rank'), rkline: q('.rkline'), botnote: q('.botnote'), solobtns: q('.solobtns'), quit: q('.quit'), promo: q('.promo'), ctfbar: q('.ctfbar'), cb: q('.ctfbar .cb'), cr: q('.ctfbar .cr'), cfb: q('.ctfbar .fs.fb'), cfr: q('.ctfbar .fs.fr'), cst: q('.ctfbar .cst'), carry: q('.carry'),
   };
 }
 
@@ -1311,7 +1321,21 @@ function renderLock() {
   els.lock.style.display = PC && running && !ended && !locked ? 'flex' : 'none';
 }
 
+function bindSolo() {
+  const tap = (el, fn) => el.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); fn(); });
+  tap(els.solobtns.querySelector('.again'), () => api.send({ t: 'soloAgain' }));
+  tap(els.solobtns.querySelector('.tolobby'), () => api.send({ t: 'soloLobby' }));
+  let sureAt = 0;
+  tap(els.quit, () => { // 혼자 하기 중 나가기 (두 번 눌러야 나감)
+    const t = performance.now();
+    if (t - sureAt < 2500) { api.send({ t: 'soloLobby' }); els.quit.classList.remove('sure'); els.quit.textContent = '나가기'; return; }
+    sureAt = t; els.quit.classList.add('sure'); els.quit.textContent = '한 번 더 누르면 나가요';
+    setTimeout(() => { if (performance.now() - sureAt >= 2400) { els.quit.classList.remove('sure'); els.quit.textContent = '나가기'; } }, 2600);
+  });
+}
+
 function bindInput() {
+  bindSolo();
   const touchOnly = (fn) => (e) => { if (PC && e.pointerType === 'mouse') return; fn(e); };
   root.addEventListener('pointerdown', touchOnly((e) => { SFX.unlock(); onDown(e); }));
   root.addEventListener('pointermove', touchOnly(onMove));
@@ -2004,7 +2028,7 @@ function renderHp() {
 }
 
 function sortedPlayers() {
-  return api.snap().players.filter((p) => !p.bot).sort((a, b) => (b.score || 0) - (a.score || 0));
+  return api.snap().players.filter((p) => !p.bot || p.ai).sort((a, b) => (b.score || 0) - (a.score || 0)); // 훈련장 표적만 뺌
 }
 
 function renderTeams(ts, site) {
@@ -2078,6 +2102,9 @@ function renderResult() {
   }
   const mine = my && snap.players.find((p) => p.id === my.id);
   if (mine) els.resultSub.textContent += ' · 내 기록 ' + (mine.kills || 0) + '킬 ' + (mine.deaths || 0) + '데스';
+  const withBots = snap.players.some((p) => p.ai);
+  els.botnote.textContent = withBots ? '🤖 봇과 한 판이라 랭크는 바뀌지 않아요' : '';
+  els.solobtns.classList.toggle('on', !!snap.solo); // 혼자 하기: 폰에서 바로 다시 하거나 대기실로
   // 내 랭크 변화: "실버 1032 +32" (배치 중이면 "배치 1/3")
   const rk = mine && mine.rk;
   els.rkline.classList.toggle('on', !!(rk && rk.d != null));
@@ -2407,6 +2434,7 @@ export async function start(a) {
   if (siteGroup) siteGroup.visible = teamMode && !ctfMode;
   els.teams.classList.toggle('on', teamMode && !ctfMode);
   els.ctfbar.classList.toggle('on', ctfMode);
+  els.quit.classList.toggle('on', !!snap.solo);
   els.carry.classList.remove('on');
   setupFlags(snap);
   if (ctfMode) renderCtf(flagState, [snap.ctf.score ? snap.ctf.score.blue : 0, snap.ctf.score ? snap.ctf.score.red : 0], 0);

@@ -59,6 +59,14 @@
   .kick:hover { color: #fff; background: #3a3d50; }
 
   .modes { display: grid; grid-template-columns: 1fr 1fr 1.25fr 1fr auto auto; gap: 8px; }
+  .botbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .botbar .bl { font-weight: 900; font-size: 16px; }
+  .botbar button { height: 36px; min-width: 36px; padding: 0 12px; border-radius: 11px; border: 2px solid var(--line); background: var(--panel); color: var(--text); font: 900 15px var(--font); cursor: pointer; }
+  .botbar button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+  .botbar b { min-width: 22px; text-align: center; font-size: 18px; font-variant-numeric: tabular-nums; }
+  .botbar .sep { width: 8px; }
+  .botbar .bnote { font-size: 13px; color: var(--dim); font-weight: 700; }
+  .slot .aitag { font-size: 12px; font-weight: 900; color: var(--dim); padding: 2px 8px; border-radius: 8px; background: rgba(255,255,255,.08); }
   .shuffle { display: none; align-self: flex-end; height: 40px; padding: 0 16px; border-radius: 12px; border: 2px solid var(--line); background: var(--panel); color: var(--text); font: 900 16px var(--font); cursor: pointer; }
   .shuffle.on { display: block; }
   .shuffle:active { transform: translateY(2px); }
@@ -226,6 +234,13 @@
       <div class="opt" data-k="shield"><div class="tx"><b>보호막 아이템</b><span>체력보다 먼저 깎이는 보호막 50 · 30초마다 등장</span></div><button class="sw" aria-label="보호막 켜기"></button></div>
       <div class="opt" data-k="invis"><div class="tx"><b>투명 물약</b><span>2.5초 동안 적에게 안 보임 · 30초마다 등장</span></div><button class="sw" aria-label="투명 물약 켜기"></button></div>
     </div>
+    <div class="botbar" id="botbar">
+      <span class="bl">🤖 봇</span>
+      <button id="bot-minus" aria-label="봇 빼기">−</button><b id="bot-n">0</b><button id="bot-plus" aria-label="봇 추가">+</button>
+      <span class="sep"></span>
+      <button class="lv" data-lv="normal">보통</button><button class="lv" data-lv="hard">어려움</button><button class="lv" data-lv="hell">지옥</button>
+      <span class="bnote" id="bot-note"></span>
+    </div>
     <button class="shuffle" id="shuffle">🎲 팀 섞기</button>
     <div class="slots" id="slots"></div>
     <button class="start" id="start" disabled>플레이어를 기다리는 중</button>
@@ -315,6 +330,7 @@
         nm.textContent = p.name;
         el.appendChild(nm);
         if (p.rk) el.appendChild(tierTag(p.rk));
+        if (p.ai) { var at = document.createElement('span'); at.className = 'aitag'; at.textContent = 'AI · ' + ((snap.botLevels || {})[snap.botLevel] || ''); el.appendChild(at); }
         if (!p.connected) {
           var st = document.createElement('div');
           st.className = 'st';
@@ -362,6 +378,10 @@
     $('m-team').classList.toggle('on', snap.mode === 'team');
     $('m-ctf').classList.toggle('on', snap.mode === 'ctf');
     $('shuffle').classList.toggle('on', teamish() && snap.players.length >= 2);
+    var nBots = snap.players.filter(function (p) { return p.ai; }).length;
+    $('bot-n').textContent = nBots;
+    Array.prototype.forEach.call(document.querySelectorAll('#botbar .lv'), function (b) { b.classList.toggle('on', b.getAttribute('data-lv') === snap.botLevel); });
+    $('bot-note').textContent = snap.mode === 'train' ? '훈련장에서는 봇이 쉬어요' : nBots ? '봇이 있는 판은 랭크가 바뀌지 않아요' : '빈자리를 봇으로 채울 수 있어요';
     var st = snap.settings || {};
     var WTXT = { normal: '페인트볼 총', sniper: '저격총 한 방 · 누르면 조준경, 떼면 발사', mg: '머신건 50발 · 다 쓰면 2초 장전', rpg: 'RPG 5발 · 다 쓰면 2.5초 장전 · 직격 100, 폭발 80' }[snap.weapon || 'normal'];
     Array.prototype.forEach.call(document.querySelectorAll('#weapons button'), function (b) { b.classList.toggle('on', b.getAttribute('data-w') === (snap.weapon || 'normal')); });
@@ -487,7 +507,7 @@
 
   function fillBoard(box) {
     box.textContent = '';
-    var list = snap.players.filter(function (p) { return !p.bot; }).sort(function (a, b) { return (b.score || 0) - (a.score || 0); });
+    var list = snap.players.filter(function (p) { return !p.bot || p.ai; }).sort(function (a, b) { return (b.score || 0) - (a.score || 0); });
     list.forEach(function (p, i) {
       var row = document.createElement('div');
       row.className = 'brow' + (p.connected ? '' : ' off');
@@ -831,6 +851,9 @@
   $('m-ffa').onclick = function () { send({ t: 'mode', mode: 'ffa' }); };
   $('m-team').onclick = function () { send({ t: 'mode', mode: 'team' }); };
   $('m-ctf').onclick = function () { send({ t: 'mode', mode: 'ctf' }); };
+  $('bot-plus').onclick = function () { send({ t: 'bot', op: 'add' }); };
+  $('bot-minus').onclick = function () { send({ t: 'bot', op: 'remove' }); };
+  Array.prototype.forEach.call(document.querySelectorAll('#botbar .lv'), function (b) { b.onclick = function () { send({ t: 'bot', op: 'level', level: b.getAttribute('data-lv') }); }; });
   $('shuffle').onclick = function () { send({ t: 'shuffle' }); SFX.play('beep'); };
   $('m-train').onclick = function () { send({ t: 'mode', mode: 'train' }); };
   Array.prototype.forEach.call(document.querySelectorAll('#weapons button'), function (b) {

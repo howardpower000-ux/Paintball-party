@@ -172,7 +172,7 @@ function ctfTick(now) {
     }
     if (f.state === 'dropped' && now - f.dropAt >= FLAG_RETURN_MS) { returnFlag(f); flagEvent('return', t, null); broadcast(); continue; }
     for (const p of players.values()) {
-      if (p.bot || !p.connected || p.hp <= 0 || Math.hypot(p.x - f.x, p.z - f.z) >= FLAG_R) continue;
+      if (dummy(p) || p.benched || !p.connected || p.hp <= 0 || Math.hypot(p.x - f.x, p.z - f.z) >= FLAG_R) continue;
       if (p.team === t) { // 우리 깃발: 떨어져 있으면 되찾기
         if (f.state === 'dropped') { returnFlag(f); p.score += CTF_RETURN_POINTS; flagEvent('return', t, p); console.log(`  ${p.name} 깃발 되찾음`); broadcast(); break; }
       } else if (!carrying(p)) { // 상대 깃발: 들기
@@ -297,6 +297,7 @@ function sendRanks() { const data = JSON.stringify({ t: 'ranks', list: rankList(
 function rateGame() {
   const ppl = [...players.values()].filter((p) => !p.bot && p.connected && p.code && records[p.code]); // 끝까지 남은 사람만
   for (const p of players.values()) p.lastDelta = null;
+  if ([...players.values()].some((p) => p.ai)) return false; // 봇이 있는 판은 랭크·기록에 넣지 않음
   if (mode === 'train' || ppl.length < 2) return false;
   const exp = (ra, rb) => 1 / (1 + Math.pow(10, (rb - ra) / 400));
   const kOf = (rec) => (rec.g < PLACEMENT_GAMES ? K_PLACEMENT : K_NORMAL);
@@ -357,8 +358,9 @@ function snapshot() {
     max: MAX_PLAYERS,
     teamScore, target: TEAM_TARGET, winner, mvp, settings,
     ctf: ctf ? { score: ctf.score, kills: ctf.kills, target: CTF_TARGET, sec: CTF_SEC, bases: { blue: [ctf.flags.blue.bx, ctf.flags.blue.bz], red: [ctf.flags.red.bx, ctf.flags.red.bz] }, sudden: ctf.sudden } : { target: CTF_TARGET, sec: CTF_SEC },
-    players: [...players.values()].map((p) => ({
-      id: p.id, name: p.name, color: p.color, team: p.team, connected: p.connected, bot: !!p.bot,
+    solo, botLevel, botLevels: Object.fromEntries(Object.entries(BOT_LEVELS).map(([k, v]) => [k, v.label])),
+    players: [...players.values()].filter((p) => !(p.benched && phase !== 'lobby')).map((p) => ({
+      id: p.id, name: p.name, color: p.color, team: p.team, connected: p.connected, bot: !!p.bot, ai: p.ai ? 1 : 0,
       score: Math.round(p.score), kills: p.kills, deaths: p.deaths, rk: p.bot ? null : rankInfo(p),
     })),
   };
@@ -474,6 +476,7 @@ function onPlayerMessage(ws, m) {
       attach(ws, p);
     } else {
       if (phase !== 'lobby') return send(ws, { t: 'error', code: 'in_game' });
+      if (players.size >= MAX_PLAYERS && aiBots().length) players.delete(aiBots().pop().key); // 사람이 오면 봇 자리를 내줌
       if (players.size >= MAX_PLAYERS) return send(ws, { t: 'error', code: 'full' });
       p = { key: m.key, id: nextId++, name: uniqueName(name, m.key), color: freeColor(), team: smallerTeam(),
             ws: null, connected: false, dropTimer: null,
@@ -532,6 +535,7 @@ function onPlayerMessage(ws, m) {
     return send(ws, { t: 'you', id: p.id, name: p.name, color: p.color, rec: myRecord(p) });
   }
   if (m.t === 'ping') return send(ws, { t: 'pong', c: Number(m.c) || 0 }); // 지연 측정
+  if (m.t === 'solo' || m.t === 'soloAgain' || m.t === 'soloLobby') return onSolo(ws.player, m);
   if (m.t === 'fire') return onFire(ws.player, m);
   if (m.t === 'hit') return onHit(ws.player, m);
   if (m.t === 'boom') return onBoom(ws.player, m);
@@ -647,8 +651,8 @@ const BOT_HEAL_MS = 3000;    // 표적이 마지막으로 맞은 뒤 체력을 �
 const PAD_RESPAWN_MS = 4000; // 훈련장 아이템이 다시 생기는 시간
 let gameStartAt = 0, rpgNextAt = 0;
 
-function removeBots() {
-  for (const p of [...players.values()]) if (p.bot) players.delete(p.key);
+function removeBots() { // 훈련장 표적만 지움 (AI 봇은 대기실에 남음)
+  for (const p of [...players.values()]) if (dummy(p)) players.delete(p.key);
 }
 
 function addBots() {
@@ -662,6 +666,471 @@ function addBots() {
       hp: MAX_HP, shield: 0, invisUntil: 0, respawnAt: 0, safeUntil: 0, lastShot: 0, regenAt: 0, mag: 0, reloadUntil: 0, proj: new Map(),
     });
   });
+}
+
+// ======================= AI 봇 =======================
+// 서버가 직접 움직이는 상대. 사람과 같은 총·데미지·속도 규칙을 따르고, 벽 너머를 보거나 백발백중으로 쏘지 않음.
+// 난이도는 "사람 같은 실수"의 정도로 조절: 반응 시간, 조준 오차, 미리 보고 쏘기, 헤드샷, 피하기, 시야, 후퇴.
+const BOT_LEVELS = {
+  normal: { label: '보통', react: 650, sigma: 0.05, distK: 0.0011, lead: 0.45, head: 0.08, gap: 400, strafe: 0.35, fov: 100, hear: 16, retreat: 0, turn: 5, scope: 1500, keep: 0 },
+  hard: { label: '어려움', react: 380, sigma: 0.03, distK: 0.0007, lead: 0.8, head: 0.25, gap: 280, strafe: 0.75, fov: 125, hear: 26, retreat: 30, turn: 8, scope: 950, keep: 8 },
+  hell: { label: '지옥', react: 220, sigma: 0.017, distK: 0.00045, lead: 1.0, head: 0.5, gap: 215, strafe: 1.0, fov: 150, hear: 36, retreat: 40, turn: 12, scope: 650, keep: 9 },
+};
+const BOT_NAMES = ['번개', '도토리', '망고', '콩떡', '호떡', '감자', '치즈', '모찌', '쿠키', '두부', '라떼', '젤리', '만두', '누룽지'];
+const BOT_SPEED = 7.0;        // 사람과 같은 이동 속도 (m/s)
+const BOT_SIGHT = 55;         // 볼 수 있는 최대 거리 (m)
+const BOT_EYE = 1.55, BOT_CHEST = 1.0, BOT_HEADY = 1.45;
+const HIT_R_S = 0.5625, HIT_H_S = 1.75, HEAD_Y_S = 1.2; // 폰과 같은 피격 범위
+const SPEED_BASIC = 165, SPEED_MG = 132, SPEED_RPG = 55;
+let botLevel = 'normal';
+let solo = false;            // 폰에서 "혼자 하기"로 시작한 판
+let nav = null;              // 맵 길찾기 격자
+let botPid = 1;
+const dummy = (p) => !!p.bot && !p.ai; // 훈련장 표적
+const aiBots = () => [...players.values()].filter((p) => p.ai);
+const humans = () => [...players.values()].filter((p) => !p.bot);
+
+function addAiBot(team, lvl) {
+  if (players.size >= MAX_PLAYERS) return null;
+  const used = new Set([...players.values()].map((p) => p.name));
+  const name = '🤖 ' + (shuffled(BOT_NAMES).find((n) => !used.has('🤖 ' + n)) || '봇' + nextId);
+  const usedColors = new Set([...players.values()].map((p) => p.color));
+  const key = 'ai-' + nextId;
+  const p = {
+    key, id: nextId++, name, color: COLORS.find((c) => !usedColors.has(c)) || COLORS[nextId % COLORS.length],
+    team: team || smallerTeam(), bot: true, ai: true, ws: null, connected: true, dropTimer: null,
+    x: 0, z: 0, yaw: 0, pitch: 0, score: 0, kills: 0, deaths: 0,
+    hp: MAX_HP, shield: 0, invisUntil: 0, respawnAt: 0, safeUntil: 0, lastShot: 0, regenAt: 0, mag: 0, reloadUntil: 0, proj: new Map(),
+    b: null, lvl: BOT_LEVELS[lvl] ? lvl : null, // lvl: 테스트용 개별 난이도 (평소엔 전체 난이도를 따름)
+  };
+  players.set(key, p);
+  return p;
+}
+function removeAiBots() { for (const p of aiBots()) players.delete(p.key); }
+
+// ---------- 맵 기하: 시야·탄환이 막히는지 ----------
+function segBox(o, d, len, b) { // 선분(o + d*t, 0<=t<=len) 과 상자의 첫 교차 t (없으면 Infinity)
+  const lo = [b.x - b.sx / 2, b.y0 || 0, b.z - b.sz / 2], hi = [b.x + b.sx / 2, (b.y0 || 0) + b.h, b.z + b.sz / 2];
+  let t0 = 0, t1 = len;
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(d[i]) < 1e-9) { if (o[i] < lo[i] || o[i] > hi[i]) return Infinity; continue; }
+    let a = (lo[i] - o[i]) / d[i], c = (hi[i] - o[i]) / d[i];
+    if (a > c) [a, c] = [c, a];
+    t0 = Math.max(t0, a); t1 = Math.min(t1, c);
+    if (t0 > t1) return Infinity;
+  }
+  return t0;
+}
+function segCircle(o, d, len, cx, cz, r, yTop) { // 나무 기둥 같은 세로 원기둥
+  const fx = o[0] - cx, fz = o[2] - cz, a = d[0] * d[0] + d[2] * d[2];
+  if (a < 1e-9) return Infinity;
+  const bq = fx * d[0] + fz * d[2], c = fx * fx + fz * fz - r * r, disc = bq * bq - a * c;
+  if (disc < 0) return Infinity;
+  const t = (-bq - Math.sqrt(disc)) / a;
+  if (t < 0 || t > len) return Infinity;
+  return o[1] + d[1] * t <= yTop ? t : Infinity;
+}
+// 탄환이 처음 부딪히는 거리 (상자·나무·바깥 벽·바닥)
+function rayWorld(o, d, maxLen) {
+  let best = maxLen;
+  for (const b of MAP.boxes) { const t = segBox(o, d, best, b); if (t < best) best = t; }
+  for (const tr of MAP.trees || []) { const t = segCircle(o, d, best, tr.x, tr.z, 0.45, 4.5); if (t < best) best = t; }
+  const hw = MAP.w / 2, hd = MAP.d / 2;
+  for (const [i, lim] of [[0, hw], [0, -hw], [2, hd], [2, -hd]]) if (Math.abs(d[i]) > 1e-9) { const t = (lim - o[i]) / d[i]; if (t > 0 && t < best) best = t; }
+  if (d[1] < -1e-6) { const t = -o[1] / d[1]; if (t > 0 && t < best) best = t; }
+  return best;
+}
+// 눈으로 보이는지 (덤불도 시야를 가림)
+function canSee(ax, az, bx, bz, by) {
+  const o = [ax, BOT_EYE, az], dx = bx - ax, dy = by - BOT_EYE, dz = bz - az;
+  const len = Math.hypot(dx, dy, dz);
+  if (len < 0.01) return true;
+  const d = [dx / len, dy / len, dz / len];
+  if (rayWorld(o, d, len) < len - 0.3) return false;
+  for (const bu of MAP.bushes || []) {
+    const t = segCircle(o, d, len, bu.x, bu.z, bu.r * 0.85, 2.0);
+    if (t < len - 0.3 && Math.hypot(bx - bu.x, bz - bu.z) > bu.r * 0.85) return false; // 덤불 너머
+  }
+  return true;
+}
+function inBushS(x, z) { return (MAP.bushes || []).some((bu) => Math.hypot(x - bu.x, z - bu.z) < bu.r * 0.85); }
+
+// ---------- 길찾기 격자 (1m 칸) ----------
+function buildNav() {
+  const CELL = 1, W = Math.floor(MAP.w / CELL), D = Math.floor(MAP.d / CELL);
+  const ok = new Uint8Array(W * D);
+  const r = (MAP.playerR || 0.45) + 0.2;
+  const moving = (MAP.decks || []).filter((d) => d.kind === 'moving');
+  for (let j = 0; j < D; j++) for (let i = 0; i < W; i++) {
+    const x = -MAP.w / 2 + (i + 0.5) * CELL, z = -MAP.d / 2 + (j + 0.5) * CELL;
+    if (Math.abs(x) > MAP.w / 2 - r || Math.abs(z) > MAP.d / 2 - r) continue;
+    const onMoving = moving.some((d) => x >= d.x0 - 0.3 && x <= d.x1 + 0.3 && z >= d.z0 - 0.3 && z <= d.z1 + 0.3);
+    if (!onMoving && ![[0, 0], [0.35, 0], [-0.35, 0], [0, 0.35], [0, -0.35]].every(([a, c]) => onGround(x + a, z + c))) continue;
+    let blocked = false;
+    for (const b of MAP.boxes) {
+      if (b.y0 >= 2) continue;
+      if (x > b.x - b.sx / 2 - r && x < b.x + b.sx / 2 + r && z > b.z - b.sz / 2 - r && z < b.z + b.sz / 2 + r) { blocked = true; break; }
+    }
+    if (!blocked) for (const tr of MAP.trees || []) if (Math.hypot(x - tr.x, z - tr.z) < 0.5 + r) { blocked = true; break; }
+    if (!blocked) ok[j * W + i] = onMoving ? 2 : 1; // 2 = 접히는 다리 (펴져 있을 때만 지나감)
+  }
+  nav = { W, D, CELL, ok };
+}
+function cellOf(x, z) { return [Math.floor((x + MAP.w / 2) / nav.CELL), Math.floor((z + MAP.d / 2) / nav.CELL)]; }
+function cellPos(i, j) { return [-MAP.w / 2 + (i + 0.5) * nav.CELL, -MAP.d / 2 + (j + 0.5) * nav.CELL]; }
+function walk(i, j) { return i >= 0 && j >= 0 && i < nav.W && j < nav.D && nav.ok[j * nav.W + i] > 0; }
+function nearestWalk(i, j) {
+  if (walk(i, j)) return [i, j];
+  for (let r = 1; r < 8; r++) for (let a = -r; a <= r; a++) for (const [x, y] of [[i + a, j - r], [i + a, j + r], [i - r, j + a], [i + r, j + a]]) if (walk(x, y)) return [x, y];
+  return null;
+}
+let bridgeLeftMs = 0; // 움직이는 다리: 지금 상태가 바뀌기까지 남은 시간
+function walkableAt(x, z, fromX, fromZ) {
+  const [i, j] = cellOf(x, z);
+  if (!walk(i, j)) return false;
+  if (nav.ok[j * nav.W + i] === 2) { // 접히는 다리: 펴져 있고, 접히기까지 3초 넘게 남았을 때만 올라감 (이미 위에 있으면 내려가는 건 허용)
+    const [fi, fj] = fromX === undefined ? [-1, -1] : cellOf(fromX, fromZ);
+    const already = fi >= 0 && walk(fi, fj) && nav.ok[fj * nav.W + fi] === 2;
+    if (!bridgeOpen || (!already && bridgeLeftMs < 3000)) return false;
+    return true;
+  }
+  return onGround(x, z);
+}
+// 두 점 사이를 똑바로 걸어갈 수 있는지
+function straight(ax, az, bx, bz) {
+  const n = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.4);
+  for (let k = 1; k <= n; k++) { const t = k / n; if (!walkableAt(ax + (bx - ax) * t, az + (bz - az) * t)) return false; }
+  return true;
+}
+// A* (8방향, 모서리 끼어 지나가기 금지) → 꺾이는 점들
+function findPath(ax, az, bx, bz) {
+  const s = nearestWalk(...cellOf(ax, az)), g = nearestWalk(...cellOf(bx, bz));
+  if (!s || !g) return null;
+  const W = nav.W, N = W * nav.D, start = s[1] * W + s[0], goal = g[1] * W + g[0];
+  const gs = new Float32Array(N).fill(Infinity), from = new Int32Array(N).fill(-1), closed = new Uint8Array(N);
+  const heap = [];
+  const push = (f, idx) => { heap.push([f, idx]); let c = heap.length - 1; while (c > 0) { const pr = (c - 1) >> 1; if (heap[pr][0] <= heap[c][0]) break; [heap[pr], heap[c]] = [heap[c], heap[pr]]; c = pr; } };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let c = 0; for (;;) { const l = 2 * c + 1, r = l + 1; let m = c; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === c) break; [heap[m], heap[c]] = [heap[c], heap[m]]; c = m; } } return top; };
+  const avoidMoving = hasMovingBridge() && (!bridgeOpen || bridgeLeftMs < 4000); // 곧 접히거나 접혀 있으면 다른 길로
+  const h = (idx) => { const dx = Math.abs((idx % W) - g[0]), dz = Math.abs(Math.floor(idx / W) - g[1]); return Math.max(dx, dz) + 0.414 * Math.min(dx, dz); };
+  gs[start] = 0; push(h(start), start);
+  let steps = 0;
+  while (heap.length && steps++ < 20000) {
+    const [, cur] = pop();
+    if (closed[cur]) continue;
+    if (cur === goal) break;
+    closed[cur] = 1;
+    const ci = cur % W, cj = Math.floor(cur / W);
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+      if (!di && !dj) continue;
+      const ni = ci + di, nj = cj + dj;
+      if (!walk(ni, nj) || (avoidMoving && nav.ok[nj * W + ni] === 2)) continue;
+      if (di && dj && (!walk(ci + di, cj) || !walk(ci, cj + dj))) continue;
+      const nIdx = nj * W + ni, cost = gs[cur] + (di && dj ? 1.414 : 1);
+      if (cost < gs[nIdx]) { gs[nIdx] = cost; from[nIdx] = cur; push(cost + h(nIdx), nIdx); }
+    }
+  }
+  if (from[goal] === -1 && goal !== start) return null;
+  const cells = [];
+  for (let c = goal; c !== -1; c = from[c]) { cells.push(cellPos(c % W, Math.floor(c / W))); if (c === start) break; }
+  cells.reverse();
+  // 지름길로 다듬기: 똑바로 갈 수 있는 점은 건너뜀
+  const out = [];
+  let cx = ax, cz = az, k = 0;
+  while (k < cells.length) {
+    let far = k;
+    for (let m = cells.length - 1; m > k; m--) if (straight(cx, cz, cells[m][0], cells[m][1])) { far = m; break; }
+    out.push(cells[far]); cx = cells[far][0]; cz = cells[far][1]; k = far + 1;
+  }
+  return out;
+}
+function randomWalkPoint(cx, cz, rad) {
+  for (let t = 0; t < 30; t++) {
+    const a = Math.random() * Math.PI * 2, r = Math.random() * rad;
+    const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+    if (walkableAt(x, z)) return [x, z];
+  }
+  return [cx, cz];
+}
+
+// ---------- 감각: 보기·듣기 ----------
+const gauss = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+const angDiff = (a, b) => { let d = a - b; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
+const yawTo = (dx, dz) => Math.atan2(-dx, -dz); // 폰과 같은 방향 규칙 (앞 = (-sin, -cos))
+function botSees(p, t, L, now) {
+  if (!t.connected || t.hp <= 0 || t === p || !isEnemy(p, t) || t.benched) return false;
+  const dx = t.x - p.x, dz = t.z - p.z, dist = Math.hypot(dx, dz);
+  if (dist > BOT_SIGHT) return false;
+  if (t.invisUntil > now && dist > 5 && !carrying(t)) return false;            // 투명 물약
+  if (inBushS(t.x, t.z) && dist > 3.5 && now - (t.lastShot || 0) > 1500 && !carrying(t)) return false; // 덤불 속에 숨음
+  const aware = p.b.hurtBy === t.id && now - p.b.hurtAt < 3000;
+  if (!aware && dist > 4 && Math.abs(angDiff(yawTo(dx, dz), p.yaw)) > (L.fov * Math.PI / 360)) return false; // 시야 밖
+  return canSee(p.x, p.z, t.x, t.z, BOT_CHEST) || canSee(p.x, p.z, t.x, t.z, BOT_HEADY);
+}
+// 총소리 듣기: 쏜 사람 근처의 봇이 그쪽으로 고개를 돌림
+function botsHear(shooter, now) {
+  for (const p of players.values()) {
+    if (!p.ai || !p.b || p.hp <= 0 || !isEnemy(p, shooter)) continue;
+    const L = BOT_LEVELS[p.lvl || botLevel];
+    if (Math.hypot(shooter.x - p.x, shooter.z - p.z) <= L.hear) p.b.heard = { x: shooter.x, z: shooter.z, t: now };
+  }
+}
+function botHurt(target, by, now) { if (target.ai && target.b && by) { target.b.hurtBy = by.id; target.b.hurtAt = now; target.b.heard = { x: by.x, z: by.z, t: now }; } }
+
+// ---------- 쏘기 ----------
+function botWeapon(p) {
+  if (rpg && rpg.holder === p.id && rpg.ammo > 0) return 'rpg';
+  return weapon === 'mg' ? 'mg' : weapon === 'rpg' ? 'rpg' : weapon === 'sniper' ? 'snipe' : 'basic';
+}
+// 조준: 목표 지점을 정하고(움직이면 미리 봄) 난이도만큼 흔들어서 방향을 만듦
+function botAimDir(p, t, L, speed, head) {
+  const o = [p.x - Math.sin(p.yaw) * 0.45, BOT_EYE - 0.1, p.z - Math.cos(p.yaw) * 0.45];
+  const ty = head ? 1.45 : 0.95 + (Math.random() - 0.5) * 0.3;
+  let ax = t.x, az = t.z;
+  const dist0 = Math.hypot(ax - o[0], az - o[2]);
+  if (speed < 1e6) { const fl = dist0 / speed * L.lead; ax += (t.vx || 0) * fl; az += (t.vz || 0) * fl; }
+  const dx = ax - o[0], dy = ty - o[1], dz = az - o[2], len = Math.hypot(dx, dy, dz);
+  const tSpeed = Math.hypot(t.vx || 0, t.vz || 0);
+  const sigma = L.sigma + L.distK * len + 0.006 * tSpeed * (1 - L.lead * 0.6) + (p.b.moving ? 0.008 : 0);
+  const yaw = Math.atan2(dx, dz) + gauss() * sigma, pitch = Math.asin(dy / len) + gauss() * sigma * 0.7;
+  const d = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
+  return { o, d, dist: len };
+}
+// 탄환이 사람 원기둥에 처음 닿는 거리
+function rayPlayers(p, o, d, maxLen, except) {
+  let best = maxLen, who = null, head = false;
+  for (const t of players.values()) {
+    if (t === p || t === except || !t.connected || t.hp <= 0 || t.benched) continue;
+    const fx = o[0] - t.x, fz = o[2] - t.z, a = d[0] * d[0] + d[2] * d[2];
+    if (a < 1e-9) continue;
+    const bq = fx * d[0] + fz * d[2], c = fx * fx + fz * fz - HIT_R_S * HIT_R_S, disc = bq * bq - a * c;
+    if (disc < 0) continue;
+    const s = (-bq - Math.sqrt(disc)) / a;
+    for (const tt of [s, (-bq + Math.sqrt(disc)) / a]) {
+      if (tt < 0 || tt >= best) continue;
+      const y = o[1] + d[1] * tt;
+      if (y >= 0 && y <= HIT_H_S) { best = tt; who = t; head = y >= HEAD_Y_S; break; }
+    }
+  }
+  return { t: best, who, head };
+}
+function botShoot(p, t, L, now) {
+  const kind = botWeapon(p);
+  const speed = kind === 'mg' ? SPEED_MG : kind === 'rpg' ? SPEED_RPG : kind === 'snipe' ? 1e9 : SPEED_BASIC;
+  const head = Math.random() < L.head;
+  const { o, d } = botAimDir(p, t, L, speed, head);
+  // 팀원이 앞을 막고 있으면 쏘지 않음
+  const firstHit = rayPlayers(p, o, d, rayWorld(o, d, 120));
+  if (firstHit.who && !isEnemy(p, firstHit.who) && firstHit.who !== t) return false;
+  if (kind === 'snipe') {
+    if (now - p.lastShot < SNIPE_MIN_MS) return false;
+    const wall = rayWorld(o, d, 150), hit = rayPlayers(p, o, d, wall);
+    const end = hit.who ? hit.t : wall;
+    const e = [o[0] + d[0] * end, o[1] + d[1] * end, o[2] + d[2] * end];
+    onShot(p, { o, e, n: hit.who ? null : [-d[0], -d[1], -d[2]], hit: hit.who ? hit.who.id : null, hs: hit.head });
+    botsHear(p, now);
+    return true;
+  }
+  const pid = botPid++;
+  const before = p.lastShot;
+  onFire(p, { pid, k: kind, o, d });
+  if (p.lastShot === before) return false; // 규칙상 못 쏨 (장전 중 등)
+  botsHear(p, now);
+  const wall = rayWorld(o, d, 120);
+  const pre = rayPlayers(p, o, d, wall);
+  const flight = Math.min(wall, pre.who ? pre.t : wall) / speed * 1000;
+  setTimeout(() => { // 탄환이 날아가는 동안 상대가 피할 수 있음
+    if (phase !== 'game') return;
+    const w2 = rayWorld(o, d, 120);
+    const hit = rayPlayers(p, o, d, w2);
+    const end = hit.who ? hit.t : w2;
+    const e = [o[0] + d[0] * end, o[1] + d[1] * end, o[2] + d[2] * end];
+    if (kind === 'rpg') {
+      const hits = [];
+      for (const q of players.values()) if (q !== hit.who && q.connected && q.hp > 0 && Math.hypot(q.x - e[0], q.z - e[2]) <= RPG_RADIUS + HIT_R_S && e[1] < HIT_H_S + RPG_RADIUS) hits.push(q.id);
+      onBoom(p, { pid, e, n: hit.who ? null : [-d[0], -d[1], -d[2]], direct: hit.who ? hit.who.id : null, hits });
+    } else onHit(p, { pid, e, n: hit.who ? null : [-d[0], -d[1], -d[2]], hit: hit.who ? hit.who.id : null, hs: hit.head });
+  }, Math.max(10, flight));
+  return true;
+}
+
+// ---------- 판단 ----------
+function teamBase(team) { return ctf ? ctf.flags[team] : null; }
+function botGoal(p, L, now, foe) {
+  const b = p.b;
+  // 1) 체력이 적으면 후퇴 (어려움·지옥)
+  if (L.retreat && p.hp <= L.retreat && foe && Math.hypot(foe.x - p.x, foe.z - p.z) < 25) {
+    const list = teamish() ? MAP.spawns[p.team] : MAP.spawns.all;
+    const far = list.slice().sort((a, c) => Math.hypot(c.x - foe.x, c.z - foe.z) - Math.hypot(a.x - foe.x, a.z - foe.z))[0];
+    b.retreatUntil = now + 3500;
+    return [far.x, far.z];
+  }
+  if (b.retreatUntil > now && p.hp < 80) return b.goal;
+  // 2) 깃발 뺏기
+  if (ctf) {
+    const mine = ctf.flags[p.team], theirs = ctf.flags[other(p.team)];
+    if (theirs.holder === p.id) { // 들고 있으면 집으로. 우리 깃발도 뺏겼는데 도와줄 팀원이 없으면 직접 쫓아감
+      if (mine.state === 'dropped') return [mine.x, mine.z];
+      if (mine.state === 'carried') {
+        const helpers = [...players.values()].filter((q) => q !== p && q.team === p.team && q.hp > 0 && !q.benched && !dummy(q));
+        const h = findPlayer(mine.holder);
+        if (!helpers.length && h) return [h.x, h.z];
+      }
+      return [mine.bx, mine.bz];
+    }
+    if (mine.state === 'carried') { const h = findPlayer(mine.holder); if (h) return [h.x, h.z]; } // 우리 깃발 쫓기 (깃발 든 사람은 모두에게 보임)
+    if (mine.state === 'dropped') return [mine.x, mine.z];                     // 떨어진 우리 깃발 되찾기
+    if (b.role === 'def') { if (!b.goal || Math.hypot(b.goal[0] - mine.bx, b.goal[1] - mine.bz) > 9 || Math.random() < 0.05) return randomWalkPoint(mine.bx, mine.bz, 7); return b.goal; }
+    if (theirs.state === 'carried') { const h = findPlayer(theirs.holder); if (h) return randomWalkPoint(h.x, h.z, 3); } // 깃발 든 팀원 호위
+    return [theirs.x, theirs.z];
+  }
+  // 3) 아이템 (체력이 적거나 보호막이 없을 때 가까운 것)
+  const want = items.filter((it) => Math.hypot(it.x - p.x, it.z - p.z) < 14 && (it.kind === 'shield' ? (p.shield || 0) <= 0 : p.hp < 70 || Math.random() < 0.3));
+  if (want.length && !foe) { want.sort((a, c) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(c.x - p.x, c.z - p.z)); return [want[0].x, want[0].z]; }
+  if (rpg && rpg.holder === undefined && Math.hypot(rpg.x - p.x, rpg.z - p.z) < 28) return [rpg.x, rpg.z];
+  // 4) 팀전: 거점
+  if (mode === 'team' && MAP.site) {
+    const s = MAP.site;
+    if (!b.goal || !(b.goal[0] > s.x0 && b.goal[0] < s.x1 && b.goal[1] > s.z0 && b.goal[1] < s.z1) || Math.random() < 0.04) {
+      return randomWalkPoint((s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2, Math.min(s.x1 - s.x0, s.z1 - s.z0) / 2 - 0.5);
+    }
+    return b.goal;
+  }
+  // 5) 개인전: 마지막으로 본 곳 → 소리 난 곳 → 돌아다니기
+  if (b.mem && now - b.mem.t < 5000) return [b.mem.x, b.mem.z];
+  if (b.heard && now - b.heard.t < 6000) return [b.heard.x, b.heard.z];
+  if (!b.goal || Math.hypot(b.goal[0] - p.x, b.goal[1] - p.z) < 2 || now - b.goalAt > 12000) { b.goalAt = now; return randomWalkPoint(0, 0, Math.min(MAP.w, MAP.d) / 2 - 2); }
+  return b.goal;
+}
+
+function newBrain(p, now) {
+  return { path: null, goal: null, goalAt: 0, planAt: 0, target: null, fireAt: 0, strafe: 1, strafeAt: 0, stuckAt: now, sx: p.x, sz: p.z, role: 'att', aimStart: 0, retreatUntil: 0 };
+}
+function botThink(p, now, dt) {
+  const L = BOT_LEVELS[p.lvl || botLevel];
+  if (!p.b) p.b = newBrain(p, now);
+  const b = p.b;
+  if (p.hp <= 0) { b.path = null; b.target = null; return; }
+  // 볼 수 있는 적 중 가장 가까운 상대
+  let foe = null, fd = Infinity;
+  for (const t of players.values()) {
+    if (!botSees(p, t, L, now)) continue;
+    const d = Math.hypot(t.x - p.x, t.z - p.z);
+    if (d < fd) { fd = d; foe = t; }
+  }
+  if (foe) {
+    if (!b.target || b.target !== foe.id) { b.target = foe.id; b.fireAt = now + L.react * (0.8 + Math.random() * 0.5); b.aimStart = now; }
+    b.mem = { x: foe.x, z: foe.z, t: now };
+  } else b.target = null;
+  // 바라보는 방향: 적 > 맞은 쪽 > 소리 난 쪽 > 가는 방향
+  let wantYaw = p.yaw;
+  if (foe) wantYaw = yawTo(foe.x - p.x, foe.z - p.z);
+  else if (b.hurtAt && now - b.hurtAt < 1500 && b.heard) wantYaw = yawTo(b.heard.x - p.x, b.heard.z - p.z);
+  else if (b.heard && now - b.heard.t < 1200) wantYaw = yawTo(b.heard.x - p.x, b.heard.z - p.z);
+  else if (b.path && b.path.length) wantYaw = yawTo(b.path[0][0] - p.x, b.path[0][1] - p.z);
+  const turn = L.turn * dt, dy = angDiff(wantYaw, p.yaw);
+  p.yaw += Math.max(-turn, Math.min(turn, dy));
+  p.pitch = 0;
+  // 길 정하기 (0.6초마다, 목표가 바뀌면 다시)
+  if (now >= b.planAt) {
+    b.planAt = now + 600 + Math.random() * 300;
+    const g = botGoal(p, L, now, foe);
+    if (g && (!b.goal || Math.hypot(g[0] - b.goal[0], g[1] - b.goal[1]) > 1.5 || !b.path || !b.path.length)) {
+      b.goal = g; b.goalAt = b.goalAt || now;
+      b.path = findPath(p.x, p.z, g[0], g[1]);
+    }
+  }
+  // 움직이기: 싸울 때는 거리 유지 + 옆으로 피하기, 아니면 길 따라가기
+  let mx = 0, mz = 0;
+  const carryMul = carrying(p) ? 0.85 : 1;
+  const fighting = foe && !carrying(p) && !(b.retreatUntil > now);
+  if (fighting) {
+    const tx = (foe.x - p.x) / (fd || 1), tz = (foe.z - p.z) / (fd || 1);
+    if (now > b.strafeAt) { b.strafeAt = now + 600 + Math.random() * 900; b.strafe = Math.random() < 0.5 ? -1 : 1; b.dodge = Math.random() < L.strafe; }
+    if (b.dodge) { mx += -tz * b.strafe; mz += tx * b.strafe; }
+    const keep = L.keep;
+    if (keep && fd < keep) { mx -= tx * 0.8; mz -= tz * 0.8; }
+    else if (fd > 22 && b.path && b.path.length) { const w = b.path[0]; const l = Math.hypot(w[0] - p.x, w[1] - p.z) || 1; mx += (w[0] - p.x) / l; mz += (w[1] - p.z) / l; }
+    else if (mode === 'team' || ctf) { if (b.path && b.path.length) { const w = b.path[0]; const l = Math.hypot(w[0] - p.x, w[1] - p.z) || 1; mx += (w[0] - p.x) / l * 0.7; mz += (w[1] - p.z) / l * 0.7; } }
+  } else if (b.path && b.path.length) {
+    const w = b.path[0];
+    const l = Math.hypot(w[0] - p.x, w[1] - p.z);
+    if (l < 0.5) b.path.shift();
+    else { mx = (w[0] - p.x) / l; mz = (w[1] - p.z) / l; }
+  }
+  const ml = Math.hypot(mx, mz);
+  b.moving = ml > 0.1;
+  if (ml > 0.01) {
+    const step = BOT_SPEED * carryMul * dt / ml;
+    const nx = p.x + mx * step, nz = p.z + mz * step;
+    if (walkableAt(nx, nz, p.x, p.z)) { p.x = nx; p.z = nz; }
+    else if (walkableAt(nx, p.z, p.x, p.z)) p.x = nx;
+    else if (walkableAt(p.x, nz, p.x, p.z)) p.z = nz;
+    else { b.strafe = -b.strafe; b.path = null; b.planAt = 0; } // 막혔으면 (다리가 접혔으면 다른 다리로) 길을 다시 찾음
+  }
+  // 싸우는 중 상대가 너무 멀면 다가감
+  // 끼어서 못 움직이면 다른 곳으로
+  if (now - b.stuckAt > 2500) {
+    if (Math.hypot(p.x - b.sx, p.z - b.sz) < 0.6 && !fighting) { b.goal = randomWalkPoint(p.x, p.z, 10); b.path = findPath(p.x, p.z, b.goal[0], b.goal[1]); }
+    b.stuckAt = now; b.sx = p.x; b.sz = p.z;
+  }
+  // 쏘기: 발견하고 반응 시간이 지났고, 대충 그쪽을 보고 있을 때
+  const range = botWeapon(p) === 'snipe' ? BOT_SIGHT : 42; // 너무 먼 상대에게는 쏘지 않음 (저격 제외)
+  if (foe && fd <= range && now >= b.fireAt && Math.abs(angDiff(yawTo(foe.x - p.x, foe.z - p.z), p.yaw)) < 0.25 && now >= p.safeUntil - 1000) {
+    const kind = botWeapon(p);
+    if (kind === 'snipe' && now - b.aimStart < L.scope) return; // 저격은 조준경을 보고 쏨
+    if (kind === 'rpg' && fd < 3) return;                        // 너무 가까우면 로켓을 쏘지 않음
+    if (botShoot(p, foe, L, now)) {
+      const gap = kind === 'mg' ? (b.burst = (b.burst || 0) + 1) % 10 === 0 ? 350 + Math.random() * 250 : 75
+        : kind === 'rpg' ? RPG_MIN_MS + 150 + Math.random() * 300
+        : kind === 'snipe' ? 1100 + Math.random() * 500
+        : L.gap * (0.85 + Math.random() * 0.4);
+      b.fireAt = now + gap;
+      if (kind === 'snipe') b.aimStart = now;
+    } else b.fireAt = now + 120;
+  }
+}
+
+function botsTick(now, dt) {
+  // 모든 사람의 속도 (미리 보고 쏘기용)
+  for (const p of players.values()) {
+    if (p.lx !== undefined) {
+      const vx = (p.x - p.lx) / dt, vz = (p.z - p.lz) / dt;
+      if (Math.hypot(vx, vz) < 20) { p.vx = (p.vx || 0) * 0.6 + vx * 0.4; p.vz = (p.vz || 0) * 0.6 + vz * 0.4; }
+    }
+    p.lx = p.x; p.lz = p.z;
+  }
+  if (!nav) return;
+  for (const p of players.values()) {
+    if (!p.ai || p.benched) continue;
+    botThink(p, now, dt);
+  }
+}
+
+function toLobby() {
+  phase = 'lobby';
+  removeBots();
+  for (const p of [...players.values()]) { if (!p.connected) removePlayer(p); p.benched = false; }
+  broadcast();
+}
+// 폰에서 "혼자 하기": 대기실에 사람이 나 혼자일 때만, 봇과 바로 시작
+function onSolo(p, m) {
+  if (!p) return;
+  const alone = humans().filter((q) => q.connected).length === 1;
+  if (!alone) return send(p.ws, { t: 'error', code: 'solo_busy' });
+  if (m.t === 'soloLobby') { if (phase !== 'lobby') { solo = false; toLobby(); } return; }
+  if (m.t === 'soloAgain') { if (phase === 'result' && solo) startGame(); return; }
+  if (phase !== 'lobby') return;
+  if (!['ffa', 'team', 'ctf'].includes(m.mode) || !BOT_LEVELS[m.level] || !WEAPONS.includes(m.weapon)) return;
+  const n = Math.max(1, Math.min(MAX_PLAYERS - 1, Number(m.n) || 3));
+  removeAiBots();
+  mode = m.mode; botLevel = m.level; weapon = m.weapon;
+  if (typeof m.map === 'string' && MAPS[m.map] && supports(m.map, mode)) mapSel[mode] = m.map;
+  if (mode !== 'ffa') { p.team = 'blue'; }
+  for (let i = 0; i < n; i++) addAiBot(mode === 'ffa' ? 'blue' : smallerTeam());
+  solo = true;
+  console.log(`  혼자 하기: ${p.name} + 봇 ${n} (${BOT_LEVELS[botLevel].label})`);
+  startGame();
 }
 
 function startGame() {
@@ -680,7 +1149,15 @@ function startGame() {
   for (const pad of (MAP.pads ? MAP.pads.items : [])) pad.nextAt = 0;
   rpg = null; rpgSpawned = false;
   const used = {};
+  buildNav();
+  const roleN = { blue: 0, red: 0 };
   for (const p of players.values()) {
+    if (p.ai) { // AI 봇: 훈련장에서는 쉬고, 깃발 뺏기에서는 공격·수비를 번갈아 맡음
+      p.benched = mode === 'train';
+      p.b = newBrain(p, Date.now());
+      p.b.role = roleN[p.team]++ % 2 === 1 ? 'def' : 'att'; p.b.roleSet = true;
+      if (p.benched) { p.hp = 0; continue; }
+    }
     p.score = 0; p.kills = 0; p.deaths = 0; p.lastShot = 0; p.shotDue = 0; p.hs = 0; p.lastDelta = null;
     const key = teamish() ? p.team : mode === 'train' ? 'train' : 'all';
     const list = MAP.spawns[key];
@@ -715,7 +1192,7 @@ function endGame(who) {
 function kill(target, now) {
   target.hp = 0;
   target.deaths++;
-  target.respawnAt = now + (target.bot ? BOT_RESPAWN_MS : RESPAWN_MS);
+  target.respawnAt = now + (dummy(target) ? BOT_RESPAWN_MS : RESPAWN_MS);
   if (rpg && rpg.holder === target.id) { rpg = null; sendAll({ t: 'item', k: 'rpg', ev: 'gone', by: target.id }); }
   if (ctf && carrying(target)) { target.wasCarrier = true; dropFlagOf(target); } else target.wasCarrier = false;
 }
@@ -734,7 +1211,8 @@ function damage(p, target, amount, now) {
   const absorbed = Math.min(target.shield || 0, amount); // 보호막이 먼저 깎임
   target.shield = (target.shield || 0) - absorbed;
   target.hp = Math.max(0, target.hp - (amount - absorbed));
-  target.regenAt = now + (target.bot ? BOT_HEAL_MS : REGEN_DELAY_MS);
+  target.regenAt = now + (dummy(target) ? BOT_HEAL_MS : REGEN_DELAY_MS);
+  botHurt(target, p, now);
   if (target.hp > 0) return { dmg: true, kill: false };
   kill(target, now);
   if (!isEnemy(p, target)) { console.log(`  ${p.name} -> ${target.name} (팀킬)`); return { dmg: true, kill: true, tk: true }; } // 팀킬은 점수 없음
@@ -802,7 +1280,7 @@ function itemTick(now) {
     console.log('  RPG 등장');
   }
   for (const p of players.values()) {
-    if (!p.connected || p.hp <= 0 || p.bot) continue;
+    if (!p.connected || p.hp <= 0 || dummy(p) || p.benched) continue;
     for (let i = items.length - 1; i >= 0; i--) {
       const q = items[i];
       if (Math.hypot(p.x - q.x, p.z - q.z) >= PICKUP_R) continue;
@@ -891,6 +1369,7 @@ function onFire(p, m) {
   for (const [pid, rec] of p.proj) if (now - rec.t > PROJ_LIFE_MS) p.proj.delete(pid);
   p.proj.set(m.pid, { k, t: now });
   sendPlayers({ t: 'fire', id: p.id, pid: m.pid, k, o: m.o, d: m.d }, p);
+  if (!p.ai) botsHear(p, now);
 }
 
 // 쏜 탄환을 한 번만 꺼내 씀 (같은 탄환으로 두 번 맞힐 수 없음)
@@ -955,6 +1434,7 @@ function onShot(p, m) {
   shotUsed(p, now, SNIPE_MIN_MS);
   p.lastShot = now;
   const out = { t: 'shot', id: p.id, o: m.o, e: m.e, n: isVec(m.n) ? m.n : null, hit: null, dmg: false, kill: false, sn: true };
+  if (!p.ai) botsHear(p, now);
   const target = Number.isInteger(m.hit) ? findPlayer(m.hit) : null;
   if (validTarget(p, target) && wasNear(target, m.e[0], m.e[2], HIT_SLACK, now)) {
     out.hit = target.id;
@@ -1002,9 +1482,10 @@ function tick() {
     const cyc = (now - gameStartAt) % (BRIDGE_OPEN_MS + BRIDGE_CLOSED_MS);
     const open = cyc < BRIDGE_OPEN_MS;
     brLeft = open ? BRIDGE_OPEN_MS - cyc : BRIDGE_OPEN_MS + BRIDGE_CLOSED_MS - cyc;
+    bridgeLeftMs = brLeft;
     if (open !== bridgeOpen) {
       bridgeOpen = open;
-      if (!open) for (const p of players.values()) if (!p.bot && p.connected && p.hp > 0 && !onGround(p.x, p.z)) fallDeath(p);
+      if (!open) for (const p of players.values()) if (!dummy(p) && !p.benched && p.connected && p.hp > 0 && !onGround(p.x, p.z)) fallDeath(p);
     }
   } else bridgeOpen = true;
   if (mode === 'team') { siteTick(now); if (phase !== 'game') return; }
@@ -1015,8 +1496,11 @@ function tick() {
   // 이 위치가 폰에서 온 지 몇 ms 됐는지 (탈락한 사람은 0). 폰이 움직임을 실제 시간 간격대로 이어 그리는 데 씀
   const ageOf = (p) => (p.hp > 0 ? Math.max(0, Math.min(100, tmNow - Math.round(p.posAt || tmNow))) : 0);
   const list = [];
+  botsTick(now, TICK_MS / 1000);
+  if (phase !== 'game') return;
   for (const p of players.values()) {
-    if (p.bot) {
+    if (p.benched) continue;
+    if (dummy(p)) {
       if (p.hp <= 0 && now >= p.respawnAt) { p.hp = MAX_HP; p.respawnAt = 0; p.regenAt = 0; }
       if (p.hp > 0 && p.hp < MAX_HP && p.regenAt && now >= p.regenAt) { p.hp = MAX_HP; p.regenAt = 0; }
       if (p.move) { // 정해진 구간을 왔다 갔다
@@ -1027,6 +1511,7 @@ function tick() {
       list.push([p.id, r(p.x), r(p.z), r(p.yaw), 0, p.hp, 0, 0]);
       continue;
     }
+    if (p.ai) { remember(p, now); p.posAt = performance.now(); } // 봇도 지나온 길을 남김 (사람이 봇을 맞힌 판정에 씀)
     if (p.hp <= 0 && p.respawnAt && now >= p.respawnAt) placeAt(p, pickSpawn(p));
     if (p.reloadUntil && now >= p.reloadUntil) refill(p);
     if (p.hp > 0 && p.hp < MAX_HP && p.regenAt && now >= p.regenAt) {
@@ -1070,9 +1555,16 @@ function onHostMessage(ws, m) {
     if (phase === 'lobby' && typeof m.map === 'string' && supports(m.map, mode)) { mapSel[mode] = m.map; broadcast(); }
   } else if (m.t === 'mode') {
     if (phase === 'lobby' && ['ffa', 'team', 'ctf', 'train'].includes(m.mode)) { mode = m.mode; broadcast(); }
+  } else if (m.t === 'bot') { // 대기실: 봇 추가·빼기·난이도
+    if (phase !== 'lobby') return;
+    if (m.op === 'add') addAiBot(m.team === 'blue' || m.team === 'red' ? m.team : undefined, m.lvl);
+    else if (m.op === 'remove') { const last = aiBots().pop(); if (last) players.delete(last.key); }
+    else if (m.op === 'level' && BOT_LEVELS[m.level]) botLevel = m.level;
+    solo = false;
+    broadcast();
   } else if (m.t === 'shuffle') { // 팀 완전 랜덤 섞기 (지금과 같은 조합은 피함)
     if (phase !== 'lobby') return;
-    const ppl = [...players.values()].filter((p) => !p.bot);
+    const ppl = [...players.values()].filter((p) => !dummy(p));
     if (ppl.length < 2) return;
     const sig = (arr) => arr.filter((p) => p.team === 'blue').map((p) => p.id).sort().join(',');
     const before = sig(ppl), beforeR = ppl.filter((p) => p.team === 'red').map((p) => p.id).sort().join(',');
@@ -1089,10 +1581,7 @@ function onHostMessage(ws, m) {
     const p = [...players.values()].find((x) => x.id === m.id);
     if (p && phase === 'lobby') { p.team = p.team === 'blue' ? 'red' : 'blue'; broadcast(); }
   } else if (m.t === 'lobby') {
-    phase = 'lobby';
-    removeBots();
-    for (const p of [...players.values()]) if (!p.connected) removePlayer(p);
-    broadcast();
+    toLobby();
   }
 }
 
