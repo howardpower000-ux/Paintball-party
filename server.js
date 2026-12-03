@@ -850,16 +850,21 @@ function straight(ax, az, bx, bz) {
   return true;
 }
 // A* (8방향, 모서리 끼어 지나가기 금지) → 꺾이는 점들
+let pathsThisTick = 0; const PATHS_PER_TICK = 2; // 한 박자에 길 찾기는 2번까지 (몰리면 다음 박자로 미룸 → 서버가 순간적으로 멈추지 않음)
 function findPath(ax, az, bx, bz) {
   const s = nearestWalk(...cellOf(ax, az)), g = nearestWalk(...cellOf(bx, bz));
   if (!s || !g) return null;
   const W = nav.W, N = W * nav.D, start = s[1] * W + s[0], goal = g[1] * W + g[0];
-  const gs = new Float32Array(N).fill(Infinity), from = new Int32Array(N).fill(-1), closed = new Uint8Array(N);
+  if (!nav.buf || nav.buf.N !== N) nav.buf = { N, gs: new Float32Array(N), from: new Int32Array(N), closed: new Uint8Array(N) }; // 매번 새로 만들지 않고 다시 씀
+  const { gs, from, closed } = nav.buf;
+  gs.fill(Infinity); from.fill(-1); closed.fill(0);
+  pathsThisTick++;
   const heap = [];
   const push = (f, idx) => { heap.push([f, idx]); let c = heap.length - 1; while (c > 0) { const pr = (c - 1) >> 1; if (heap[pr][0] <= heap[c][0]) break; [heap[pr], heap[c]] = [heap[c], heap[pr]]; c = pr; } };
   const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let c = 0; for (;;) { const l = 2 * c + 1, r = l + 1; let m = c; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === c) break; [heap[m], heap[c]] = [heap[c], heap[m]]; c = m; } } return top; };
   const avoidMoving = hasMovingBridge() && (!bridgeOpen || bridgeLeftMs < 4000); // 곧 접히거나 접혀 있으면 다른 길로
-  const h = (idx) => { const dx = Math.abs((idx % W) - g[0]), dz = Math.abs(Math.floor(idx / W) - g[1]); return Math.max(dx, dz) + 0.414 * Math.min(dx, dz); };
+  const hw = W > 100 ? 1.4 : 1; // 큰 맵: 조금 덜 정확한 대신 훨씬 빨리 찾음
+  const h = (idx) => { const dx = Math.abs((idx % W) - g[0]), dz = Math.abs(Math.floor(idx / W) - g[1]); return (Math.max(dx, dz) + 0.414 * Math.min(dx, dz)) * hw; };
   gs[start] = 0; push(h(start), start);
   let steps = 0;
   while (heap.length && steps++ < 40000) {
@@ -1124,7 +1129,7 @@ function botThink(p, now, dt) {
   p.yaw += Math.max(-turn, Math.min(turn, dy));
   p.pitch = 0;
   // 길 정하기 (0.6초마다, 목표가 바뀌면 다시)
-  if (now >= b.planAt) {
+  if (now >= b.planAt && pathsThisTick < PATHS_PER_TICK) {
     b.planAt = now + 600 + Math.random() * 300;
     const g = botGoal(p, L, now, foe);
     if (g && (!b.goal || Math.hypot(g[0] - b.goal[0], g[1] - b.goal[1]) > 1.5 || !b.path || !b.path.length)) {
@@ -1195,6 +1200,7 @@ function botsTick(now, dt) {
     p.lx = p.x; p.lz = p.z;
   }
   if (!nav) return;
+  pathsThisTick = 0;
   for (const p of players.values()) {
     if (!p.ai || p.benched || p.out) continue;
     botThink(p, now, dt);
@@ -1843,7 +1849,11 @@ function tick() {
   for (const ws of hosts) if (ws.readyState === 1) ws.send(data);
   for (const p of players.values()) if (p.ws && p.ws.readyState === 1 && p.ws.bufferedAmount < WORLD_BACKLOG) p.ws.send(data);
 }
-setInterval(tick, TICK_MS).unref();
+const PROF = !!process.env.PP_PROF; let profMax = 0, profSum = 0, profN = 0;
+setInterval(() => {
+  const t0 = performance.now(); tick(); const dt = performance.now() - t0;
+  if (PROF) { profMax = Math.max(profMax, dt); profSum += dt; if (++profN >= 150) { console.log(`tick avg ${(profSum / profN).toFixed(2)}ms max ${profMax.toFixed(1)}ms`); profMax = profSum = profN = 0; } }
+}, TICK_MS).unref();
 
 function onHostMessage(ws, m) {
   if (m.t === 'kick') {

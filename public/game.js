@@ -316,7 +316,7 @@ const THEMES = {
   garden:  { sky: '#b8e2ff', fog: [45, 120], light: [1.5, 1.6], outer: '#6f8f5a', kinds: { low: '#b98a4e', hedge: '#2f7a3d', fountain: '#d5dbe0' } },
   ice:     { sky: '#dceefa', fog: [60, 150], light: [1.6, 1.5], outer: '#b9c7d2', kinds: { rock: '#8a8f98', ice: '#9fd3ee' }, bush: ['#b7a76a', '#a3955a'] },
   factory: { sky: '#2b2e35', fog: [24, 70],  light: [1.0, 1.0], outer: '#44474f', kinds: { wall: '#7a3d30', belt: '#3b3f47', pillar: '#26282d', crate: '#b98a4e', tank: '#5f7052', machine: '#5a5f6b', roof: '#33363d' } },
-  br:      { sky: '#b8dcf0', fog: [45, 130], light: [1.5, 1.6], outer: '#7f8a6b', kinds: { rock: '#8a8f98', tent: '#e67e22', tower: '#5d6470', hay: '#e0c068', fence: '#8d6e4c', step: '#8d6e4c', floor: '#a1887f', roof: '#6d4c41' }, bush: ['#4f9a4a', '#43884a'] },
+  br:      { sky: '#b8dcf0', fog: [30, 95], light: [1.5, 1.6], outer: '#7f8a6b', kinds: { rock: '#8a8f98', tent: '#e67e22', tower: '#5d6470', hay: '#e0c068', fence: '#8d6e4c', step: '#8d6e4c', floor: '#a1887f', roof: '#6d4c41' }, bush: ['#4f9a4a', '#43884a'] },
   canyon:  { sky: '#ffdcb0', fog: [70, 180], light: [1.5, 1.7], outer: '#a07a52', kinds: { rock: '#8a6f55', low: '#c98f4e' } },
 };
 const theme = () => THEMES[map.theme] || THEMES.arena;
@@ -683,7 +683,7 @@ function buildWorld() {
   mergeStatic(world);
   world.add(splatIM = makeSplatLayer());
   buildBoxGrid();
-  camera.far = map.br ? TH.fog[1] + 30 : 260; camera.updateProjectionMatrix();
+  camera.far = map.br ? TH.fog[1] + 5 : 260; camera.updateProjectionMatrix();
 }
 
 // ---------- 맵 합치기: 움직이지 않는 조각들을 재질별로 하나로 묶음 ----------
@@ -2046,7 +2046,7 @@ function step(dt, now) {
 
   // 아이템: 빙글빙글 돌면서 둥실둥실
   const tt = now / 1000;
-  for (const m of itemMeshes.values()) { if (m.position.distanceToSquared(camera.position) > 3600) { m.visible = false; continue; } m.visible = true; m.userData.spin.rotation.y = tt * 2; m.userData.spin.position.y = 0.55 + Math.sin(tt * 3) * 0.08; }
+  for (const m of itemMeshes.values()) { if (m.position.distanceToSquared(camera.position) > (brMode ? 1225 : 3600)) { m.visible = false; continue; } m.visible = true; m.userData.spin.rotation.y = tt * 2; m.userData.spin.position.y = 0.55 + Math.sin(tt * 3) * 0.08; }
   if (rpgItem) { rpgItem.userData.spin.rotation.y = tt * 1.4; rpgItem.userData.spin.position.y = 0.9 + Math.sin(tt * 2.4) * 0.1; }
   updateBooms(dt);
   if (brMode) { updateZone(); drawMini(now); updateSupplies(now); updateSwap(); }
@@ -2571,13 +2571,26 @@ function revive() {
 
 // ---------- 서버 메시지 ----------
 
+// 아이템 모양은 종류마다 한 번만 만들고 복사해서 씀 (모양·색을 함께 써서 가벼움 — 배틀로얄은 아이템이 100개 가까이 깔림)
+const itemTpl = {};
+function itemCopy(kind) {
+  let t = itemTpl[kind];
+  if (!t) {
+    t = itemTpl[kind] = makeItem(kind);
+    delete t.userData.spin;
+    t.traverse((o) => { if (o.geometry) o.geometry.userData.shared = true; if (o.material) o.material.userData.shared = true; });
+  }
+  const m = t.clone();
+  m.userData.spin = m.children[0];
+  return m;
+}
 function syncItems(list, rg) {
   if (list) { // 아이템 목록은 바뀌었을 때만 옴
     const seen = new Set();
     for (const [id, kind, x, z, y] of list) {
       seen.add(id);
       if (!itemMeshes.has(id)) {
-        const m = makeItem(ITEM_KINDS[kind] || 'invis');
+        const m = itemCopy(ITEM_KINDS[kind] || 'invis');
         m.position.set(x, y || 0, z);
         m.userData.kind = kind; m.userData.y = y || 0;
         world.add(m);
