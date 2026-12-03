@@ -223,12 +223,13 @@
   var editing = false, stopped = false, ws = null, retry = 0, notice = '', codeMode = false;
 
   // 3D 게임 화면 (game.js) — 참가하면 미리 불러 두고, 게임이 시작되면 켬
-  var game = null, gameLoading = null, gameOn = false, lastSpawn = null;
+  var game = null, gameLoading = null, gameOn = false, lastSpawn = null, lastInv = null;
   var api = {
     send: function (m) { send(m); },
     me: function () { return me; },
     snap: function () { return snap; },
     spawn: function () { return lastSpawn; },
+    inv: function () { return lastInv; },
     backlog: function () { return ws && ws.readyState === 1 ? ws.bufferedAmount : 0; }
   };
   function loadGame() {
@@ -298,7 +299,7 @@
     var team = teamish && mine ? mine.team : null;
     var colorOf = function (p) { return teamish && TEAM[p.team] ? TEAM[p.team] : p.color; };
     document.documentElement.style.setProperty('--me', team ? TEAM[team] : me.color);
-    $('modeline').textContent = team ? (snap.mode === 'ctf' ? '깃발 뺏기 · ' : '팀전 · ') + (team === 'blue' ? '블루' : '레드') + ' 팀' : snap.mode === 'train' ? '훈련장' : '개인전'; 
+    $('modeline').textContent = team ? (snap.mode === 'ctf' ? '깃발 뺏기 · ' : '팀전 · ') + (team === 'blue' ? '블루' : '레드') + ' 팀' : snap.mode === 'train' ? '훈련장' : snap.mode === 'br' ? '배틀로얄' : '개인전'; 
     if (snap.mapLabel) $('modeline').textContent += ' · ' + snap.mapLabel;
     var st = snap.settings || {}, on = [];
     if (teamish && st.rpg) on.push('RPG');
@@ -378,7 +379,8 @@
       var m;
       try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (m.t === 'spawn') { lastSpawn = m; }
-      if (m.t === 'w' || m.t === 'spawn' || m.t === 'shot' || m.t === 'fall' || m.t === 'item' || m.t === 'fire' || m.t === 'flag' || m.t === 'pong') { if (game) game.onMessage(m); return; }
+      if (m.t === 'inv') lastInv = m; // 게임 화면이 켜지기 전에 온 소지품도 기억
+      if (m.t === 'w' || m.t === 'spawn' || m.t === 'shot' || m.t === 'fall' || m.t === 'item' || m.t === 'fire' || m.t === 'flag' || m.t === 'pong' || m.t === 'inv' || m.t === 'sup' || m.t === 'out' || m.t === 'zonek') { if (game) game.onMessage(m); return; }
       if (m.t === 'you') {
         if (m.id) {
           me = m; editing = false; notice = ''; codeMode = false; $('code').value = ''; loadGame();
@@ -450,17 +452,18 @@
     if (!alone || !soloOpen) return;
     var maps = (snap.maps || []).filter(function (m) { return m[soloCfg.mode]; });
     if (!maps.some(function (m) { return m.id === soloCfg.map; })) soloCfg.map = maps.length ? maps[0].id : null;
-    opts($('so-mode'), [['ffa', '개인전'], ['team', '팀전'], ['ctf', '깃발 뺏기']], soloCfg.mode, function (v) { soloCfg.mode = v; });
+    opts($('so-mode'), [['ffa', '개인전'], ['team', '팀전'], ['ctf', '깃발 뺏기'], ['br', '배틀로얄']], soloCfg.mode, function (v) { soloCfg.mode = v; if (v !== 'br') soloCfg.n = Math.min(5, soloCfg.n); });
     opts($('so-map'), maps.map(function (m) { return [m.id, m.label]; }), soloCfg.map, function (v) { soloCfg.map = v; });
     opts($('so-weapon'), [['normal', '일반'], ['sniper', '저격'], ['mg', '머신건'], ['rpg', 'RPG']], soloCfg.weapon, function (v) { soloCfg.weapon = v; });
     opts($('so-level'), [['normal', '보통'], ['hard', '어려움'], ['hell', '지옥']], soloCfg.level, function (v) { soloCfg.level = v; });
     $('so-n').textContent = soloCfg.n;
-    var mine = soloCfg.mode === 'ffa' ? '' : '나 포함 ' + Math.ceil((soloCfg.n + 1) / 2) + ' 대 ' + Math.floor((soloCfg.n + 1) / 2);
+    $('so-weapon').parentNode.style.display = soloCfg.mode === 'br' ? 'none' : '';
+    var mine = soloCfg.mode === 'ffa' || soloCfg.mode === 'br' ? '' : '나 포함 ' + Math.ceil((soloCfg.n + 1) / 2) + ' 대 ' + Math.floor((soloCfg.n + 1) / 2);
     $('so-teams').textContent = mine;
   }
   $('solo-open').addEventListener('click', function () { soloOpen = !soloOpen; renderSolo(); });
   $('so-minus').addEventListener('click', function () { soloCfg.n = Math.max(1, soloCfg.n - 1); soloSave(); renderSolo(); });
-  $('so-plus').addEventListener('click', function () { soloCfg.n = Math.min(5, soloCfg.n + 1); soloSave(); renderSolo(); });
+  $('so-plus').addEventListener('click', function () { soloCfg.n = Math.min(soloCfg.mode === 'br' ? 9 : 5, soloCfg.n + 1); soloSave(); renderSolo(); });
   $('solo-go').addEventListener('click', function () {
     if (window.SFX) SFX.unlock();
     send({ t: 'solo', mode: soloCfg.mode, map: soloCfg.map, weapon: soloCfg.weapon, level: soloCfg.level, n: soloCfg.n });

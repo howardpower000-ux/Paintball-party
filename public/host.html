@@ -220,6 +220,7 @@
       <button id="m-ffa">개인전</button>
       <button id="m-team">팀전</button>
       <button id="m-ctf">깃발 뺏기</button>
+      <button id="m-br">배틀로얄</button>
       <button id="m-train">훈련장</button>
       <button id="rankbtn" class="gear" title="랭킹" aria-label="랭킹">🏆</button>
       <button id="gear" class="gear" title="설정" aria-label="설정">⚙</button>
@@ -362,7 +363,7 @@
     $('m-ffa').classList.toggle('on', snap.mode === 'ffa');
     $('m-train').classList.toggle('on', snap.mode === 'train');
     // 지금 모드에서 쓸 수 있는 맵만 버튼으로
-    var mb = $('maps'), list = (snap.maps || []).filter(function (x) { return snap.mode === 'team' ? x.team : snap.mode === 'ctf' ? x.ctf : snap.mode === 'train' ? x.train : x.ffa; });
+    var mb = $('maps'), list = (snap.maps || []).filter(function (x) { return snap.mode === 'team' ? x.team : snap.mode === 'ctf' ? x.ctf : snap.mode === 'train' ? x.train : snap.mode === 'br' ? x.br : x.ffa; });
     var sig = snap.mode + ':' + list.map(function (x) { return x.id; }).join(',');
     if (mb.getAttribute('data-sig') !== sig) {
       mb.setAttribute('data-sig', sig);
@@ -377,6 +378,8 @@
     Array.prototype.forEach.call(mb.querySelectorAll('button'), function (b) { b.classList.toggle('on', b.getAttribute('data-map') === snap.map); });
     $('m-team').classList.toggle('on', snap.mode === 'team');
     $('m-ctf').classList.toggle('on', snap.mode === 'ctf');
+    $('m-br').classList.toggle('on', snap.mode === 'br');
+    $('max').textContent = snap.max;
     $('shuffle').classList.toggle('on', teamish() && snap.players.length >= 2);
     var nBots = snap.players.filter(function (p) { return p.ai; }).length;
     $('bot-n').textContent = nBots;
@@ -385,9 +388,10 @@
     var st = snap.settings || {};
     var WTXT = { normal: '페인트볼 총', sniper: '저격총 한 방 · 누르면 조준경, 떼면 발사', mg: '머신건 50발 · 다 쓰면 2초 장전', rpg: 'RPG 5발 · 다 쓰면 2.5초 장전 · 직격 100, 폭발 80' }[snap.weapon || 'normal'];
     Array.prototype.forEach.call(document.querySelectorAll('#weapons button'), function (b) { b.classList.toggle('on', b.getAttribute('data-w') === (snap.weapon || 'normal')); });
-    $('modehint').textContent = WTXT + ' · ' + (snap.mode === 'train' ? '혼자서도 가능 · 고정·이동 표적, 아이템 연습 · 시간제한 없음' : snap.mode === 'team'
+    $('modehint').textContent = (snap.mode === 'br' ? '' : WTXT + ' · ') + (snap.mode === 'train' ? '혼자서도 가능 · 고정·이동 표적, 아이템 연습 · 시간제한 없음' : snap.mode === 'team'
       ? (snap.target || 2000) + '점 먼저 달성하면 승리 · 거점 1인당 초당 25점 · 팀 이름표를 누르면 팀 변경'
       : snap.mode === 'ctf' ? '상대 깃발을 우리 기지로 · ' + ((snap.ctf && snap.ctf.target) || 3) + '점 먼저 승리 · ' + Math.round(((snap.ctf && snap.ctf.sec) || 300) / 60) + '분 뒤엔 점수 → 킬 수 → 연장전'
+      : snap.mode === 'br' ? '300×300m 큰 맵 · 목숨 하나 · 권총으로 시작해 무기를 주워요 · 줄어드는 자기장 밖은 데미지 · 붕대로만 회복 · 최대 10명(봇 포함)'
       : '3분 동안 점수를 가장 많이 모은 사람이 우승');
     Array.prototype.forEach.call(document.querySelectorAll('.opt'), function (el) {
       var k = el.getAttribute('data-k');
@@ -530,10 +534,11 @@
     });
   }
 
+  var zoneNow = null, aliveNow = 0, supNow = [], staticCv = null, staticKey = '';
   function setGame(on) {
     if (on === mapOn) return;
     mapOn = on;
-    if (on) { pos = {}; paint = []; items = []; rpgNow = null; booms = []; $('feed').textContent = ''; lastT = performance.now(); mapRaf = requestAnimationFrame(drawMap); }
+    if (on) { pos = {}; paint = []; items = []; rpgNow = null; booms = []; zoneNow = null; supNow = []; staticKey = ''; $('feed').textContent = ''; lastT = performance.now(); mapRaf = requestAnimationFrame(drawMap); }
     else cancelAnimationFrame(mapRaf);
   }
 
@@ -547,7 +552,8 @@
       seen[a[0]] = true;
     });
     Object.keys(pos).forEach(function (id) { if (!seen[id]) delete pos[id]; });
-    items = m.it || []; rpgNow = m.rg || null;
+    if (m.it) items = m.it; rpgNow = m.rg || null;
+    if (m.zn) { zoneNow = m.zn; aliveNow = m.al; supNow = m.sp || []; var t = m.zn[6]; $('timer').textContent = m.al + '명 · ' + (m.zn[8] >= 5 ? '끝' : Math.floor(t / 60) + ':' + ('0' + (t % 60)).slice(-2)); $('timer').classList.toggle('end', !!m.zn[7]); }
     if (m.br) brNow = m.br;
     if (m.ts) {
       showTeamScore(m.ts);
@@ -661,13 +667,21 @@
     if (!MAPS) return;
     MAP = MAPS[snap.map || (teamish() ? 'team' : 'ffa')];
     var TH = { field: ['#6f7460', '#9cc47a'], yard: ['#55585d', '#8b8d8f'], garden: ['#5d7a4a', '#a9cf87'], ice: ['#8fa3b3', '#cfe6f2'],
-      factory: ['#3a3d44', '#9d988f'], canyon: ['#8a6a48', '#d9b98a'] }[MAP.theme] || ['#4a5173', '#d6d1c2'];
+      factory: ['#3a3d44', '#9d988f'], canyon: ['#8a6a48', '#d9b98a'], br: ['#4f6b3c', '#93bf6e'] }[MAP.theme] || ['#4a5173', '#d6d1c2'];
     var field = MAP.theme === 'field', yard = MAP.theme === 'yard';
     var pad = Math.max(20, Math.min(cw, ch) * 0.05);
     var S = Math.min((cw - pad * 2) / MAP.w, (ch - pad * 2) / MAP.d);
     var ox = cw / 2, oy = ch / 2;
     var X = function (x) { return ox + x * S; }, Y = function (z) { return oy + z * S; };
 
+    // 큰 맵(배틀로얄)은 바닥·건물·나무를 한 번만 그려 두고 복사 (메인 화면 컴퓨터 부담 줄이기)
+    var bigMap = !!MAP.br, realG = g, skipStatic = false;
+    if (bigMap) {
+      var sk = snap.map + ':' + cv.width + 'x' + cv.height;
+      if (staticKey === sk) skipStatic = true;
+      else { staticKey = sk; staticCv = staticCv || document.createElement('canvas'); staticCv.width = cv.width; staticCv.height = cv.height; g = staticCv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, cw, ch); }
+    }
+    if (!skipStatic) {
     // 바닥
     g.fillStyle = TH[0]; rrect(X(-MAP.w / 2) - 8, Y(-MAP.d / 2) - 8, MAP.w * S + 16, MAP.d * S + 16, 14); g.fill();
     g.fillStyle = TH[1]; rrect(X(-MAP.w / 2), Y(-MAP.d / 2), MAP.w * S, MAP.d * S, 6); g.fill();
@@ -709,7 +723,7 @@
 
     // 물감 자국
     g.globalAlpha = 0.75;
-    paint.forEach(function (q) {
+    if (!bigMap) paint.forEach(function (q) {
       if (Math.abs(q.x) > MAP.w / 2 || Math.abs(q.z) > MAP.d / 2) return;
       g.beginPath(); g.arc(X(q.x), Y(q.z), Math.max(2.5, 0.28 * S), 0, Math.PI * 2); g.fillStyle = q.c; g.fill();
     });
@@ -733,17 +747,39 @@
       g.globalAlpha = 0.55; g.beginPath(); g.arc(X(t.x), Y(t.z), 1.9 * S, 0, Math.PI * 2); g.fillStyle = '#2f8f4e'; g.fill(); g.globalAlpha = 1;
       g.beginPath(); g.arc(X(t.x), Y(t.z), 0.4 * S, 0, Math.PI * 2); g.fillStyle = '#7a5536'; g.fill();
     });
+    }
+    if (bigMap) { g = realG; g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(staticCv, 0, 0); g.setTransform(dpr, 0, 0, dpr, 0, 0); }
+    // 배틀로얄: 자기장 (밖은 보라색), 다음 자기장 (흰 점선), 보급품
+    if (bigMap && zoneNow) {
+      var zc = zoneNow;
+      g.save(); g.beginPath(); g.rect(X(-MAP.w / 2), Y(-MAP.d / 2), MAP.w * S, MAP.d * S); g.arc(X(zc[0]), Y(zc[1]), zc[2] * S, 0, Math.PI * 2, true);
+      g.fillStyle = 'rgba(110,70,230,.42)'; g.fill('evenodd'); g.restore();
+      g.lineWidth = 3; g.strokeStyle = '#d8ccff'; g.beginPath(); g.arc(X(zc[0]), Y(zc[1]), zc[2] * S, 0, Math.PI * 2); g.stroke();
+      if (zc[5] > 0.5 && zc[5] < zc[2] - 0.5) { g.setLineDash([8, 6]); g.lineWidth = 2; g.strokeStyle = '#fff'; g.beginPath(); g.arc(X(zc[3]), Y(zc[4]), zc[5] * S, 0, Math.PI * 2); g.stroke(); g.setLineDash([]); }
+    }
+    if (bigMap) supNow.forEach(function (q) {
+      var sx = X(q[0]), sy = Y(q[1]), sr = Math.max(9, 1.2 * S);
+      g.fillStyle = q[2] > 0 ? '#ffe27a' : '#c33f2f'; g.fillRect(sx - sr, sy - sr, sr * 2, sr * 2);
+      g.lineWidth = 2; g.strokeStyle = '#ffd23a'; g.strokeRect(sx - sr, sy - sr, sr * 2, sr * 2);
+      if (q[2] > 0) { g.fillStyle = '#14151c'; g.font = '900 12px ui-rounded, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(q[2], sx, sy + 1); }
+    });
 
     // 아이템(보호막=파란 육각형, 투명=보라 원), RPG, 폭발
     items.forEach(function (q) {
       var px = X(q[2]), py = Y(q[3]), r = Math.max(8, 0.7 * S);
+      if (q[1] >= 3) { // 배틀로얄 아이템: 작은 점 (일반 총 / 저격총 / 머신건 / RPG / 붕대)
+        var IC = { 3: '#4fe0c8', 4: '#9be7ff', 5: '#ff8a2e', 6: '#ffc21a', 7: '#ff6a6a' };
+        g.beginPath(); g.arc(px, py, Math.max(3, 0.5 * S), 0, Math.PI * 2); g.fillStyle = IC[q[1]]; g.fill(); g.lineWidth = 1; g.strokeStyle = '#14151c'; g.stroke();
+        return;
+      }
+      if (bigMap) r = Math.max(4, 0.6 * S);
       g.beginPath();
       if (q[1] === 0) { for (var hi = 0; hi < 6; hi++) { var ha = hi / 6 * Math.PI * 2 - Math.PI / 2; if (hi) g.lineTo(px + Math.cos(ha) * r, py + Math.sin(ha) * r); else g.moveTo(px + Math.cos(ha) * r, py + Math.sin(ha) * r); } g.closePath(); g.fillStyle = '#46a0ff'; }
       else if (q[1] === 2) { g.rect(px - r, py - r, r * 2, r * 2); g.fillStyle = '#ff8a2e'; }
       else { g.arc(px, py, r, 0, Math.PI * 2); g.fillStyle = '#a878ff'; }
       g.fill(); g.lineWidth = 2; g.strokeStyle = '#fff'; g.stroke();
       g.fillStyle = '#fff'; g.font = '900 ' + Math.max(9, 0.7 * S) + 'px ui-rounded, system-ui, sans-serif';
-      g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(q[1] === 0 ? 'S' : q[1] === 2 ? 'M' : '?', px, py + 1);
+      g.textAlign = 'center'; g.textBaseline = 'middle'; if (!bigMap) g.fillText(q[1] === 0 ? 'S' : q[1] === 2 ? 'M' : '?', px, py + 1);
     });
     if (rpgNow && rpgNow[0] === 0) {
       var rx = X(rpgNow[1]), ry = Y(rpgNow[2]), rr = Math.max(10, 0.9 * S);
@@ -787,7 +823,7 @@
       o.x += (o.tx - o.x) * k; o.z += (o.tz - o.z) * k; o.yaw += (o.tyaw - o.yaw) * k;
       var px = X(o.x), py = Y(o.z);
       var a = Math.atan2(-Math.cos(o.yaw), -Math.sin(o.yaw)); // 화면에서 바라보는 방향
-      g.beginPath(); g.moveTo(px, py); g.arc(px, py, 4.5 * S, a - 0.5, a + 0.5); g.closePath();
+      g.beginPath(); g.moveTo(px, py); g.arc(px, py, Math.max(4.5 * S, bigMap ? 26 : 0), a - 0.5, a + 0.5); g.closePath();
       var pc = colorOf(p);
       g.globalAlpha = 0.28; g.fillStyle = pc; g.fill(); g.globalAlpha = 1;
       var r = Math.max(7, 0.6 * S);
@@ -831,6 +867,9 @@
       else if (m.t === 'item') onItem(m);
       else if (m.t === 'fall') onFall(m);
       else if (m.t === 'flag') onFlag(m);
+      else if (m.t === 'out') { var ov = byId(m.id); if (ov) feedLine([ov, ' 탈락 (' + m.place + '위) · 남은 ' + m.left + '명']); SFX.play('fall', 0.4); }
+      else if (m.t === 'zonek') { var zv = byId(m.id); if (zv) feedLine([zv, ' 자기장에 쓰러짐']); }
+      else if (m.t === 'sup') { if (m.ev === 'drop') { feedLine(['보급품이 떨어지고 있어요!']); SFX.play('alarm'); } else feedLine(['보급품 도착']); }
     };
     ws.onclose = function () {
       $('net').classList.add('on');
@@ -851,6 +890,7 @@
   $('m-ffa').onclick = function () { send({ t: 'mode', mode: 'ffa' }); };
   $('m-team').onclick = function () { send({ t: 'mode', mode: 'team' }); };
   $('m-ctf').onclick = function () { send({ t: 'mode', mode: 'ctf' }); };
+  $('m-br').onclick = function () { send({ t: 'mode', mode: 'br' }); };
   $('bot-plus').onclick = function () { send({ t: 'bot', op: 'add' }); };
   $('bot-minus').onclick = function () { send({ t: 'bot', op: 'remove' }); };
   Array.prototype.forEach.call(document.querySelectorAll('#botbar .lv'), function (b) { b.onclick = function () { send({ t: 'bot', op: 'level', level: b.getAttribute('data-lv') }); }; });
