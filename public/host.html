@@ -58,7 +58,12 @@
   .slot:hover .kick, .kick:focus-visible { opacity: 1; }
   .kick:hover { color: #fff; background: #3a3d50; }
 
-  .modes { display: grid; grid-template-columns: 1fr 1fr 1.25fr 1fr auto auto; gap: 8px; }
+  .modes { display: grid; grid-template-columns: 1fr 1fr 1.2fr 1.2fr 1fr auto auto; gap: 6px; }
+  .modes button:not(.gear) { font-size: clamp(14px, 1.25vw, 18px); padding: 0 4px; white-space: nowrap; }
+  .slots.many { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .slots.many .slot { height: clamp(40px, 6vh, 56px); padding: 0 12px; gap: 10px; }
+  .slots.many .slot .nm { font-size: clamp(15px, 1.4vw, 20px); }
+  .weapons.hide { display: none; }
   .botbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .botbar .bl { font-weight: 900; font-size: 16px; }
   .botbar button { height: 36px; min-width: 36px; padding: 0 12px; border-radius: 11px; border: 2px solid var(--line); background: var(--panel); color: var(--text); font: 900 15px var(--font); cursor: pointer; }
@@ -106,7 +111,7 @@
   .modehint { margin: -4px 0 2px; font-size: 14px; color: var(--dim); font-weight: 600; min-height: 20px; }
   .tchip { border: 0; border-radius: 9px; padding: 6px 12px; font: 900 13px var(--font); color: #fff; cursor: pointer; letter-spacing: .06em; }
   .tchip:hover { filter: brightness(1.15); }
-  .start {
+  .start { position: sticky; bottom: 14px; z-index: 5;
     margin-top: 8px; height: clamp(56px, 9vh, 76px); border: 0; border-radius: 20px; background: var(--pink); color: #fff;
     font: 900 clamp(20px, 2vw, 28px) var(--font); box-shadow: 0 7px 0 #b31f5a; cursor: pointer;
   }
@@ -312,6 +317,8 @@
 
   function render() {
     var box = $('slots');
+    box.classList.toggle('many', snap.max > 6); // 배틀로얄 10자리는 두 줄로
+    $('weapons').classList.toggle('hide', snap.mode === 'br'); // 배틀로얄은 무기를 주워서 씀
     box.textContent = '';
     var ready = 0;
     for (var i = 0; i < snap.max; i++) {
