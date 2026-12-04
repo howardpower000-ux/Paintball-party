@@ -130,3 +130,7 @@ start.command        맥에서 더블클릭으로 서버 켜기
 - [three.js](https://threejs.org) — 3D 그래픽 (MIT 라이선스). `public/vendor`에 파일로 들어 있어서 따로 설치하지 않아요.
 - [ws](https://github.com/websockets/ws) — 실시간 통신 (MIT 라이선스)
 - [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) — QR 코드 (MIT 라이선스)
+
+## PARTY HUB로 같이 켜기
+
+party-hub 폴더를 이 폴더 옆에 두고 켜면 카트 파티 · 페인트볼 파티가 같이 켜지고, 허브의 계정 하나로 두 게임에 로그인해요. 자세한 건 party-hub의 README를 보세요. 이 폴더만 따로 켜면 예전과 똑같이 돌아가요.

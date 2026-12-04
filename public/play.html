@@ -192,6 +192,7 @@
   </section>
 </main>
 
+<script src="/hub.js"></script>
 <script src="/sfx.js"></script>
 <script src="/emblems.js"></script>
 <script>
@@ -267,8 +268,14 @@
     bad_code: '그런 코드가 없어요. 다시 확인해 주세요',
     code_in_use: '이 코드로 이미 누가 들어와 있어요',
     code_in_game: '게임 중에는 코드를 바꿀 수 없어요',
-    solo_busy: '다른 사람이 들어와 있어서 혼자 하기를 할 수 없어요'
+    solo_busy: '다른 사람이 들어와 있어서 혼자 하기를 할 수 없어요',
+    code_other_acct: '다른 계정에 연결된 코드예요',
+    acct_has_code: '이 계정에는 이미 기록이 있는 다른 코드가 연결돼 있어요',
+    acct_in_use: '이 계정으로 이미 다른 폰이 들어와 있어요'
   };
+  // 허브로 들어왔으면: 로그인은 허브 계정(기록이 계정에 연결된 개인 코드에 쌓임), 닉네임도 허브에서 정한 것
+  var HUB = window.HUB || null, hubAcct = null, hubAuthed = !(HUB && HUB.token), hubGotYou = false, hubJoined = false;
+  function hubAutoJoin() { if (HUB && HUB.name && !hubJoined && hubAuthed && hubGotYou && !me) { hubJoined = true; $('name').value = HUB.name; $('go').click(); } }
 
   function show(id) {
     ['scr-join', 'scr-wait', 'scr-game', 'scr-stop'].forEach(function (s) {
@@ -287,7 +294,8 @@
       $('join-sub').textContent = busy ? ERR.in_game : full ? ERR.full : '닉네임을 정하고 참가하세요';
       $('msg').textContent = notice;
       $('code').style.display = codeMode ? '' : 'none';
-      $('usecode').textContent = codeMode ? '코드 없이 들어가기' : '다른 기기에서 쓰던 코드로 들어가기';
+      $('usecode').textContent = codeMode ? '코드 없이 들어가기' : hubAcct ? '쓰던 개인 코드를 계정 ' + hubAcct + '에 연결하기' : '다른 기기에서 쓰던 코드로 들어가기';
+      if (hubAcct && !editing) $('join-sub').textContent = '계정 ' + hubAcct + '(으)로 들어가요';
       return show('scr-join');
     }
     // 게임 중에는 대기실 화면이 가려져 있으니 다시 그리지 않음 (점수가 바뀔 때마다 그리면 폰이 잠깐씩 멈칫함)
@@ -316,7 +324,7 @@
     var initial = Array.from(me.name)[0] || '?';
     $('badge').textContent = initial;
     $('badge2').textContent = initial;
-    $('myname').textContent = me.name;
+    $('myname').textContent = me.name + (hubAcct ? ' · ' + hubAcct : '');
     var rec = me.rec;
     $('rec').style.display = rec ? '' : 'none';
     if (rec) {
@@ -374,6 +382,7 @@
       retry = 0;
       $('net').classList.remove('on');
       send({ t: 'hello', key: key });
+      if (HUB && HUB.token) send({ t: 'auth', hub: HUB.token });
     };
     ws.onmessage = function (ev) {
       var m;
@@ -381,7 +390,9 @@
       if (m.t === 'spawn') { lastSpawn = m; }
       if (m.t === 'inv') lastInv = m; // 게임 화면이 켜지기 전에 온 소지품도 기억
       if (m.t === 'w' || m.t === 'spawn' || m.t === 'shot' || m.t === 'fall' || m.t === 'item' || m.t === 'fire' || m.t === 'flag' || m.t === 'pong' || m.t === 'inv' || m.t === 'sup' || m.t === 'out' || m.t === 'zonek') { if (game) game.onMessage(m); return; }
+      if (m.t === 'acct') { hubAcct = m.ok ? m.id : null; hubAuthed = true; hubAutoJoin(); render(); return; }
       if (m.t === 'you') {
+        if (!m.id) { hubGotYou = true; setTimeout(hubAutoJoin, 0); }
         if (m.id) {
           me = m; editing = false; notice = ''; codeMode = false; $('code').value = ''; loadGame();
           if (m.rec && m.rec.code) store.set(CODE_NAME, m.rec.code);
@@ -421,7 +432,7 @@
     var name = $('name').value.trim();
     if (!name) { notice = ERR.bad_name; return render(); }
     notice = '';
-    store.set(NICK_NAME, name);
+    store.set(NICK_NAME, name); if (HUB) HUB.setName(name);
     $('name').blur();
     if (window.SFX) SFX.unlock();
     var typed = codeMode ? $('code').value.trim() : '';
@@ -491,7 +502,7 @@
   soundLabel();
   document.addEventListener('pointerdown', function () { if (window.SFX) SFX.unlock(); });
 
-  $('name').value = store.get(NICK_NAME) || '';
+  $('name').value = (HUB && HUB.name) || store.get(NICK_NAME) || '';
   render();
   connect();
 })();

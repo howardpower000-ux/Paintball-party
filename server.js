@@ -68,6 +68,17 @@ const COLORS = ['#ff3d8b', '#2f8bff', '#3ddc5b', '#ffc21a', '#9b5cff', '#ff7a1a'
 
 let port = Number(process.env.PORT) || 3000;
 
+// ---------- 허브(party-hub) ----------
+// 허브로 켜지면 HUB_URL이 넘어옴. 로그인은 허브에서 하고, 여기는 폰이 가져온 표(token)를 허브에 물어 누구인지 앎.
+// 허브 계정은 개인 코드 하나와 연결됨 (record.acct = 아이디) → 어느 폰에서 들어와도 같은 기록이 이어짐
+const HUB_URL = process.env.HUB_URL || null, HUB_PORT = Number(process.env.HUB_PORT) || 0, HUB_DIR = process.env.HUB_DIR || null;
+function hubWho(token, cb) { // 허브에 '이 표는 누구 거예요?' → cb(아이디 | null)
+  if (!HUB_URL || typeof token !== 'string' || token.length < 10 || token.length > 100) return cb(null);
+  let done = false; const fin = (v) => { if (!done) { done = true; cb(v); } };
+  const req = http.get(HUB_URL + '/api/who?t=' + encodeURIComponent(token), (r) => { let b = ''; r.on('data', (c) => { b += c; }); r.on('end', () => { try { const j = JSON.parse(b); fin(typeof j.id === 'string' ? j.id : null); } catch { fin(null); } }); });
+  req.on('error', () => fin(null)); req.setTimeout(3000, () => { req.destroy(); fin(null); });
+}
+
 // ---------- 네트워크 주소 ----------
 
 function isV4(a) { return a.family === 'IPv4' || a.family === 4; }
@@ -89,7 +100,7 @@ function lanAddresses() {
 function joinUrl() {
   const lan = lanAddresses();
   const host = process.env.HOST_IP || (lan[0] && lan[0].address) || 'localhost';
-  return `http://${host}:${port}/`;
+  return `http://${host}:${HUB_PORT || port}/`; // (허브로 켰으면 QR은 허브 주소: 거기서 로그인하고 이 게임으로 넘어옴)
 }
 
 // 이 컴퓨터에서 온 연결인지 확인 (메인 화면은 이 컴퓨터에서만 열 수 있음)
@@ -275,6 +286,11 @@ function tierOf(rec) {
   if (rec.g < PLACEMENT_GAMES) return '배치 ' + rec.g + '/' + PLACEMENT_GAMES;
   return TIERS.find((t) => rec.r >= t[0])[1];
 }
+function acctCode(id) { // 이 허브 계정에 연결된 개인 코드
+  if (!id) return null;
+  for (const r of Object.values(records)) if (r.acct === id) return r.code;
+  return null;
+}
 function rankInfo(p) {
   const rec = p.code && records[p.code];
   if (!rec) return null;
@@ -448,6 +464,13 @@ function attach(ws, p) {
 function validKey(k) { return typeof k === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(k); }
 
 function onPlayerMessage(ws, m) {
+  if (m.t === 'auth' && HUB_URL) { // 허브 계정으로 로그인
+    return hubWho(m.hub, (id) => {
+      if (ws.readyState !== 1) return;
+      ws.acct = id || null;
+      send(ws, { t: 'acct', ok: !!id, id: id || null, code: acctCode(id) });
+    });
+  }
   if (m.t === 'hello') {
     const p = validKey(m.key) ? players.get(m.key) : null;
     if (p) { attach(ws, p); broadcast(); }
@@ -465,6 +488,22 @@ function onPlayerMessage(ws, m) {
       if (!code || !records[code]) return send(ws, { t: 'error', code: 'bad_code' });
       if (p && p.code !== code && phase !== 'lobby') return send(ws, { t: 'error', code: 'code_in_game' });
     } else if (code && !records[code]) code = null;
+    if (ws.acct) { // 허브 계정으로 들어옴: 계정에 연결된 코드를 씀
+      const mine = acctCode(ws.acct);
+      if (m.claim) { // 쓰던 코드를 이 계정에 연결
+        const r = records[code];
+        if (r.acct && r.acct !== ws.acct) return send(ws, { t: 'error', code: 'code_other_acct' });
+        if (mine && mine !== code) {
+          if (records[mine].g > 0) return send(ws, { t: 'error', code: 'acct_has_code' });
+          delete records[mine].acct; // (아직 한 판도 안 한 빈 기록이면 연결을 풀고 쓰던 코드로 바꿔 줌)
+        }
+        if (r.acct !== ws.acct) { r.acct = ws.acct; saveRecords(); console.log(`  ${code} → 계정 ${ws.acct}에 연결`); }
+      } else if (mine) code = mine;
+      else if (code && !records[code].acct) { records[code].acct = ws.acct; saveRecords(); console.log(`  ${code} → 계정 ${ws.acct}에 연결 (이 폰에 있던 코드)`); } // 이 폰에 저장돼 있던 코드를 계정에 연결
+      else code = null;
+      const busy = code && [...players.values()].find((q) => q.code === code && q.key !== m.key);
+      if (busy) return send(ws, { t: 'error', code: 'acct_in_use' });
+    }
     const holder = code && [...players.values()].find((q) => q.code === code && q.key !== m.key);
     if (holder) {
       if (m.claim) return send(ws, { t: 'error', code: 'code_in_use' });
@@ -474,6 +513,7 @@ function onPlayerMessage(ws, m) {
       p.name = uniqueName(name, p.key); // 닉네임 변경
       if (code && code !== p.code) p.code = code;
       if (!p.code) p.code = newRecord(p.name).code;
+      if (ws.acct && !records[p.code].acct) records[p.code].acct = ws.acct;
       records[p.code].name = p.name; saveRecords();
       attach(ws, p);
     } else {
@@ -485,6 +525,7 @@ function onPlayerMessage(ws, m) {
             x: 0, z: 0, yaw: 0, pitch: 0, score: 0, kills: 0, deaths: 0,
             hp: MAX_HP, respawnAt: 0, safeUntil: 0, lastShot: 0, regenAt: 0, mag: 0, reloadUntil: 0, proj: new Map() };
       p.code = code || newRecord(p.name).code;
+      if (ws.acct && !records[p.code].acct) { records[p.code].acct = ws.acct; saveRecords(); } // (새로 만든 기록을 계정에 연결)
       if (records[p.code].name !== p.name) { records[p.code].name = p.name; saveRecords(); }
       players.set(p.key, p);
       attach(ws, p);
@@ -1937,6 +1978,12 @@ const server = http.createServer((req, res) => {
     return sendFile(res, path.join(PUBLIC_DIR, 'host.html'));
   }
   if (pathname === '/favicon.ico') { res.writeHead(204); return res.end(); }
+  if (pathname === '/hub.js') { // 허브 연결 스크립트 (허브 없이 켰으면 window.HUB = null)
+    res.writeHead(200, { 'Content-Type': TYPES['.js'], 'Cache-Control': 'no-store' });
+    if (!HUB_URL) return res.end('window.HUB = null;');
+    let boot = ''; try { boot = fs.readFileSync(path.join(HUB_DIR || '', 'public', 'hubboot.js'), 'utf8'); } catch { /* 허브 파일을 못 찾음 */ }
+    return res.end('window.HUB_CFG = ' + JSON.stringify({ port: HUB_PORT, game: process.env.HUB_GAME || 'paint' }) + ';\n' + (boot || 'window.HUB = null;'));
+  }
   if (pathname === '/api/info') {
     res.writeHead(200, { 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({ url: joinUrl(), addresses: lanAddresses() }));
