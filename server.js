@@ -722,6 +722,20 @@ const BOT_LEVELS = {
   normal: { label: '보통', react: 650, sigma: 0.05, distK: 0.0011, lead: 0.45, head: 0.08, gap: 400, strafe: 0.35, fov: 100, hear: 16, retreat: 0, turn: 5, scope: 1500, keep: 0 },
   hard: { label: '어려움', react: 380, sigma: 0.03, distK: 0.0007, lead: 0.8, head: 0.25, gap: 280, strafe: 0.75, fov: 125, hear: 26, retreat: 30, turn: 8, scope: 950, keep: 8 },
   hell: { label: '지옥', react: 220, sigma: 0.017, distK: 0.00045, lead: 1.0, head: 0.5, gap: 215, strafe: 1.0, fov: 150, hear: 36, retreat: 40, turn: 12, scope: 650, keep: 9 },
+  // 지옥 위 세 단계: 숫자(반응·조준)는 사람이 낼 수 있는 범위 안에서 조금씩만 올리고, 대신 "잘하는 사람이 하는 행동"을 단계마다 더함.
+  // 여전히 벽 너머는 못 보고, 등 뒤는 못 보고, 반응 시간과 조준 오차가 있음 → 뒤를 잡거나 엄폐물을 끼고 싸우면 이길 수 있음.
+  //   aim   영리한 조준: 몸이 가려져 있으면 머리를 봄, 상대가 벽에 막힐 자리는 앞질러 보지 않음, 사라진 상대가 갔을 곳을 짐작 (2: 로켓은 발밑으로)
+  //   juke  영리한 피하기: 벽·물 쪽으로 피하지 않음, 맞으면 방향을 바꿈, 박자가 불규칙
+  //   focus 표적 고르기: 나를 쏘는 상대·깃발 든 상대·싸우던 상대를 먼저
+  //   hold  놓친 상대가 사라진 자리를 겨누고 기다림 → 거기서 다시 나오면 반응 시간이 이 배수로 줄어듦
+  //   mem   놓친 상대를 기억하는 시간 (ms, 기본 5000)
+  //   cover 엄폐: 체력이 적거나 장전 중이면 가까운 엄폐물 뒤로 숨어, 들어온 모서리를 겨누고 기다림 (상대가 6초 안 보이면 다시 나옴)
+  //   heal  숨은 김에 체력이 70까지 찰 때까지 기다림 (길어도 11초, 거점 점령 팀전은 제외)
+  //   flank 돌아 들어가기: 놓친 상대에게 곧장 가지 않고 옆으로 돌아갈 확률
+  //   call  콜아웃: 본 적의 위치를 가까운 팀원 봇에게 알려 줌 (팀전·깃발 뺏기)
+  inferno: { label: '불지옥', react: 200, sigma: 0.015, distK: 0.0004, lead: 1.0, head: 0.55, gap: 205, strafe: 1.0, fov: 155, hear: 40, retreat: 40, turn: 13, scope: 600, keep: 9, aim: 1, juke: 1, focus: 1, hold: 0.8, mem: 6500 },
+  abyss: { label: '심연', react: 185, sigma: 0.0135, distK: 0.00036, lead: 1.0, head: 0.6, gap: 195, strafe: 1.0, fov: 160, hear: 44, retreat: 45, turn: 14, scope: 560, keep: 9, aim: 1, juke: 1, focus: 1, hold: 0.7, mem: 8000, cover: 1 },
+  god: { label: '신', react: 170, sigma: 0.012, distK: 0.00032, lead: 1.0, head: 0.65, gap: 185, strafe: 1.0, fov: 165, hear: 48, retreat: 50, turn: 15, scope: 520, keep: 9, aim: 2, juke: 1, focus: 1, hold: 0.6, mem: 10000, cover: 1, heal: 1, flank: 0.6, call: 1 },
 };
 const BOT_NAMES = ['번개', '도토리', '망고', '콩떡', '호떡', '감자', '치즈', '모찌', '쿠키', '두부', '라떼', '젤리', '만두', '누룽지'];
 const BOT_SPEED = 7.0;        // 사람과 같은 이동 속도 (m/s)
@@ -978,12 +992,26 @@ function botWeapon(p) {
   return weapon === 'mg' ? 'mg' : weapon === 'rpg' ? 'rpg' : weapon === 'sniper' ? 'snipe' : 'basic';
 }
 // 조준: 목표 지점을 정하고(움직이면 미리 봄) 난이도만큼 흔들어서 방향을 만듦
-function botAimDir(p, t, L, speed, head) {
+function botAimDir(p, t, L, speed, head, kind) {
   const o = [p.x - Math.sin(p.yaw) * 0.45, BOT_EYE - 0.1, p.z - Math.cos(p.yaw) * 0.45];
-  const ty = (head ? 1.45 : 0.95 + (Math.random() - 0.5) * 0.3) + (t.y || 0);
+  let ty = (head ? 1.45 : 0.95 + (Math.random() - 0.5) * 0.3) + (t.y || 0);
   let ax = t.x, az = t.z;
   const dist0 = Math.hypot(ax - o[0], az - o[2]);
-  if (speed < 1e6) { const fl = dist0 / speed * L.lead; ax += (t.vx || 0) * fl; az += (t.vz || 0) * fl; }
+  if (speed < 1e6) {
+    const fl = dist0 / speed * L.lead;
+    let lx = (t.vx || 0) * fl, lz = (t.vz || 0) * fl;
+    const ll = Math.hypot(lx, lz);
+    if (L.aim && ll > 0.3) { // 상대가 가는 쪽이 벽이면 거기까지만 앞질러 봄 (벽 속을 겨누지 않음)
+      const free = rayWorld([t.x, 0.9 + (t.y || 0), t.z], [lx / ll, 0, lz / ll], ll + 0.6) - 0.6;
+      if (free < ll) { const k = Math.max(0, free) / ll; lx *= k; lz *= k; }
+    }
+    ax += lx; az += lz;
+  }
+  if (L.aim) {
+    const y0 = t.y || 0;
+    if (kind === 'rpg' && L.aim >= 2 && y0 < 0.5 && dist0 > 5 && dist0 < 14 && canSee(p.x, p.z, t.x, t.z, 0.25)) ty = 0.05; // 가까운 로켓은 발밑으로 (빗나가도 폭발에 휘말리게). 멀면 땅에 스치듯 맞아 한참 앞뒤로 빗나가므로 몸을 겨눔
+    else if (!head && !canSee(p.x, p.z, t.x, t.z, BOT_CHEST + y0)) ty = 1.45 + y0;                          // 몸이 가려져 있으면 보이는 머리를 겨눔
+  }
   const dx = ax - o[0], dy = ty - o[1], dz = az - o[2], len = Math.hypot(dx, dy, dz);
   const tSpeed = Math.hypot(t.vx || 0, t.vz || 0);
   const sigma = L.sigma + L.distK * len + 0.006 * tSpeed * (1 - L.lead * 0.6) + (p.b.moving ? 0.008 : 0);
@@ -1013,7 +1041,7 @@ function botShoot(p, t, L, now) {
   const kind = botWeapon(p);
   const speed = kind === 'mg' ? SPEED_MG : kind === 'rpg' ? SPEED_RPG : kind === 'snipe' ? 1e9 : SPEED_BASIC; // 권총도 일반 총과 같은 속도
   const head = Math.random() < L.head;
-  const { o, d } = botAimDir(p, t, L, speed, head);
+  const { o, d } = botAimDir(p, t, L, speed, head, kind);
   // 팀원이 앞을 막고 있으면 쏘지 않음
   const firstHit = rayPlayers(p, o, d, rayWorld(o, d, 120));
   if (firstHit.who && !isEnemy(p, firstHit.who) && firstHit.who !== t) return false;
@@ -1052,6 +1080,80 @@ function botShoot(p, t, L, now) {
 
 // ---------- 판단 ----------
 function teamBase(team) { return ctf ? ctf.flags[team] : null; }
+// 엄폐 자리 찾기: 가까운 곳 중 (fx, fz)에 있는 상대 눈에 몸·머리·어깨가 모두 안 보이는 자리. 없으면 null
+function findCover(p, fx, fz) {
+  const fdx = fx - p.x, fdz = fz - p.z, fl = Math.hypot(fdx, fdz) || 1;
+  let best = null, bs = Infinity;
+  for (let k = 0; k < 36; k++) {
+    const a = Math.random() * Math.PI * 2, r = 1.2 + Math.random() * 9;
+    const x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r;
+    if (!walkableAt(x, z)) continue;
+    const toward = (Math.cos(a) * fdx + Math.sin(a) * fdz) / fl; // 1이면 상대 쪽으로 가는 자리
+    const cl = Math.hypot(x - fx, z - fz) || 1;
+    let s = r + (toward > 0.2 ? 7 * toward : 0) + (cl < 6 ? 8 : 0);
+    if (s >= bs) continue;
+    const px = -(z - fz) / cl * 0.5, pz = (x - fx) / cl * 0.5; // 상대가 볼 때 좌우 어깨
+    if (canSee(fx, fz, x, z, BOT_CHEST) || canSee(fx, fz, x, z, BOT_HEADY) || canSee(fx, fz, x + px, z + pz, BOT_CHEST) || canSee(fx, fz, x - px, z - pz, BOT_CHEST)) continue;
+    if (!straight(p.x, p.z, x, z)) s += 3; // 돌아가야 닿는 자리는 조금 덜 좋음
+    if (s < bs) { bs = s; best = [x, z]; }
+  }
+  return best;
+}
+// 엄폐 (심연·신): 체력이 적거나 장전 중이면 엄폐물 뒤로. 숨어 있는 동안은 그 자리를 지킴. 숨을 일이 없으면 null
+function coverGoal(p, L, now, foe) {
+  const b = p.b;
+  const fd = foe ? Math.hypot(foe.x - p.x, foe.z - p.z) : Infinity;
+  const threat = foe || (b.mem && now - b.mem.t < 6000 ? b.mem : null);
+  if (b.cover) {
+    const c = b.cover;
+    // 그만 숨는 때: 체력이 찼거나(장전이 끝났거나), 너무 오래됐거나, 상대가 사라졌거나, 코앞까지 왔을 때
+    const done = c.reload ? !(p.reloadUntil > now) : p.hp >= 70;
+    const wait = L.heal && mode !== 'team'; // 거점 점령은 숨어 있는 시간이 곧 점수 손해라, 상대가 사라지면 바로 나옴
+    if (done || now > c.until || (!threat && !wait) || fd < 7) {
+      if (!done && now > c.until) b.coverCd = now + 6000; // 끝까지 못 채웠으면 한동안은 다시 숨지 않고 싸움
+      b.cover = null; b.retreatUntil = 0;
+      return null;
+    }
+    if (foe && now >= c.checkAt) { // 상대가 돌아와서 보이는 자리가 됐으면 다른 자리로
+      c.checkAt = now + 1200;
+      const g = findCover(p, foe.x, foe.z);
+      if (g) { c.x = g[0]; c.z = g[1]; }
+    }
+    b.retreatUntil = c.until;
+    return [c.x, c.z];
+  }
+  if (!foe || now < (b.coverCd || 0) || carrying(p)) return null;
+  const reload = p.reloadUntil > now + 500;
+  const hurt = p.hp <= L.retreat && fd < 25 && fd >= 7 && (!isBr() || (p.inv && p.inv.band > 0)); // 배틀로얄은 저절로 회복되지 않으니 붕대가 있을 때만
+  if (!hurt && !(reload && fd < 40)) return null;
+  const g = findCover(p, foe.x, foe.z);
+  if (!g) return null;
+  b.cover = { x: g[0], z: g[1], reload: !hurt, until: hurt ? now + 11000 : p.reloadUntil, checkAt: now + 1200 };
+  b.retreatUntil = b.cover.until;
+  return g;
+}
+// 놓친 상대 쫓기: 마지막으로 본 곳(영리한 봇은 갔을 법한 곳)으로. 신 단계는 가끔 옆으로 돌아서 들어감
+function huntGoal(p, L, now, foe) {
+  const b = p.b, m = b.mem;
+  if (foe || !L.aim) return [m.x, m.z];
+  let gx = m.x, gz = m.z;
+  const T = Math.min(1.5, (now - m.t) / 1000), ex = m.x + (m.vx || 0) * T, ez = m.z + (m.vz || 0) * T;
+  if (walkableAt(ex, ez)) { gx = ex; gz = ez; }
+  if (L.flank && b.lost) {
+    if (!b.flank || b.flank.key !== b.lost.t) { // 놓칠 때마다 한 번 정함: 곧장 갈지, 어느 쪽으로 돌지
+      b.flank = { key: b.lost.t, pt: null, until: now + 7000 };
+      const d = Math.hypot(gx - p.x, gz - p.z);
+      if (d > 9 && p.hp >= 50 && Math.random() < L.flank) {
+        const ang = Math.atan2(p.z - gz, p.x - gx) + (Math.random() < 0.5 ? -1 : 1) * (1.1 + Math.random() * 0.6), r = Math.min(12, d * 0.75);
+        const c = nearestWalk(...cellOf(gx + Math.cos(ang) * r, gz + Math.sin(ang) * r));
+        if (c) b.flank.pt = cellPos(c[0], c[1]);
+      }
+    }
+    if (b.flank.pt && now < b.flank.until && Math.hypot(b.flank.pt[0] - p.x, b.flank.pt[1] - p.z) > 2.5) return b.flank.pt;
+    b.flank.pt = null;
+  }
+  return [gx, gz];
+}
 // 배틀로얄: 자기장 안으로 → (권총뿐이면) 무기 → 붕대·보호막 → 싸움 흔적 → 자기장 안 돌아다니기
 function brGoal(p, L, now, foe) {
   const b = p.b, z = zone ? zoneAt(now) : null;
@@ -1064,13 +1166,14 @@ function brGoal(p, L, now, foe) {
     }
   }
   const inZone = (x, zz) => !z || Math.hypot(x - z.cx, zz - z.cz) < z.r - 3;
+  if (L.cover) { const g = coverGoal(p, L, now, foe); if (g) { if (inZone(g[0], g[1])) return g; b.cover = null; b.retreatUntil = 0; } }
   if (!foe) {
     const want = items.filter((it) => !it.y && Math.hypot(it.x - p.x, it.z - p.z) < 45 && inZone(it.x, it.z) && (
       (WEAPON_ITEM[it.kind] && p.gun === 'pistol') || (it.kind === 'band' && p.inv && p.inv.band < CARRY_MAX) ||
       (it.kind === 'shield' && (p.shield || 0) <= 0) || (it.kind === 'invis' && p.inv && p.inv.invis < 1)));
     if (want.length) { want.sort((a, c) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(c.x - p.x, c.z - p.z)); return [want[0].x, want[0].z]; }
   }
-  if (b.mem && now - b.mem.t < 5000) return [b.mem.x, b.mem.z];
+  if (b.mem && now - b.mem.t < (L.mem || 5000)) return huntGoal(p, L, now, foe);
   if (b.heard && now - b.heard.t < 6000 && inZone(b.heard.x, b.heard.z)) return [b.heard.x, b.heard.z];
   if (!b.goal || Math.hypot(b.goal[0] - p.x, b.goal[1] - p.z) < 3 || now - b.goalAt > 15000 || !inZone(b.goal[0], b.goal[1])) {
     b.goalAt = now;
@@ -1081,8 +1184,9 @@ function brGoal(p, L, now, foe) {
 function botGoal(p, L, now, foe) {
   const b = p.b;
   if (isBr()) return brGoal(p, L, now, foe);
-  // 1) 체력이 적으면 후퇴 (어려움·지옥)
-  if (L.retreat && p.hp <= L.retreat && foe && Math.hypot(foe.x - p.x, foe.z - p.z) < 25) {
+  // 1) 체력이 적으면 후퇴 (어려움부터). 심연·신은 먼 곳으로 달아나는 대신 가까운 엄폐물 뒤로 숨음
+  if (L.cover) { const g = coverGoal(p, L, now, foe); if (g) return g; }
+  if (L.retreat && p.hp <= L.retreat && foe && Math.hypot(foe.x - p.x, foe.z - p.z) < 25 && !(L.cover && (now < (b.coverCd || 0) || Math.hypot(foe.x - p.x, foe.z - p.z) < 7))) {
     const list = teamish() ? MAP.spawns[p.team] : MAP.spawns.all;
     const far = list.slice().sort((a, c) => Math.hypot(c.x - foe.x, c.z - foe.z) - Math.hypot(a.x - foe.x, a.z - foe.z))[0];
     b.retreatUntil = now + 3500;
@@ -1120,7 +1224,7 @@ function botGoal(p, L, now, foe) {
     return b.goal;
   }
   // 5) 개인전: 마지막으로 본 곳 → 소리 난 곳 → 돌아다니기
-  if (b.mem && now - b.mem.t < 5000) return [b.mem.x, b.mem.z];
+  if (b.mem && now - b.mem.t < (L.mem || 5000)) return huntGoal(p, L, now, foe);
   if (b.heard && now - b.heard.t < 6000) return [b.heard.x, b.heard.z];
   if (!b.goal || Math.hypot(b.goal[0] - p.x, b.goal[1] - p.z) < 2 || now - b.goalAt > 12000) { b.goalAt = now; return randomWalkPoint(0, 0, Math.min(MAP.w, MAP.d) / 2 - 2); }
   return b.goal;
@@ -1133,9 +1237,9 @@ function botThink(p, now, dt) {
   const L = BOT_LEVELS[p.lvl || botLevel];
   if (!p.b) p.b = newBrain(p, now);
   const b = p.b;
-  if (p.hp <= 0 || p.out) { b.path = null; b.target = null; return; }
+  if (p.hp <= 0 || p.out) { b.path = null; b.target = null; b.cover = null; b.lost = null; b.flank = null; return; }
   // 볼 수 있는 적 중 가장 가까운 상대 (보는 계산은 0.15초마다, 그 사이엔 같은 상대를 따라감)
-  let foe = null, fd = Infinity;
+  let foe = null, fd = Infinity, fw = Infinity;
   if (now >= (b.seeAt || 0)) {
     b.seeAt = now + 150;
     // 배틀로얄 처음 40초: 권총뿐이면 가까운 상대만 신경 쓰고 무기부터 찾음 (시작하자마자 다 같이 죽지 않게)
@@ -1144,9 +1248,19 @@ function botThink(p, now, dt) {
       if (Math.abs(t.x - p.x) > sightR || Math.abs(t.z - p.z) > sightR) continue;
       if (!botSees(p, t, L, now)) continue;
       const d = Math.hypot(t.x - p.x, t.z - p.z);
-      if (d < fd) { fd = d; foe = t; }
+      let w = d;
+      if (L.focus) { // 가까운 순서가 기본이지만, 나를 쏘는 상대·깃발 든 상대·싸우던 상대를 먼저
+        if (b.hurtBy === t.id && now - b.hurtAt < 2500) w *= 0.6;
+        if (carrying(t)) w *= 0.5;
+        if (b.target === t.id) w *= 0.8;
+      }
+      if (w < fw) { fw = w; fd = d; foe = t; }
     }
     b.foeId = foe ? foe.id : null;
+    // 콜아웃 (신): 내가 본 적을 가까운 팀원 봇에게 알림 → 팀원이 그쪽을 미리 봄
+    if (L.call && foe && teamish()) {
+      for (const q of players.values()) if (q.ai && q !== p && q.b && q.team === p.team && q.hp > 0 && !q.b.target && Math.hypot(q.x - p.x, q.z - p.z) < 40) q.b.heard = { x: foe.x, z: foe.z, t: now };
+    }
   } else if (b.foeId) {
     const t = findPlayer(b.foeId);
     if (t && t.hp > 0 && !t.out && t.connected) { foe = t; fd = Math.hypot(t.x - p.x, t.z - p.z); }
@@ -1157,19 +1271,37 @@ function botThink(p, now, dt) {
     if (p.inv.invis > 0 && foe && p.hp <= 45 && L.retreat && !(p.invisUntil > now)) useItem(p, 'invis');
   }
   if (foe) {
-    if (!b.target || b.target !== foe.id) { b.target = foe.id; b.fireAt = now + L.react * (0.8 + Math.random() * 0.5); b.aimStart = now; }
-    b.mem = { x: foe.x, z: foe.z, t: now };
-  } else b.target = null;
+    if (!b.target || b.target !== foe.id) {
+      let react = L.react * (0.8 + Math.random() * 0.5);
+      // 방금 놓친 상대가 내가 겨누고 있던 곳에서 다시 나오면 더 빨리 쏨 (모서리를 겨누고 기다린 사람처럼)
+      if (L.hold && b.lost && b.lost.id === foe.id && (now - b.lost.t < 3000 || b.cover) && Math.abs(angDiff(yawTo(foe.x - p.x, foe.z - p.z), p.yaw)) < 0.3) react *= L.hold;
+      b.target = foe.id; b.fireAt = now + react; b.aimStart = now;
+    }
+    b.mem = { x: foe.x, z: foe.z, t: now, vx: foe.vx || 0, vz: foe.vz || 0 };
+  } else {
+    if (b.target) { // 방금 놓침. 영리한 봇은 상대가 쓰러진 거라면 그 자리를 더 찾지 않음
+      const lt = findPlayer(b.target);
+      if (L.aim && (!lt || lt.hp <= 0 || lt.out)) b.mem = null; else b.lost = { id: b.target, t: now, x: p.x, z: p.z };
+    }
+    b.target = null;
+  }
   // 바라보는 방향: 적 > 맞은 쪽 > 소리 난 쪽 > 가는 방향
   let wantYaw = p.yaw;
   if (foe) wantYaw = yawTo(foe.x - p.x, foe.z - p.z);
   else if (b.hurtAt && now - b.hurtAt < 1500 && b.heard) wantYaw = yawTo(b.heard.x - p.x, b.heard.z - p.z);
   else if (b.heard && now - b.heard.t < 1200) wantYaw = yawTo(b.heard.x - p.x, b.heard.z - p.z);
+  else if (b.cover && b.lost && now - b.lost.t < 12000 && Math.hypot(b.cover.x - p.x, b.cover.z - p.z) < 1.5 && Math.hypot(b.lost.x - p.x, b.lost.z - p.z) > 1.5) wantYaw = yawTo(b.lost.x - p.x, b.lost.z - p.z); // 숨은 자리에서는 상대가 따라 들어올 모서리를 겨눔
+  else if (L.hold && b.mem && now - b.mem.t < 2500) wantYaw = yawTo(b.mem.x - p.x, b.mem.z - p.z); // 놓친 상대가 사라진 자리를 겨눔
   else if (b.path && b.path.length) wantYaw = yawTo(b.path[0][0] - p.x, b.path[0][1] - p.z);
   const turn = L.turn * dt, dy = angDiff(wantYaw, p.yaw);
   p.yaw += Math.max(-turn, Math.min(turn, dy));
   p.pitch = 0;
   // 길 정하기 (0.6초마다, 목표가 바뀌면 다시)
+  if (L.cover) { // 체력이 후퇴선 아래로 떨어지거나 장전이 시작되면 바로 다시 판단 (엄폐를 늦지 않게)
+    const weak = p.hp <= L.retreat || p.reloadUntil > now;
+    if (weak && !b.weak && !b.cover) b.planAt = 0;
+    b.weak = weak;
+  }
   if (now >= b.planAt && pathsThisTick < PATHS_PER_TICK) {
     b.planAt = now + 600 + Math.random() * 300;
     const g = botGoal(p, L, now, foe);
@@ -1181,10 +1313,16 @@ function botThink(p, now, dt) {
   // 움직이기: 싸울 때는 거리 유지 + 옆으로 피하기, 아니면 길 따라가기
   let mx = 0, mz = 0;
   const carryMul = carrying(p) ? 0.85 : 1;
-  const fighting = foe && !carrying(p) && !(b.retreatUntil > now);
+  const atCover = b.cover && Math.hypot(b.cover.x - p.x, b.cover.z - p.z) < 1; // 숨은 자리까지 들켰으면 가만히 서 있지 않고 싸움
+  const fighting = foe && !carrying(p) && (!(b.retreatUntil > now) || atCover);
   if (fighting) {
     const tx = (foe.x - p.x) / (fd || 1), tz = (foe.z - p.z) / (fd || 1);
-    if (now > b.strafeAt) { b.strafeAt = now + 600 + Math.random() * 900; b.strafe = Math.random() < 0.5 ? -1 : 1; b.dodge = Math.random() < L.strafe; }
+    if (now > b.strafeAt) { b.strafeAt = now + (L.juke ? 350 + Math.random() * 800 : 600 + Math.random() * 900); b.strafe = Math.random() < 0.5 ? -1 : 1; b.dodge = Math.random() < L.strafe; }
+    if (L.juke) {
+      if (b.hurtAt && b.hurtAt !== b.jukeAt && now - b.hurtAt < 250) { b.jukeAt = b.hurtAt; b.dodge = true; if (Math.random() < 0.6) b.strafe = -b.strafe; } // 맞으면 방향을 바꿈
+      const sx = -tz * b.strafe * 1.3, sz = tx * b.strafe * 1.3; // 피할 쪽이 벽·물·낭떠러지면 반대쪽으로
+      if (!walkableAt(p.x + sx, p.z + sz, p.x, p.z) && walkableAt(p.x - sx, p.z - sz, p.x, p.z)) b.strafe = -b.strafe;
+    }
     if (b.dodge) { mx += -tz * b.strafe; mz += tx * b.strafe; }
     const keep = L.keep;
     if (keep && fd < keep) { mx -= tx * 0.8; mz -= tz * 0.8; }
@@ -1209,7 +1347,7 @@ function botThink(p, now, dt) {
   // 싸우는 중 상대가 너무 멀면 다가감
   // 끼어서 못 움직이면 다른 곳으로
   if (now - b.stuckAt > 2500) {
-    if (Math.hypot(p.x - b.sx, p.z - b.sz) < 0.6 && !fighting) { b.goal = randomWalkPoint(p.x, p.z, 10); b.path = findPath(p.x, p.z, b.goal[0], b.goal[1]); }
+    if (Math.hypot(p.x - b.sx, p.z - b.sz) < 0.6 && !fighting && !b.cover) { b.goal = randomWalkPoint(p.x, p.z, 10); b.path = findPath(p.x, p.z, b.goal[0], b.goal[1]); }
     b.stuckAt = now; b.sx = p.x; b.sz = p.z;
   }
   // 쏘기: 발견하고 반응 시간이 지났고, 대충 그쪽을 보고 있을 때

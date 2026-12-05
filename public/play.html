@@ -466,7 +466,9 @@
     opts($('so-mode'), [['ffa', '개인전'], ['team', '팀전'], ['ctf', '깃발 뺏기'], ['br', '배틀로얄']], soloCfg.mode, function (v) { soloCfg.mode = v; if (v !== 'br') soloCfg.n = Math.min(5, soloCfg.n); });
     opts($('so-map'), maps.map(function (m) { return [m.id, m.label]; }), soloCfg.map, function (v) { soloCfg.map = v; });
     opts($('so-weapon'), [['normal', '일반'], ['sniper', '저격'], ['mg', '머신건'], ['rpg', 'RPG']], soloCfg.weapon, function (v) { soloCfg.weapon = v; });
-    opts($('so-level'), [['normal', '보통'], ['hard', '어려움'], ['hell', '지옥']], soloCfg.level, function (v) { soloCfg.level = v; });
+    var lvls = snap.botLevels ? Object.keys(snap.botLevels).map(function (k) { return [k, snap.botLevels[k]]; }) : [['normal', '보통'], ['hard', '어려움'], ['hell', '지옥']]; // 서버가 알려 주는 난이도 목록 (지옥 위: 불지옥 · 심연 · 신)
+    if (!lvls.some(function (x) { return x[0] === soloCfg.level; })) soloCfg.level = 'normal';
+    opts($('so-level'), lvls, soloCfg.level, function (v) { soloCfg.level = v; });
     $('so-n').textContent = soloCfg.n;
     $('so-weapon').parentNode.style.display = soloCfg.mode === 'br' ? 'none' : '';
     var mine = soloCfg.mode === 'ffa' || soloCfg.mode === 'br' ? '' : '나 포함 ' + Math.ceil((soloCfg.n + 1) / 2) + ' 대 ' + Math.floor((soloCfg.n + 1) / 2);
