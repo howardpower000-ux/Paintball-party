@@ -45,29 +45,38 @@ const GUN_X = 0.27, GUN_Y = -0.2, GUN_Z = -0.48; // 손에 든 총 위치 (화�
 
 const FONT = 'ui-rounded, "SF Pro Rounded", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif';
 const CSS = `
-#game .btn.use { width: 64px; height: 64px; font-size: 26px; letter-spacing: 0; display: none; bottom: calc(200px + env(safe-area-inset-bottom)); }
+#game .btn.use { width: 64px; height: 64px; font-size: 26px; letter-spacing: 0; display: none; bottom: calc(200px + var(--sa-b)); }
 #game .btn.use.show { display: grid; }
 #game .btn.use b { position: absolute; right: -4px; top: -4px; min-width: 22px; height: 22px; border-radius: 11px; background: #ff3d8b; font-size: 13px; line-height: 22px; text-align: center; padding: 0 4px; }
-#game .btn.use.invb { right: calc(28px + env(safe-area-inset-right)); border-color: #b48cff; }
-#game .btn.use.bandb { right: calc(104px + env(safe-area-inset-right)); border-color: #ff8a8a; }
+#game .btn.use.invb { right: calc(28px + var(--sa-r)); border-color: #b48cff; }
+#game .btn.use.bandb { right: calc(104px + var(--sa-r)); border-color: #ff8a8a; }
 #game .btn.use.on { background: rgba(255,255,255,.45); }
 #game .btn.use small { position: absolute; bottom: -18px; font-size: 11px; letter-spacing: 0; white-space: nowrap; }
-#game .btn.swap { width: 92px; height: 54px; border-radius: 16px; font-size: 14px; display: none; right: calc(172px + env(safe-area-inset-right)); bottom: calc(40px + env(safe-area-inset-bottom)); border-color: #ffc21a; background: rgba(255,170,30,.4); line-height: 1.15; text-align: center; }
+#game .btn.swap { width: 92px; height: 54px; border-radius: 16px; font-size: 14px; display: none; right: calc(172px + var(--sa-r)); bottom: calc(40px + var(--sa-b)); border-color: #ffc21a; background: rgba(255,170,30,.4); line-height: 1.15; text-align: center; }
 #game .btn.swap.show { display: grid; }
-#game.pc .btn.use { width: 52px; height: 52px; font-size: 22px; bottom: calc(64px + env(safe-area-inset-bottom)); }
-#game.pc .btn.use.invb { right: calc(24px + env(safe-area-inset-right)); }
-#game.pc .btn.use.bandb { right: calc(88px + env(safe-area-inset-right)); }
-#game.pc .btn.swap { right: calc(160px + env(safe-area-inset-right)); bottom: calc(64px + env(safe-area-inset-bottom)); }
-#game .mini { inset: auto; top: calc(40px + env(safe-area-inset-top)); left: calc(12px + env(safe-area-inset-left)); width: 116px; height: 116px; border-radius: 12px; border: 2px solid rgba(255,255,255,.55); display: none; }
+#game.pc .btn.use { width: 52px; height: 52px; font-size: 22px; bottom: calc(64px + var(--sa-b)); }
+#game.pc .btn.use.invb { right: calc(24px + var(--sa-r)); }
+#game.pc .btn.use.bandb { right: calc(88px + var(--sa-r)); }
+#game.pc .btn.swap { right: calc(160px + var(--sa-r)); bottom: calc(64px + var(--sa-b)); }
+#game .mini { inset: auto; top: calc(40px + var(--sa-t)); left: calc(12px + var(--sa-l)); width: 116px; height: 116px; border-radius: 12px; border: 2px solid rgba(255,255,255,.55); display: none; }
 #game .mini.on { display: block; }
-#game .brinfo { top: calc(160px + env(safe-area-inset-top)); left: calc(8px + env(safe-area-inset-left)); width: 124px; text-align: center; font-weight: 900; font-size: 12px; line-height: 1.5; text-shadow: 0 1px 3px rgba(0,0,0,.8); display: none; }
+#game .brinfo { top: calc(160px + var(--sa-t)); left: calc(8px + var(--sa-l)); width: 124px; text-align: center; font-weight: 900; font-size: 12px; line-height: 1.5; text-shadow: 0 1px 3px rgba(0,0,0,.8); display: none; }
 #game .brinfo.on { display: block; }
 #game .brinfo .warn { color: #ff9a9a; }
 #game .zonev { inset: 0; box-shadow: inset 0 0 120px 40px rgba(120,80,255,.55); background: rgba(90,60,200,.12); opacity: 0; transition: opacity .3s; }
 #game .zonev.on { opacity: 1; }
-#game.br .feed { left: calc(140px + env(safe-area-inset-left)); }
+#game.br .feed { left: calc(140px + var(--sa-l)); }
 #game { position: fixed; top: 0; left: 0; transform-origin: top left; overflow: hidden; background: #bfe3ff; color: #fff; font-family: ${FONT};
-  touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; z-index: 10; }
+  touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; z-index: 10;
+  --sa-t: env(safe-area-inset-top, 0px); --sa-r: env(safe-area-inset-right, 0px); --sa-b: env(safe-area-inset-bottom, 0px); --sa-l: env(safe-area-inset-left, 0px); }
+/* 노치·홈바 안전 여백: 세로 폰에서 90도 돌려 그릴 때는 게임 화면의 위·오른쪽·아래·왼쪽 = 실제 화면의 오른쪽·아래·왼쪽·위 */
+#game.rot { --sa-t: env(safe-area-inset-right, 0px); --sa-r: env(safe-area-inset-bottom, 0px); --sa-b: env(safe-area-inset-left, 0px); --sa-l: env(safe-area-inset-top, 0px); }
+#game .saprobe { left: var(--sa-l); top: var(--sa-t); right: var(--sa-r); bottom: var(--sa-b); visibility: hidden; }
+/* 낮은 가로 화면: 아이템 버튼을 SHOOT 위가 아니라 왼쪽에 둠 (위쪽 킬 수 · '나가기'와 겹치지 않게) */
+#game.short .btn.use { bottom: calc(90px + var(--sa-b)); }
+#game.short .btn.use.invb, #game.short .btn.use.bandb { right: calc(172px + var(--sa-r)); }
+#game.short .btn.use.bandb { bottom: calc(18px + var(--sa-b)); }
+#game.short .btn.swap { bottom: calc(162px + var(--sa-b)); }
 #game canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 #game .ui { position: absolute; pointer-events: none; }
 #game .cross { left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; }
@@ -81,32 +90,32 @@ const CSS = `
 #game .btn { position: absolute; display: grid; place-items: center; font-weight: 900; letter-spacing: .04em; border: 3px solid rgba(255,255,255,.6); background: rgba(20,21,28,.28); text-shadow: 0 1px 2px rgba(0,0,0,.5); border-radius: 50%; }
 #game .btn.on { background: rgba(255,61,139,.6); border-color: #fff; }
 #game .btn.dim { opacity: .45; }
-#game .shoot { width: 132px; height: 132px; right: calc(28px + env(safe-area-inset-right)); bottom: calc(22px + env(safe-area-inset-bottom)); font-size: 21px; }
+#game .shoot { width: 132px; height: 132px; right: calc(28px + var(--sa-r)); bottom: calc(22px + var(--sa-b)); font-size: 21px; }
 #game .shoot.rpg { border-color: #ffc21a; background: rgba(255,140,30,.35); }
 #game .shoot.rpg.on { background: rgba(255,140,30,.75); }
-#game .ammo { right: calc(28px + env(safe-area-inset-right)); bottom: calc(164px + env(safe-area-inset-bottom)); width: 132px; text-align: center; font-weight: 900; font-size: 18px; color: #ffc21a; text-shadow: 0 1px 3px rgba(0,0,0,.7); display: none; }
+#game .ammo { right: calc(28px + var(--sa-r)); bottom: calc(164px + var(--sa-b)); width: 132px; text-align: center; font-weight: 900; font-size: 18px; color: #ffc21a; text-shadow: 0 1px 3px rgba(0,0,0,.7); display: none; }
 #game .ammo.on { display: block; }
 #game .shbar { width: 130px; height: 6px; border-radius: 3px; background: rgba(20,21,28,.45); overflow: hidden; margin-top: 3px; display: none; }
 #game .shbar.on { display: block; }
 #game .shbar i { display: block; height: 100%; background: #46a0ff; }
 #game .hp .col { display: flex; flex-direction: column; }
 #game .hp b small { color: #8fc4ff; font-size: 12px; margin-left: 3px; }
-#game .kdr { top: calc(8px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); padding: 4px 10px; border-radius: 10px; background: rgba(20,21,28,.5); font-size: 14px; font-weight: 900; font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
-#game .perf { top: calc(44px + env(safe-area-inset-top)); right: calc(14px + env(safe-area-inset-right)); font-size: 11px; font-weight: 800; opacity: .55; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
+#game .kdr { top: calc(8px + var(--sa-t)); right: calc(12px + var(--sa-r)); padding: 4px 10px; border-radius: 10px; background: rgba(20,21,28,.5); font-size: 14px; font-weight: 900; font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+#game .perf { top: calc(44px + var(--sa-t)); right: calc(14px + var(--sa-r)); font-size: 11px; font-weight: 800; opacity: .55; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
 #game .kdr em { font-style: normal; color: #ff8a8a; }
-#game .hp { left: calc(12px + env(safe-area-inset-left)); top: calc(10px + env(safe-area-inset-top)); display: flex; align-items: center; gap: 8px; font-weight: 900; font-size: 15px; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+#game .hp { left: calc(12px + var(--sa-l)); top: calc(10px + var(--sa-t)); display: flex; align-items: center; gap: 8px; font-weight: 900; font-size: 15px; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
 #game .hpbar { width: 130px; height: 12px; border-radius: 6px; background: rgba(20,21,28,.5); overflow: hidden; border: 2px solid rgba(255,255,255,.7); }
 #game .hpbar i { display: block; height: 100%; width: 100%; background: #3ddc5b; }
-#game .timer { left: 50%; top: calc(8px + env(safe-area-inset-top)); transform: translateX(-50%); padding: 4px 12px; border-radius: 999px; background: rgba(20,21,28,.5); font-weight: 900; font-size: 15px; font-variant-numeric: tabular-nums; }
+#game .timer { left: 50%; top: calc(8px + var(--sa-t)); transform: translateX(-50%); padding: 4px 12px; border-radius: 999px; background: rgba(20,21,28,.5); font-weight: 900; font-size: 15px; font-variant-numeric: tabular-nums; }
 #game .timer.end { background: rgba(255,61,60,.75); }
-#game .board { top: calc(8px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); min-width: 118px; padding: 7px 10px; border-radius: 12px; background: rgba(20,21,28,.5); font-weight: 700; font-size: 12px; }
+#game .board { top: calc(8px + var(--sa-t)); right: calc(10px + var(--sa-r)); min-width: 118px; padding: 7px 10px; border-radius: 12px; background: rgba(20,21,28,.5); font-weight: 700; font-size: 12px; }
 #game .board .row { display: flex; align-items: center; gap: 6px; line-height: 1.55; }
 #game .board .row i { width: 9px; height: 9px; border-radius: 50%; flex: none; }
 #game .board .row span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 90px; }
 #game .board .row.me span { color: #ffe27a; }
-#game .teams { left: 50%; top: calc(8px + env(safe-area-inset-top)); transform: translateX(-50%); display: none; flex-direction: column; align-items: center; gap: 3px; }
+#game .teams { left: 50%; top: calc(8px + var(--sa-t)); transform: translateX(-50%); display: none; flex-direction: column; align-items: center; gap: 3px; }
 #game .teams.on { display: flex; }
-#game .ctfbar { left: 50%; top: calc(40px + env(safe-area-inset-top)); transform: translateX(-50%); display: none; flex-direction: column; align-items: center; gap: 3px; }
+#game .ctfbar { left: 50%; top: calc(40px + var(--sa-t)); transform: translateX(-50%); display: none; flex-direction: column; align-items: center; gap: 3px; }
 #game .ctfbar.on { display: flex; }
 #game .ctfbar .cl { display: flex; align-items: center; gap: 8px; padding: 3px 12px; border-radius: 999px; background: rgba(20,21,28,.55); font-weight: 900; font-size: 20px; font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
 #game .ctfbar .cl i { font-style: normal; opacity: .7; }
@@ -124,20 +133,20 @@ const CSS = `
 #game .teams .bar.r { justify-content: flex-end; }
 #game .teams .bar i { display: block; height: 100%; width: 0; }
 #game .teams .st { padding: 2px 10px; border-radius: 999px; background: rgba(20,21,28,.55); font-weight: 800; font-size: 11px; }
-#game .brnote { left: 50%; top: calc(62px + env(safe-area-inset-top)); transform: translateX(-50%); padding: 3px 12px; border-radius: 999px; background: rgba(20,21,28,.55); font-weight: 800; font-size: 12px; white-space: nowrap; display: none; }
+#game .brnote { left: 50%; top: calc(62px + var(--sa-t)); transform: translateX(-50%); padding: 3px 12px; border-radius: 999px; background: rgba(20,21,28,.55); font-weight: 800; font-size: 12px; white-space: nowrap; display: none; }
 #game .brnote.warn { background: rgba(255,61,60,.85); font-size: 14px; }
 #game .brnote.closed { background: rgba(90,60,30,.75); }
 #game.pc .stick, #game.pc .shoot { display: none; }
-#game.pc .ammo { right: calc(24px + env(safe-area-inset-right)); bottom: calc(24px + env(safe-area-inset-bottom)); font-size: 20px; }
+#game.pc .ammo { right: calc(24px + var(--sa-r)); bottom: calc(24px + var(--sa-b)); font-size: 20px; }
 #game .lock { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: rgba(20,21,28,.55); cursor: pointer; text-align: center; z-index: 3; }
 #game .lock b { font-size: 30px; font-weight: 900; }
 #game .lock span { font-size: 15px; font-weight: 700; opacity: .85; line-height: 1.6; }
-#game .hide { left: 50%; bottom: calc(44px + env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 5px 14px; border-radius: 999px; background: rgba(46,125,50,.85); font-weight: 800; font-size: 13px; display: none; white-space: nowrap; }
+#game .hide { left: 50%; bottom: calc(44px + var(--sa-b)); transform: translateX(-50%); padding: 5px 14px; border-radius: 999px; background: rgba(46,125,50,.85); font-weight: 800; font-size: 13px; display: none; white-space: nowrap; }
 #game .hide.on { display: block; }
-#game .feed { left: calc(12px + env(safe-area-inset-left)); top: calc(40px + env(safe-area-inset-top)); display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+#game .feed { left: calc(12px + var(--sa-l)); top: calc(40px + var(--sa-t)); display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 #game .feed div { padding: 2px 8px; border-radius: 8px; background: rgba(20,21,28,.5); font-weight: 700; font-size: 11px; white-space: nowrap; }
 #game .feed div.mine { background: rgba(255,61,139,.85); }
-#game .tip { left: 50%; bottom: calc(10px + env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 6px 12px; border-radius: 999px; background: rgba(20,21,28,.55); font-weight: 700; font-size: 12px; transition: opacity .6s; white-space: nowrap; }
+#game .tip { left: 50%; bottom: calc(10px + var(--sa-b)); transform: translateX(-50%); padding: 6px 12px; border-radius: 999px; background: rgba(20,21,28,.55); font-weight: 700; font-size: 12px; transition: opacity .6s; white-space: nowrap; }
 #game .hurt, #game .heal, #game .invisv, #game .bushv { display: none; } /* 화면 테두리 번쩍임은 이제 3D 화면 안에서 그림 (아래 buildVignettes) */
 #game .splash { left: 0; top: 0; width: 34vmin; height: 31vmin; border-radius: 58% 42% 63% 37% / 45% 58% 42% 55%; opacity: 0; transition: opacity 1s; }
 #game .scope { inset: 0; display: none; background: radial-gradient(circle at 50% 50%, transparent 0, transparent 33vmin, rgba(0,0,0,.92) 33.5vmin); }
@@ -148,7 +157,7 @@ const CSS = `
 #game .cross.hs::before, #game .cross.hs::after { background: #ffd21a; }
 #game .shoot.cool { opacity: .45; }
 #game .shoot.snipe { border-color: #9be7ff; }
-#game .cover.dead { justify-content: flex-start; padding-top: calc(54px + env(safe-area-inset-top)); gap: 4px; background: linear-gradient(rgba(20,21,28,.78), rgba(20,21,28,.0) 55%); }
+#game .cover.dead { justify-content: flex-start; padding-top: calc(54px + var(--sa-t)); gap: 4px; background: linear-gradient(rgba(20,21,28,.78), rgba(20,21,28,.0) 55%); }
 #game .cover.dead .big { font-size: 15px; font-weight: 800; opacity: .9; }
 #game .cover.dead h3 { font-size: 22px; }
 #game .cover.dead .kc { font-size: 14px; }
@@ -159,6 +168,18 @@ const CSS = `
 #game .cover p { margin: 0; font-size: 16px; font-weight: 700; opacity: .85; }
 #game .cover .big { font-size: 54px; font-weight: 900; line-height: 1; }
 #game .rank { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; min-width: 300px; }
+#game .cover.result { justify-content: safe center; padding: calc(8px + var(--sa-t)) calc(12px + var(--sa-r)) calc(8px + var(--sa-b)) calc(12px + var(--sa-l)); }
+#game .cover.result > * { flex: none; }
+#game .cover.result .rank { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; touch-action: pan-x pan-y; } /* 길면 순위만 스크롤 (세로 폰에서 90도 돌린 화면은 손가락이 가로로 움직임) */
+#game .cover.result .rank.more { -webkit-mask-image: linear-gradient(#000 calc(100% - 16px), transparent); mask-image: linear-gradient(#000 calc(100% - 16px), transparent); } /* 아래에 더 있음 */
+/* 결과가 화면에 다 안 들어가면 순위를 두 줄로 촘촘하게 */
+#game .result.tight { gap: 5px; }
+#game .result.tight h3 { font-size: 21px; }
+#game .result.tight .rank { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; min-width: 0; width: min(680px, 100%); margin-top: 0; align-content: start; }
+#game .result.tight .rank div { padding: 3px 10px; font-size: 13px; gap: 7px; }
+#game .result.tight .rkline { padding: 3px 12px; font-size: 14px; }
+#game .result.tight .solobtns { margin-top: 2px; }
+#game .result.tight .solobtns button { height: 40px; }
 #game .rank div small { font-size: 12px; font-weight: 700; opacity: .75; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #game .rkline { display: none; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 12px; background: rgba(255,255,255,.12); font-size: 16px; font-weight: 900; font-variant-numeric: tabular-nums; }
 #game .rkline.on { display: flex; }
@@ -168,7 +189,7 @@ const CSS = `
 #game .solobtns.on { display: flex; }
 #game .solobtns button { height: 46px; padding: 0 22px; border: 0; border-radius: 14px; font: 900 17px ui-rounded, system-ui, sans-serif; background: #f4f2ea; color: #14151c; }
 #game .solobtns .tolobby { background: rgba(255,255,255,.18); color: #f4f2ea; }
-#game .quit { display: none; pointer-events: auto; right: calc(12px + env(safe-area-inset-right)); top: calc(62px + env(safe-area-inset-top)); height: 28px; padding: 0 12px; border: 0; border-radius: 9px; background: rgba(20,21,28,.55); color: #f4f2ea; font: 800 12px ui-rounded, system-ui, sans-serif; }
+#game .quit { display: none; pointer-events: auto; right: calc(12px + var(--sa-r)); top: calc(62px + var(--sa-t)); height: 28px; padding: 0 12px; border: 0; border-radius: 9px; background: rgba(20,21,28,.55); color: #f4f2ea; font: 800 12px ui-rounded, system-ui, sans-serif; }
 #game .quit.on { display: block; }
 #game .quit.sure { background: #ff4a4a; }
 #game .rkline .emb { line-height: 0; }
@@ -293,6 +314,7 @@ function buildDom() {
     '<div class="ui cover dead"><small>KILLCAM</small><h3></h3><p class="kc"></p><div class="big"></div></div>' +
     '<div class="ui cover result"><h3>게임 종료</h3><p></p><div class="rkline"></div><div class="botnote"></div><div class="rank"></div><div class="solobtns"><button class="again">다시 하기</button><button class="tolobby">대기실로</button></div></div>' +
     '<button class="ui quit">나가기</button>' +
+    '<div class="ui saprobe"></div>' +
     '<div class="ui promo"></div>';
   const q = (s) => root.querySelector(s);
   els = {
@@ -304,7 +326,7 @@ function buildDom() {
     hide: q('.hide'), bushv: q('.bushv'), brnote: q('.brnote'),
     invb: q('.invb'), bandb: q('.bandb'), swap: q('.swap'), mini: q('.mini'), brinfo: q('.brinfo'), zonev: q('.zonev'),
     teams: q('.teams'), tb: q('.tb'), tr: q('.tr'), fb: q('.fb'), fr: q('.fr'), siteText: q('.teams .st'), resultTitle: q('.result h3'),
-    result: q('.result'), resultSub: q('.result p'), rank: q('.rank'), rkline: q('.rkline'), botnote: q('.botnote'), solobtns: q('.solobtns'), quit: q('.quit'), promo: q('.promo'), ctfbar: q('.ctfbar'), cb: q('.ctfbar .cb'), cr: q('.ctfbar .cr'), cfb: q('.ctfbar .fs.fb'), cfr: q('.ctfbar .fs.fr'), cst: q('.ctfbar .cst'), carry: q('.carry'),
+    result: q('.result'), resultSub: q('.result p'), rank: q('.rank'), rkline: q('.rkline'), botnote: q('.botnote'), solobtns: q('.solobtns'), quit: q('.quit'), saprobe: q('.saprobe'), promo: q('.promo'), ctfbar: q('.ctfbar'), cb: q('.ctfbar .cb'), cr: q('.ctfbar .cr'), cfb: q('.ctfbar .fs.fb'), cfr: q('.ctfbar .fs.fr'), cst: q('.ctfbar .cst'), carry: q('.carry'),
   };
 }
 
@@ -1287,14 +1309,27 @@ function layout() {
   root.style.width = gw + 'px';
   root.style.height = gh + 'px';
   root.style.transform = rotated ? 'translate(' + vw + 'px,0) rotate(90deg)' : 'none';
+  root.classList.toggle('rot', rotated);
+  measureSafe();
+  root.classList.toggle('short', !PC && gh - safe.t - safe.b < 370);
   if (renderer) {
     applyQuality();
     renderer.setSize(gw, gh, false);
     camera.aspect = gw / gh;
     camera.updateProjectionMatrix();
   }
-  if (stick.id === null) placeStick(96, gh - 96, 0, 0);
+  if (stick.id === null) restStick();
+  fitResult();
 }
+
+// 노치·홈바 안전 여백 (게임 화면 기준 px) — 조이스틱 기본 자리를 그 안쪽에 둠
+let safe = { t: 0, r: 0, b: 0, l: 0 };
+function measureSafe() {
+  const p = els.saprobe;
+  if (!p || !p.offsetWidth) return;
+  safe = { t: p.offsetTop, l: p.offsetLeft, r: gw - p.offsetLeft - p.offsetWidth, b: gh - p.offsetTop - p.offsetHeight };
+}
+function restStick() { placeStick(96 + safe.l, gh - 96 - safe.b, 0, 0); }
 
 // 화면 크기에 맞는 최대 배율 × 자동 조절 값(quality, 0.5~1)
 let quality = 1, frameAvg = 16, qualityAt = 0, fpsShown = 0, frames = 0, fpsAt = 0, pingMs = null;
@@ -1376,7 +1411,7 @@ function onMove(e) {
 function onUp(e) {
   if (e.pointerId === stick.id) {
     stick.id = null; stick.x = 0; stick.y = 0;
-    placeStick(96, gh - 96, 0, 0);
+    restStick();
     return;
   }
   const l = looks.get(e.pointerId);
@@ -1470,9 +1505,11 @@ function bindInput() {
   root.addEventListener('pointerup', touchOnly(onUp));
   root.addEventListener('pointercancel', touchOnly(onUp));
   if (PC) bindPc();
-  root.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
-  root.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+  const listScroll = (e) => ended && e.target && e.target.closest && e.target.closest('.result .rank'); // 결과 순위가 길면 손가락으로 스크롤
+  root.addEventListener('touchstart', (e) => { if (!listScroll(e)) e.preventDefault(); }, { passive: false });
+  root.addEventListener('touchmove', (e) => { if (!listScroll(e)) e.preventDefault(); }, { passive: false });
   root.addEventListener('touchend', tryFullscreen);
+  els.rank.addEventListener('scroll', rankMore, { passive: true });
   root.addEventListener('contextmenu', (e) => e.preventDefault());
   window.addEventListener('keydown', (e) => {
     if (!running) return;
@@ -2518,7 +2555,16 @@ function renderResult() {
     }
     els.rank.appendChild(row);
   });
+  fitResult();
 }
+// 결과가 화면에 다 안 들어가면(낮은 가로 화면, 배틀로얄 10명 등) 순위를 두 줄로 촘촘하게
+function fitResult() {
+  if (!els.result || !ended) return;
+  els.result.classList.remove('tight');
+  if (els.rank.scrollHeight > els.rank.clientHeight + 1) els.result.classList.add('tight');
+  rankMore();
+}
+function rankMore() { els.rank.classList.toggle('more', els.rank.scrollTop + els.rank.clientHeight < els.rank.scrollHeight - 2); }
 
 function playerInfo(id) { return api.snap().players.find((p) => p.id === id) || null; }
 
