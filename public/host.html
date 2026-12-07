@@ -19,8 +19,9 @@
 
   .wrap {
     position: relative; height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: clamp(24px, 5vw, 80px); align-items: center; padding: clamp(24px, 5vh, 64px) clamp(28px, 6vw, 96px);
+    gap: clamp(24px, 5vw, 80px); align-items: center; align-items: safe center; padding: clamp(20px, 4vh, 56px) clamp(28px, 6vw, 96px);
     max-width: 1500px; margin: 0 auto;
+    grid-template-rows: minmax(0, 1fr); /* 줄 높이 = 화면 높이 (내용이 길어도 화면 밖으로 늘어나지 않게) */
   }
   .left { display: flex; flex-direction: column; gap: clamp(14px, 2.6vh, 28px); align-items: flex-start; }
   h1 { margin: 0; font-size: clamp(40px, 6.2vw, 96px); line-height: .9; font-weight: 900; font-style: italic; letter-spacing: -.02em; }
@@ -38,7 +39,11 @@
   .url { font: 700 clamp(15px, 1.4vw, 21px) ui-monospace, "SF Mono", Menlo, monospace; color: var(--text); background: var(--panel); padding: 9px 14px; border-radius: 10px; user-select: all; }
   .hint { margin: 0; font-size: 14px; color: var(--dim); }
 
-  .right { display: flex; flex-direction: column; gap: 14px; }
+  .right { display: flex; flex-direction: column; gap: 14px; max-height: 100%; min-height: 0; }
+  /* 창이 낮으면 가운데(모드 ~ 자리 목록)만 스크롤 → 위 제목과 아래 시작 버튼은 항상 화면 안 */
+  .rscroll { display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .rscroll.more { -webkit-mask-image: linear-gradient(#000 calc(100% - 32px), transparent); mask-image: linear-gradient(#000 calc(100% - 32px), transparent); } /* 아래에 더 있음 */
+  @media (max-width: 1560px) { .wrap { padding-bottom: max(clamp(20px, 4vh, 56px), 66px); } } /* 오른쪽 아래 소리 버튼이 시작 버튼을 가리지 않게 */
   .head { display: flex; align-items: baseline; justify-content: space-between; }
   h2 { margin: 0; font-size: clamp(20px, 2vw, 30px); font-weight: 900; letter-spacing: .08em; }
   .count { font-size: clamp(18px, 1.7vw, 26px); font-weight: 800; color: var(--dim); }
@@ -60,9 +65,14 @@
 
   .modes { display: grid; grid-template-columns: 1fr 1fr 1.2fr 1.2fr 1fr auto auto; gap: 6px; }
   .modes button:not(.gear) { font-size: clamp(14px, 1.25vw, 18px); padding: 0 4px; white-space: nowrap; }
-  .slots.many { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .slots.many .slot { height: clamp(40px, 6vh, 56px); padding: 0 12px; gap: 10px; }
-  .slots.many .slot .nm { font-size: clamp(15px, 1.4vw, 20px); }
+  .slots.many, .slots.fit { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .slots.fit1 { gap: 8px; }
+  .slots.many .slot, .slots.fit .slot, .slots.fit1 .slot { height: clamp(40px, 6vh, 56px); padding: 0 12px; gap: 10px; position: relative; }
+  .slots.many .slot .nm, .slots.fit .slot .nm, .slots.fit1 .slot .nm { font-size: clamp(15px, 1.4vw, 20px); }
+  /* 촘촘한 자리: 이름이 잘리지 않게 난이도 글자 · 등급 글자는 숨기고, 내보내기(×)는 색 점 위에 겹쳐 띄움 */
+  .slots.many .aitag i, .slots.fit .aitag i, .slots.fit1 .aitag i, .slots.many .tier > span:last-child, .slots.fit .tier > span:last-child, .slots.fit1 .tier > span:last-child { display: none; }
+  .slots.many .tier, .slots.fit .tier, .slots.fit1 .tier { padding-right: 4px; }
+  .slots.many .kick, .slots.fit .kick, .slots.fit1 .kick { position: absolute; left: 6px; top: 50%; transform: translateY(-50%); background: var(--panel); }
   .weapons.hide { display: none; }
   .botbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .botbar .bl { font-weight: 900; font-size: 16px; }
@@ -71,7 +81,8 @@
   .botbar b { min-width: 22px; text-align: center; font-size: 18px; font-variant-numeric: tabular-nums; }
   .botbar .sep { width: 8px; }
   .botbar .bnote { font-size: 13px; color: var(--dim); font-weight: 700; }
-  .slot .aitag { font-size: 12px; font-weight: 900; color: var(--dim); padding: 2px 8px; border-radius: 8px; background: rgba(255,255,255,.08); }
+  .slot .aitag { font-size: 12px; font-weight: 900; color: var(--dim); padding: 2px 8px; border-radius: 8px; background: rgba(255,255,255,.08); white-space: nowrap; }
+  .slot .aitag i { font-style: normal; }
   .shuffle { display: none; align-self: flex-end; height: 40px; padding: 0 16px; border-radius: 12px; border: 2px solid var(--line); background: var(--panel); color: var(--text); font: 900 16px var(--font); cursor: pointer; }
   .shuffle.on { display: block; }
   .shuffle:active { transform: translateY(2px); }
@@ -118,7 +129,7 @@
   .start:active { transform: translateY(5px); box-shadow: 0 2px 0 #b31f5a; }
   .start:disabled { background: #2b2d3b; box-shadow: 0 7px 0 #1d1f2a; color: #6c6f84; cursor: default; transform: none; }
 
-  .game { position: fixed; inset: 0; background: var(--bg); display: none; grid-template-columns: clamp(240px, 24vw, 340px) minmax(0, 1fr); }
+  .game { position: fixed; inset: 0; background: var(--bg); display: none; grid-template-columns: clamp(240px, 24vw, 340px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   .game.on { display: grid; }
   .side { display: flex; flex-direction: column; gap: 14px; padding: clamp(18px, 3vh, 32px) clamp(16px, 2vw, 28px); border-right: 2px solid var(--line); min-height: 0; }
   .side h1 { font-size: clamp(26px, 2.6vw, 40px); }
@@ -135,7 +146,7 @@
   .rrow .tc { display: flex; align-items: center; gap: 6px; }
   .ranks { position: fixed; inset: 0; z-index: 20; display: none; place-items: center; background: rgba(10,11,16,.72); }
   .ranks.on { display: grid; }
-  .rbox { width: min(980px, 92vw); max-height: 86vh; display: flex; flex-direction: column; gap: 14px; padding: 24px 28px; border-radius: 24px; background: var(--bg); border: 2px solid var(--line); }
+  .rbox { width: min(980px, 92vw); max-height: 86vh; max-height: 86dvh; display: flex; flex-direction: column; gap: 14px; padding: 24px 28px; border-radius: 24px; background: var(--bg); border: 2px solid var(--line); }
   .rhead { display: flex; align-items: center; gap: 16px; }
   .rhead h3 { margin: 0; font-size: 28px; font-weight: 900; }
   .rhead span { flex: 1; color: var(--dim); font-size: 14px; font-weight: 600; }
@@ -176,11 +187,13 @@
   .feed { display: flex; flex-direction: column; gap: 6px; min-height: 96px; justify-content: flex-end; }
   .feed div { font-size: clamp(13px, 1.1vw, 16px); font-weight: 700; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .feed div b { color: var(--text); }
-  .result { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: rgba(20,21,28,.86); text-align: center; }
+  .result { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; justify-content: safe center; gap: 16px; background: rgba(20,21,28,.86); text-align: center; padding: 20px 16px; overflow-y: auto; }
   .result.on { display: flex; }
   .result .win { font-size: clamp(20px, 2.2vw, 32px); font-weight: 900; }
   .result > *:not(.confetti) { position: relative; }
-  .result .list { display: flex; flex-direction: column; gap: 8px; width: min(520px, 80%); }
+  .result .list { display: flex; flex-direction: column; gap: 8px; width: min(520px, 80%); flex: 0 1 auto; min-height: 0; overflow-y: auto; } /* 사람이 많으면 순위만 스크롤, 버튼은 항상 보임 */
+  .result .list.two { display: grid; grid-template-columns: 1fr 1fr; width: min(1000px, 94%); align-content: start; } /* 화면에 다 안 들어가면 두 줄로 */
+  .result .win, .result .mvp, .result .btns { flex: none; }
   .result .btns { display: flex; gap: 12px; margin-top: 8px; }
   .result .start { margin: 0; padding: 0 32px; height: 60px; font-size: 22px; }
   .result .ghost { height: 60px; }
@@ -191,7 +204,7 @@
 
   #net { position: fixed; top: 0; left: 0; right: 0; padding: 9px; background: #ffc21a; color: #14151c; font-weight: 800; text-align: center; transform: translateY(-100%); transition: transform .2s; z-index: 5; }
   #net.on { transform: none; }
-  @media (max-width: 860px) { .wrap { grid-template-columns: 1fr; overflow: auto; } body { overflow: auto; } }
+  @media (max-width: 860px) { .wrap { grid-template-columns: 1fr; grid-template-rows: none; overflow: auto; } body { overflow: auto; } .right { max-height: none; } .rscroll { overflow: visible; } }
   @media (prefers-reduced-motion: reduce) { .slot.on { animation: none; } }
 </style>
 </head>
@@ -221,6 +234,7 @@
       <h2>PLAYERS</h2>
       <div class="count"><b id="n">0</b> / <span id="max">6</span></div>
     </div>
+    <div class="rscroll" id="rscroll">
     <div class="modes">
       <button id="m-ffa">개인전</button>
       <button id="m-team">팀전</button>
@@ -249,6 +263,7 @@
     </div>
     <button class="shuffle" id="shuffle">🎲 팀 섞기</button>
     <div class="slots" id="slots"></div>
+    </div>
     <button class="start" id="start" disabled>플레이어를 기다리는 중</button>
   </div>
 </div>
@@ -339,7 +354,7 @@
         nm.textContent = p.name;
         el.appendChild(nm);
         if (p.rk) el.appendChild(tierTag(p.rk));
-        if (p.ai) { var at = document.createElement('span'); at.className = 'aitag'; at.textContent = 'AI · ' + ((snap.botLevels || {})[snap.botLevel] || ''); el.appendChild(at); }
+        if (p.ai) { var at = document.createElement('span'); at.className = 'aitag'; at.textContent = 'AI'; var lvt = document.createElement('i'); lvt.textContent = ' · ' + ((snap.botLevels || {})[snap.botLevel] || ''); at.appendChild(lvt); el.appendChild(at); }
         if (!p.connected) {
           var st = document.createElement('div');
           st.className = 'st';
@@ -418,7 +433,21 @@
     $('game').classList.toggle('on', snap.phase !== 'lobby');
     renderBoard();
     setGame(snap.phase !== 'lobby');
+    fit();
   }
+
+  // 창 높이에 맞추기: 자리 목록이 다 안 보이면 두 줄로, 결과 순위가 길면 두 줄로 (그래도 넘치면 그 부분만 스크롤)
+  function fit() {
+    var box = $('slots'), sc = $('rscroll'), fl = $('final');
+    box.classList.remove('fit', 'fit1');
+    if (snap.phase === 'lobby' && snap.max <= 6 && sc.scrollHeight > sc.clientHeight + 1) box.classList.add(box.clientWidth >= 480 ? 'fit' : 'fit1'); // 좁은 창은 한 줄 그대로 촘촘하게
+    more();
+    fl.classList.remove('two');
+    if (snap.phase === 'result' && fl.scrollHeight > fl.clientHeight + 1) fl.classList.add('two');
+  }
+  function more() { var sc = $('rscroll'); sc.classList.toggle('more', sc.scrollTop + sc.clientHeight < sc.scrollHeight - 2); }
+  window.addEventListener('resize', fit);
+  $('rscroll').addEventListener('scroll', more, { passive: true });
 
   // ---------- 게임 화면: 점수판 + 위에서 본 맵 ----------
 
@@ -907,7 +936,7 @@
   Array.prototype.forEach.call(document.querySelectorAll('#weapons button'), function (b) {
     b.onclick = function () { send({ t: 'weapon', w: b.getAttribute('data-w') }); };
   });
-  $('gear').onclick = function () { var on = !$('settings').classList.contains('on'); $('settings').classList.toggle('on', on); $('gear').classList.toggle('on', on); };
+  $('gear').onclick = function () { var on = !$('settings').classList.contains('on'); $('settings').classList.toggle('on', on); $('gear').classList.toggle('on', on); fit(); };
   Array.prototype.forEach.call(document.querySelectorAll('.opt'), function (el) {
     el.onclick = function () {
       var k = el.getAttribute('data-k');
