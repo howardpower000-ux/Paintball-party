@@ -212,7 +212,7 @@ const CSS = `
 `;
 
 let api = null, maps = null, map = null, world = null, root = null, renderer = null, scene = null, camera = null, gun = null;
-let sun = null, siteGroup = null, siteMesh = null, siteShown = -1, teamMode = false, myTeam = null;
+let sun = null, siteGroup = null, siteMesh = null, siteShown = null, siteOn = true, teamMode = false, myTeam = null;
 // 깃발 뺏기
 let ctfMode = false, flagObjs = null, flagState = null, carriers = new Set(), iCarry = false;
 const CARRIER_SPEED = 0.85; // 깃발을 들면 이동 속도 0.85배
@@ -549,7 +549,7 @@ function clearWorld() {
   solids = [];
   splats.length = 0; balls.length = 0; booms.length = 0; tracers.length = 0; shots.length = 0;
   itemMeshes.clear(); rpgItem = null; rpgHolder = null;
-  siteMesh = null; siteGroup = null; siteShown = -1;
+  siteMesh = null; siteGroup = null; siteShown = null;
 }
 
 // 맵 데이터로 경기장을 만듦 (개인전: 실내 경기장, 팀전: 강이 흐르는 야외)
@@ -2444,8 +2444,8 @@ function renderTeams(ts, site) {
   }
   if (site !== siteShown) {
     siteShown = site;
-    els.siteText.textContent = SITE_TEXT[site] || '';
-    els.siteText.style.color = site === 0 ? '#fff' : SITE_COLOR[site];
+    els.siteText.textContent = site < 0 ? '거점 없음 · 킬 100점' : SITE_TEXT[site] || ''; // -1: 거점 없는 팀전
+    els.siteText.style.color = site <= 0 ? '#fff' : SITE_COLOR[site];
     if (siteMesh) siteMesh.material.color.set(SITE_COLOR[site] || SITE_COLOR[0]);
   }
 }
@@ -2703,7 +2703,7 @@ function onItem(m, my) {
   } else if (m.k === 'mg') {
     if (mine) { feed('머신건 획득! 100발', true); SFX.play('pickup'); }
   } else if (m.k === 'rpg') {
-    if (m.ev === 'spawn') { feed('거점에 RPG 등장!', true); SFX.play('alarm'); }
+    if (m.ev === 'spawn') { feed(ctfMode || !siteOn ? '가운데에 RPG 등장!' : '거점에 RPG 등장!', true); SFX.play('alarm'); }
     else if (m.ev === 'take') { if (mine) SFX.play('pickup'); }
     if (m.ev === 'take') feed(mine ? 'RPG 획득! ' + (m.n || 5) + '발' : (by ? by.name : '?') + ' RPG 획득', mine);
     else if (m.ev === 'gone' && by && !mine) feed(by.name + '의 RPG가 사라짐', false);
@@ -2869,9 +2869,10 @@ export async function start(a) {
   teamMode = snap.mode === 'team' || ctfMode; // 팀이 나뉘는 모드 (아군 표시, 팀 색)
   trainMode = snap.mode === 'train';
   stats.shots = stats.hits = stats.hs = stats.kills = 0;
-  clockOff = Infinity; lateRun = 0; interpMs = 0; teamSig = ''; ctfSig = ''; tapUntil = 0; pingBuf = []; gapMax = 0;
+  clockOff = Infinity; lateRun = 0; interpMs = 0; teamSig = ''; ctfSig = ''; siteShown = null; tapUntil = 0; pingBuf = []; gapMax = 0;
   resetVignettes(); hiding = false; if (els.hide) els.hide.classList.remove('on');
   ff = !!(snap.settings && snap.settings.ff);
+  siteOn = !(snap.settings && snap.settings.site === false); // 거점을 끈 팀전: 거점을 안 그림
   weaponMode = snap.weapon || 'normal';
   brMode = snap.mode === 'br';
   sniper = !brMode && weaponMode === 'sniper';
@@ -2891,7 +2892,7 @@ export async function start(a) {
   layout();
   const my = api.me();
   setGunSkin((my && my.rec && my.rec.skin) || 'default', dispColor(mine));
-  if (siteGroup) siteGroup.visible = teamMode && !ctfMode;
+  if (siteGroup) siteGroup.visible = teamMode && !ctfMode && siteOn;
   els.teams.classList.toggle('on', teamMode && !ctfMode);
   els.ctfbar.classList.toggle('on', ctfMode);
   els.quit.classList.toggle('on', !!snap.solo);
@@ -2901,7 +2902,7 @@ export async function start(a) {
   els.timer.style.display = (teamMode && !ctfMode) || trainMode || brMode ? 'none' : '';
   els.board.style.display = trainMode ? '' : 'none'; // 순위는 결과 화면에서만
   els.kd.style.display = trainMode ? 'none' : '';
-  if (teamMode && !ctfMode) renderTeams([snap.teamScore.blue, snap.teamScore.red], 0);
+  if (teamMode && !ctfMode) renderTeams([snap.teamScore.blue, snap.teamScore.red], siteOn ? 0 : -1);
   running = true;
   clearTimeout(pingTimer); pingTimer = setTimeout(sendPing, 300);
   ended = false;
@@ -2937,4 +2938,4 @@ export function stop() {
 }
 
 // 테스트용
-export function debug() { return { me, api, renderer, scene, shots: stats.shots, interp: Math.round(interpMs), quality, others: others.size, gw, gh, rotated, running, ended, splats: splats.length, balls: balls.length, items: [...itemMeshes.values()].map((m) => [m.userData.kind, m.position.x, m.position.z]), rpgItem: !!rpgItem, rpgHolder, booms: booms.length }; }
+export function debug() { return { me, api, renderer, scene, shots: stats.shots, interp: Math.round(interpMs), quality, others: others.size, gw, gh, rotated, running, ended, splats: splats.length, balls: balls.length, items: [...itemMeshes.values()].map((m) => [m.userData.kind, m.position.x, m.position.z]), rpgItem: !!rpgItem, rpgHolder, booms: booms.length, site: siteGroup ? siteGroup.visible : null }; }
