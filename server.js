@@ -21,6 +21,7 @@ const TICK_MS = 33; // 위치 동기화 주기 (초당 30회) — 짧을수록 �
 // ----- 게임 규칙 (여기 숫자만 바꾸면 밸런스 조정 가능) -----
 const ROUND_SEC = Number(process.env.ROUND_SEC) || 180; // 개인전 한 판 길이 (초)
 const TEAM_TARGET = Number(process.env.TEAM_TARGET) || 2000; // 팀전 승리 점수
+const TEAM_KILL_TARGET = Number(process.env.TEAM_KILL_TARGET) || 1500; // 거점을 끈 팀전 승리 점수 (킬로만 점수, 킬 1번 100점)
 const MAX_HP = 100;
 const DAMAGE = 20;          // 한 발 데미지 (5발 맞으면 탈락)
 const KILL_POINTS = 100;    // 탈락시키면 얻는 점수
@@ -32,7 +33,7 @@ const FLAG_R = 1.5;            // 깃발을 줍거나 기지에 찍는 거리 (m
 const FLAG_RETURN_MS = 10000;  // 떨어진 깃발이 저절로 돌아가는 시간
 const CTF_CAP_POINTS = 300, CTF_RETURN_POINTS = 100, CTF_TAKE_POINTS = 50, CARRIER_KILL_BONUS = 50;
 const CTF_RPG_AT = 2;          // 한 팀이 이 점수를 내면 RPG가 가운데에 1개
-const RPG_AT = Number(process.env.RPG_AT) || 1000;        // 팀전: 어느 팀이든 이 점수에 처음 도달하면 거점에 RPG 1개가 생김
+const RPG_AT = Number(process.env.RPG_AT) || 1000;        // 팀전: 어느 팀이든 이 점수에 처음 도달하면 거점에 RPG 1개가 생김 (거점을 끄면 승리 점수의 절반에서 가운데에)
 const RPG_SHOTS = 5;        // RPG 탄수 (재장전 없음)
 const RPG_DAMAGE = 100;     // RPG 직격 데미지
 const RPG_SPLASH = 80;      // RPG 폭발에 휘말렸을 때 데미지
@@ -212,7 +213,11 @@ let mvp = null;      // 플레이어 id
 let items = [];      // { id, kind: 'shield' | 'invis', x, z }
 let nextItemAt = 0, nextItemId = 1;
 // 대기실 설정 (노트북에서 켜고 끔)
-const settings = { rpg: true, ff: false, shield: true, invis: true };
+// site: 팀전 거점 (끄면 거점이 없고 킬로만 점수를 내는 순수 팀 대결)
+const settings = { site: true, rpg: true, ff: false, shield: true, invis: true };
+const siteOn = () => mode === 'team' && settings.site; // 이번 팀전에 거점이 있는지
+function teamTarget() { return settings.site ? TEAM_TARGET : TEAM_KILL_TARGET; }
+function teamRpgAt() { return settings.site ? RPG_AT : Math.round(TEAM_KILL_TARGET / 2 / KILL_POINTS) * KILL_POINTS; }
 // 전투 종류: 'normal' 일반전 | 'sniper' 저격전 | 'mg' 머신건전 | 'rpg' RPG전 (모두가 같은 기본 무기)
 let weapon = 'normal';
 const WEAPONS = ['normal', 'sniper', 'mg', 'rpg'];
@@ -374,7 +379,7 @@ function snapshot() {
     t: 'state',
     phase, mode, weapon, map: mapKey(), mapLabel: MAPS[mapKey()].label, maps: MAP_LIST,
     max: capacity(),
-    teamScore, target: TEAM_TARGET, winner, mvp, settings,
+    teamScore, target: teamTarget(), rpgAt: teamRpgAt(), winner, mvp, settings,
     ctf: ctf ? { score: ctf.score, kills: ctf.kills, target: CTF_TARGET, sec: CTF_SEC, bases: { blue: [ctf.flags.blue.bx, ctf.flags.blue.bz], red: [ctf.flags.red.bx, ctf.flags.red.bz] }, sudden: ctf.sudden } : { target: CTF_TARGET, sec: CTF_SEC },
     solo, botLevel, botLevels: Object.fromEntries(Object.entries(BOT_LEVELS).map(([k, v]) => [k, v.label])),
     players: [...players.values()].filter((p) => !(p.benched && phase !== 'lobby')).map((p) => ({
@@ -1108,7 +1113,7 @@ function coverGoal(p, L, now, foe) {
     const c = b.cover;
     // 그만 숨는 때: 체력이 찼거나(장전이 끝났거나), 너무 오래됐거나, 상대가 사라졌거나, 코앞까지 왔을 때
     const done = c.reload ? !(p.reloadUntil > now) : p.hp >= 70;
-    const wait = L.heal && mode !== 'team'; // 거점 점령은 숨어 있는 시간이 곧 점수 손해라, 상대가 사라지면 바로 나옴
+    const wait = L.heal && !siteOn(); // 거점 점령은 숨어 있는 시간이 곧 점수 손해라, 상대가 사라지면 바로 나옴
     if (done || now > c.until || (!threat && !wait) || fd < 7) {
       if (!done && now > c.until) b.coverCd = now + 6000; // 끝까지 못 채웠으면 한동안은 다시 숨지 않고 싸움
       b.cover = null; b.retreatUntil = 0;
@@ -1215,8 +1220,8 @@ function botGoal(p, L, now, foe) {
   const want = items.filter((it) => Math.hypot(it.x - p.x, it.z - p.z) < 14 && (it.kind === 'shield' ? (p.shield || 0) <= 0 : p.hp < 70 || Math.random() < 0.3));
   if (want.length && !foe) { want.sort((a, c) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(c.x - p.x, c.z - p.z)); return [want[0].x, want[0].z]; }
   if (rpg && rpg.holder === undefined && Math.hypot(rpg.x - p.x, rpg.z - p.z) < 28) return [rpg.x, rpg.z];
-  // 4) 팀전: 거점
-  if (mode === 'team' && MAP.site) {
+  // 4) 팀전: 거점 (거점을 끈 팀전은 개인전처럼 상대를 찾아다님)
+  if (siteOn() && MAP.site) {
     const s = MAP.site;
     if (!b.goal || !(b.goal[0] > s.x0 && b.goal[0] < s.x1 && b.goal[1] > s.z0 && b.goal[1] < s.z1) || Math.random() < 0.04) {
       return randomWalkPoint((s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2, Math.min(s.x1 - s.x0, s.z1 - s.z0) / 2 - 0.5);
@@ -1327,7 +1332,7 @@ function botThink(p, now, dt) {
     const keep = L.keep;
     if (keep && fd < keep) { mx -= tx * 0.8; mz -= tz * 0.8; }
     else if (fd > 22 && b.path && b.path.length) { const w = b.path[0]; const l = Math.hypot(w[0] - p.x, w[1] - p.z) || 1; mx += (w[0] - p.x) / l; mz += (w[1] - p.z) / l; }
-    else if (mode === 'team' || ctf) { if (b.path && b.path.length) { const w = b.path[0]; const l = Math.hypot(w[0] - p.x, w[1] - p.z) || 1; mx += (w[0] - p.x) / l * 0.7; mz += (w[1] - p.z) / l * 0.7; } }
+    else if (siteOn() || ctf) { if (b.path && b.path.length) { const w = b.path[0]; const l = Math.hypot(w[0] - p.x, w[1] - p.z) || 1; mx += (w[0] - p.x) / l * 0.7; mz += (w[1] - p.z) / l * 0.7; } }
   } else if (b.path && b.path.length) {
     const w = b.path[0];
     const l = Math.hypot(w[0] - p.x, w[1] - p.z);
@@ -1405,6 +1410,7 @@ function onSolo(p, m) {
   removeAiBots();
   mode = m.mode; botLevel = m.level; weapon = m.weapon;
   if (typeof m.map === 'string' && MAPS[m.map] && supports(m.map, mode)) mapSel[mode] = m.map;
+  if (mode === 'team' && typeof m.site === 'boolean') settings.site = m.site; // 폰에서 고른 거점 켜기·끄기
   if (mode !== 'ffa') { p.team = 'blue'; }
   for (let i = 0; i < n; i++) addAiBot(mode === 'ffa' || mode === 'br' ? 'blue' : smallerTeam());
   solo = true;
@@ -1731,7 +1737,7 @@ function itemTick(now) {
       if (s) { items.push({ id: nextItemId++, kind: kinds[Math.floor(Math.random() * kinds.length)], x: s.x, z: s.z }); itemsVer++; }
     }
   }
-  const rpgReady = isBr() ? false : mode === 'team' ? Math.max(teamScore.blue, teamScore.red) >= RPG_AT : mode === 'ctf' && Math.max(ctf.score.blue, ctf.score.red) >= CTF_RPG_AT;
+  const rpgReady = isBr() ? false : mode === 'team' ? Math.max(teamScore.blue, teamScore.red) >= teamRpgAt() : mode === 'ctf' && Math.max(ctf.score.blue, ctf.score.red) >= CTF_RPG_AT;
   if (rpgReady && settings.rpg && weapon !== 'rpg' && !rpgSpawned) {
     rpgSpawned = true;
     const at = MAP.rpgAt || { x: 0, z: 3.5 }; // 맵마다 정해 둔 거점 안 자리
@@ -1926,7 +1932,8 @@ function onShot(p, m) {
 
 function checkTeamWin() {
   if (mode !== 'team' || phase !== 'game') return;
-  if (teamScore.blue >= TEAM_TARGET || teamScore.red >= TEAM_TARGET) {
+  const target = teamTarget();
+  if (teamScore.blue >= target || teamScore.red >= target) {
     endGame(teamScore.blue >= teamScore.red ? 'blue' : 'red');
   }
 }
@@ -1965,7 +1972,7 @@ function tick() {
       if (!open) for (const p of players.values()) if (!dummy(p) && !p.benched && p.connected && p.hp > 0 && !onGround(p.x, p.z)) fallDeath(p);
     }
   } else bridgeOpen = true;
-  if (mode === 'team') { siteTick(now); if (phase !== 'game') return; }
+  if (siteOn()) { siteTick(now); if (phase !== 'game') return; }
   if (ctf) { ctfTick(now); if (phase !== 'game') return; }
   const zn = isBr() && zone ? brTick(now) : null;
   if (phase !== 'game') return;
@@ -2014,7 +2021,7 @@ function tick() {
   }
   if (rpg) msg.rg = rpg.holder !== undefined ? [1, rpg.holder, rpg.ammo] : [0, rpg.x, rpg.z];
   if (hasMovingBridge()) msg.br = [bridgeOpen ? 1 : 0, brLeft];
-  if (mode === 'team') { msg.ts = [teamScore.blue, teamScore.red]; msg.site = siteState; }
+  if (mode === 'team') { msg.ts = [teamScore.blue, teamScore.red]; msg.site = siteOn() ? siteState : -1; } // -1: 거점 없는 팀전
   else if (mode === 'ffa') msg.left = Math.ceil((endsAt - now) / 1000);
   if (ctf) {
     const r1 = (v) => Math.round(v * 100) / 100;

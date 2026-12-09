@@ -249,7 +249,8 @@
     <p class="modehint" id="modehint"></p>
     <div class="settings" id="settings">
       <h3>설정</h3>
-      <div class="opt" data-k="rpg"><div class="tx"><b>RPG<em>팀전</em></b><span>어느 팀이든 1000점이면 거점에 1개 등장 (5발, 직격 100 · 폭발 80)</span></div><button class="sw" aria-label="RPG 켜기"></button></div>
+      <div class="opt" data-k="site"><div class="tx"><b>거점<em>팀전</em></b><span id="site-desc">가운데 거점을 지키면 점수 · 끄면 거점 없이 킬로만 겨루는 팀 대결</span></div><button class="sw" aria-label="거점 켜기"></button></div>
+      <div class="opt" data-k="rpg"><div class="tx"><b>RPG<em>팀전</em></b><span id="rpg-desc">어느 팀이든 1000점이면 거점에 1개 등장 (5발, 직격 100 · 폭발 80)</span></div><button class="sw" aria-label="RPG 켜기"></button></div>
       <div class="opt" data-k="ff"><div class="tx"><b>팀킬<em>팀전</em></b><span>같은 팀도 맞힐 수 있어요 (점수는 없음)</span></div><button class="sw" aria-label="팀킬 켜기"></button></div>
       <div class="opt" data-k="shield"><div class="tx"><b>보호막 아이템</b><span>체력보다 먼저 깎이는 보호막 50 · 30초마다 등장</span></div><button class="sw" aria-label="보호막 켜기"></button></div>
       <div class="opt" data-k="invis"><div class="tx"><b>투명 물약</b><span>2.5초 동안 적에게 안 보임 · 30초마다 등장</span></div><button class="sw" aria-label="투명 물약 켜기"></button></div>
@@ -412,15 +413,19 @@
     var WTXT = { normal: '페인트볼 총', sniper: '저격총 한 방 · 누르면 조준경, 떼면 발사', mg: '머신건 50발 · 다 쓰면 2초 장전', rpg: 'RPG 5발 · 다 쓰면 2.5초 장전 · 직격 100, 폭발 80' }[snap.weapon || 'normal'];
     Array.prototype.forEach.call(document.querySelectorAll('#weapons button'), function (b) { b.classList.toggle('on', b.getAttribute('data-w') === (snap.weapon || 'normal')); });
     $('modehint').textContent = (snap.mode === 'br' ? '' : WTXT + ' · ') + (snap.mode === 'train' ? '혼자서도 가능 · 고정·이동 표적, 아이템 연습 · 시간제한 없음' : snap.mode === 'team'
-      ? (snap.target || 2000) + '점 먼저 달성하면 승리 · 거점 1인당 초당 25점 · 팀 이름표를 누르면 팀 변경'
+      ? (st.site !== false ? (snap.target || 2000) + '점 먼저 달성하면 승리 · 거점 1인당 초당 25점 · 팀 이름표를 누르면 팀 변경'
+        : '거점 없음 · 킬 1번 100점 · ' + Math.round((snap.target || 1500) / 100) + '킬 먼저 승리 · 팀 이름표를 누르면 팀 변경')
       : snap.mode === 'ctf' ? '상대 깃발을 우리 기지로 · ' + ((snap.ctf && snap.ctf.target) || 3) + '점 먼저 승리 · ' + Math.round(((snap.ctf && snap.ctf.sec) || 300) / 60) + '분 뒤엔 점수 → 킬 수 → 연장전'
       : snap.mode === 'br' ? '300×300m 큰 맵 · 목숨 하나 · 권총으로 시작해 무기를 주워요 · 줄어드는 자기장 밖은 데미지 · 붕대로만 회복 · 최대 10명(봇 포함)'
       : '3분 동안 점수를 가장 많이 모은 사람이 우승');
     Array.prototype.forEach.call(document.querySelectorAll('.opt'), function (el) {
       var k = el.getAttribute('data-k');
       el.querySelector('.sw').classList.toggle('on', !!st[k]);
-      el.classList.toggle('na', (k === 'rpg' || k === 'ff') && !teamish());
+      el.classList.toggle('na', ((k === 'rpg' || k === 'ff') && !teamish()) || (k === 'site' && snap.mode !== 'team'));
     });
+    $('site-desc').textContent = st.site !== false ? '켜짐 · 가운데 거점을 지키면 1인당 초당 25점 · ' + (snap.target || 2000) + '점 먼저 승리'
+      : '꺼짐 · 거점 없이 킬로만 겨루는 팀 대결 · ' + Math.round((snap.target || 1500) / 100) + '킬 먼저 승리';
+    $('rpg-desc').textContent = '어느 팀이든 ' + (snap.rpgAt || 1000) + '점이면 ' + (st.site !== false ? '거점' : '가운데') + '에 1개 등장 (5발, 직격 100 · 폭발 80)';
     $('game').classList.toggle('team', snap.mode === 'team');
     $('game').classList.toggle('ctf', snap.mode === 'ctf');
     if (snap.mode === 'ctf' && snap.ctf && snap.ctf.score) { $('cs-b').textContent = snap.ctf.score.blue; $('cs-r').textContent = snap.ctf.score.red; }
@@ -502,7 +507,7 @@
     $('ts-b').textContent = ts[0]; $('ts-r').textContent = ts[1];
     $('tb-b').style.width = Math.min(100, ts[0] / target * 100) + '%';
     $('tb-r').style.width = Math.min(100, ts[1] / target * 100) + '%';
-    $('goal').textContent = target + '점 먼저 달성하면 승리';
+    $('goal').textContent = target + '점 먼저 달성하면 승리' + ((snap.settings || {}).site === false ? ' · 킬 1번 100점' : '');
   }
 
   var TIER_COLOR = { '브론즈': '#d08b57', '실버': '#c9cfdb', '골드': '#ffc21a', '플래티넘': '#4fe0c8', '다이아': '#8fb4ff', '마스터': '#d29bff' };
@@ -594,10 +599,11 @@
     if (m.br) brNow = m.br;
     if (m.ts) {
       showTeamScore(m.ts);
-      var ns = m.site || 0;
+      var ns = m.site || 0, noSite = ns < 0; // -1: 거점 없는 팀전
+      if (noSite) ns = 0;
       if ((ns === 1 || ns === 2) && ns !== siteNow) SFX.play('capture');
       siteNow = ns;
-      $('sitest').textContent = SITE_TXT[siteNow] + (m.br ? ' · 다리 ' + Math.ceil(m.br[1] / 1000) + '초 후 ' + (m.br[0] ? '접힘' : '펴짐') : ''); $('sitest').style.color = siteNow ? SITE_COL[siteNow] : '';
+      $('sitest').textContent = (noSite ? '거점 없음 · 킬로만 점수' : SITE_TXT[siteNow]) + (m.br ? ' · 다리 ' + Math.ceil(m.br[1] / 1000) + '초 후 ' + (m.br[0] ? '접힘' : '펴짐') : ''); $('sitest').style.color = siteNow ? SITE_COL[siteNow] : '';
     }
     if (m.cf) {
       flagsNow = m.cf;
@@ -659,7 +665,7 @@
 
   function onItem(m) {
     var by = m.by !== undefined ? byId(m.by) : null;
-    if (m.k === 'rpg' && m.ev === 'spawn') { feedLine([snap.mode === 'ctf' ? '가운데에 RPG 등장!' : '거점에 RPG 등장!']); SFX.play('alarm'); }
+    if (m.k === 'rpg' && m.ev === 'spawn') { feedLine([snap.mode === 'ctf' || (snap.settings || {}).site === false ? '가운데에 RPG 등장!' : '거점에 RPG 등장!']); SFX.play('alarm'); }
     else if (m.k === 'rpg' && m.ev === 'take' && by) feedLine([by, ' RPG 획득']);
   }
 
@@ -752,7 +758,7 @@
     });
 
     // 거점 (팀전에서만)
-    if (MAP.site && snap.mode === 'team') {
+    if (MAP.site && snap.mode === 'team' && (snap.settings || {}).site !== false) {
       var st = MAP.site, sc = SITE_COL[siteNow] || SITE_COL[0];
       g.globalAlpha = 0.3; g.fillStyle = sc; g.fillRect(X(st.x0), Y(st.z0), (st.x1 - st.x0) * S, (st.z1 - st.z0) * S); g.globalAlpha = 1;
       g.lineWidth = 3; g.strokeStyle = sc; g.strokeRect(X(st.x0), Y(st.z0), (st.x1 - st.x0) * S, (st.z1 - st.z0) * S);
