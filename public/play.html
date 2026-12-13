@@ -375,20 +375,39 @@
     show(snap.phase === 'lobby' ? 'scr-wait' : 'scr-game');
   }
 
-  function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
+  // 쏘기 · 맞힘 소식은 바로 보내지 않고 다음 위치 소식(초당 20~30번)에 붙여 한 덩어리로 보냄 (늦어도 0.034초)
+  // → 머신건처럼 빨리 쏠 때 와이파이로 나가는 개수가 크게 줄어듦. 다른 소식은 모아 둔 것과 함께 바로 (순서 그대로)
+  var outQ = [], outT = 0, LATER = { fire: 1, hit: 1, boom: 1, shot: 1 };
+  function flushOut() {
+    clearTimeout(outT); outT = 0;
+    if (!outQ.length) return;
+    var d = outQ.length === 1 ? outQ[0] : '[' + outQ.join(',') + ']'; outQ = [];
+    if (ws && ws.readyState === 1) ws.send(d);
+  }
+  function send(m) {
+    if (!ws || ws.readyState !== 1) return;
+    var s = JSON.stringify(m);
+    if (LATER[m.t]) { outQ.push(s); if (!outT) outT = setTimeout(flushOut, 34); return; }
+    if (outQ.length) { outQ.push(s); flushOut(); return; }
+    ws.send(s);
+  }
 
   function connect() {
     if (stopped) return;
     ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
     ws.onopen = function () {
-      retry = 0;
+      retry = 0; outQ = []; clearTimeout(outT); outT = 0;
       $('net').classList.remove('on');
       send({ t: 'hello', key: key });
       if (HUB && HUB.token) send({ t: 'auth', hub: HUB.token });
     };
     ws.onmessage = function (ev) {
-      var m;
-      try { m = JSON.parse(ev.data); } catch (e) { return; }
+      var all;
+      try { all = JSON.parse(ev.data); } catch (e) { return; }
+      if (Array.isArray(all)) all.forEach(onMsg); else onMsg(all); // 경기 중 자잘한 소식은 몇 개씩 모아서 한 덩어리로 옴
+    };
+    function onMsg(m) {
+      if (!m || typeof m !== 'object') return;
       if (m.t === 'spawn') { lastSpawn = m; }
       if (m.t === 'inv') lastInv = m; // 게임 화면이 켜지기 전에 온 소지품도 기억
       if (m.t === 'w' || m.t === 'spawn' || m.t === 'shot' || m.t === 'fall' || m.t === 'item' || m.t === 'fire' || m.t === 'flag' || m.t === 'pong' || m.t === 'inv' || m.t === 'sup' || m.t === 'out' || m.t === 'zonek') { if (game) game.onMessage(m); return; }
@@ -419,7 +438,7 @@
       }
       render();
       if (game && m.t === 'state') game.onMessage(m);
-    };
+    }
     ws.onclose = function () {
       if (stopped) return;
       $('net').classList.add('on');
