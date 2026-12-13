@@ -8,7 +8,8 @@ const SPEED = 7.0;          // 이동 속도 (m/s)
 const LOOK_SENS = 0.0054;   // 시점 감도 (rad/px)
 const PITCH_MAX = 1.25;
 const STICK_R = 52;         // 조이스틱 최대 반경 (px)
-const SEND_MS = 33;           // 내 위치를 서버에 알리는 간격 (초당 30회)
+const SEND_MS = 33;           // 내 위치를 서버에 알리는 가장 짧은 간격 (초당 30회). 폰이 많으면 서버가 더 긴 간격을 알려 줌(net)
+const sendMs = () => { const s = api && api.snap(); return Math.max(SEND_MS, Math.min(100, (s && Number(s.net)) || SEND_MS)); };
 // 화면 선명도 자동 조절: 그리는 점의 개수를 제한하고, 버벅이면 더 낮춤
 const MAX_PIXELS = 1.4e6;     // 한 번에 그리는 점 개수 상한 (폰 가로 화면 정도)
 const SLOW_FRAME_MS = 22;     // 평균이 이보다 길면 (약 45fps 미만) 선명도를 낮춤
@@ -2200,7 +2201,7 @@ function frame(t) {
     renderer.autoClear = true;
   }
   // 보낼 것이 밀려 있으면(와이파이가 막힌 순간) 위치는 건너뜀 → 발사·명중 소식이 밀린 위치 뒤에 줄 서지 않음
-  if (t - lastSend >= SEND_MS - 2 && me.alive && !ended && !(api.backlog && api.backlog() > 2048)) {
+  if (t - lastSend >= sendMs() - 2 && me.alive && !ended && !(api.backlog && api.backlog() > 2048)) {
     lastSend = t;
     const pm = { t: 'pos', x: +me.x.toFixed(3), z: +me.z.toFixed(3), yaw: +me.yaw.toFixed(3), pitch: +me.pitch.toFixed(3) };
     if (me.y > 0.01) pm.y = +me.y.toFixed(2); // 2층·계단 높이
@@ -2216,7 +2217,7 @@ function sendPing() {
   if (!running) return;
   if (api && api.send) api.send({ t: 'ping', c: Math.round(performance.now() * 10) / 10 });
   // 간격을 매번 조금씩 다르게: 화면 그리는 박자와 겹쳐서 늘 바쁜 순간에만 재는 일을 피함
-  pingTimer = setTimeout(sendPing, 170 + Math.random() * 120);
+  pingTimer = setTimeout(sendPing, sendMs() > SEND_MS ? 450 + Math.random() * 200 : 170 + Math.random() * 120); // 폰이 많을 때는 덜 자주 (와이파이 부담)
 }
 
 // ---------- HUD ----------

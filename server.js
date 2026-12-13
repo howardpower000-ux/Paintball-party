@@ -17,6 +17,9 @@ const MAX_PLAYERS = 6;
 const NAME_MAX = 10;
 const DROP_AFTER_MS = 20000; // 대기실에서 연결이 끊긴 플레이어를 지우기까지의 시간
 const TICK_MS = 33; // 위치 동기화 주기 (초당 30회) — 짧을수록 상대가 덜 늦게 보임
+// 와이파이 부담 줄이기: 폰이 많으면 위치를 덜 자주 주고받음. 폰 수 ≤ 앞 숫자면 뒤 간격(ms) (폰 → 서버, 서버 → 폰 모두)
+// 와이파이는 보내는 '개수'가 많을 때 막힘. 다른 사람은 받은 위치 사이를 이어 그리므로(game.js) 간격이 길어져도 부드러움. 메인 화면은 같은 컴퓨터라 언제나 매 박자
+const NET_STEPS = [[4, 33], [Infinity, 50]];
 
 // ----- 게임 규칙 (여기 숫자만 바꾸면 밸런스 조정 가능) -----
 const ROUND_SEC = Number(process.env.ROUND_SEC) || 180; // 개인전 한 판 길이 (초)
@@ -382,6 +385,7 @@ function snapshot() {
     teamScore, target: teamTarget(), rpgAt: teamRpgAt(), winner, mvp, settings,
     ctf: ctf ? { score: ctf.score, kills: ctf.kills, target: CTF_TARGET, sec: CTF_SEC, bases: { blue: [ctf.flags.blue.bx, ctf.flags.blue.bz], red: [ctf.flags.red.bx, ctf.flags.red.bz] }, sudden: ctf.sudden } : { target: CTF_TARGET, sec: CTF_SEC },
     solo, botLevel, botLevels: Object.fromEntries(Object.entries(BOT_LEVELS).map(([k, v]) => [k, v.label])),
+    net: netMs(), // 폰이 내 위치를 보내는 간격(ms)
     players: [...players.values()].filter((p) => !(p.benched && phase !== 'lobby')).map((p) => ({
       id: p.id, name: p.name, color: p.color, team: p.team, connected: p.connected, bot: !!p.bot, ai: p.ai ? 1 : 0,
       score: Math.round(p.score), kills: p.kills, deaths: p.deaths, rk: p.bot ? null : rankInfo(p), place: p.place || 0, out: !!p.out,
@@ -389,8 +393,29 @@ function snapshot() {
   };
 }
 
-function send(ws, msg) {
-  if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg));
+function send(ws, msg) { out(ws, JSON.stringify(msg)); }
+
+// ---------- 폰으로 보내기: 경기 중 자잘한 소식은 모아서 ----------
+// 와이파이는 보내는 '개수'가 많을 때 막힘: 머신건전에서 6명이 쏘면 쏠 때마다 가는 'fire'만 폰마다 초당 100개가 넘음.
+// 경기 중 sendAll · sendPlayers로 보내는 소식은 폰마다 모아 두었다가 다음 박자(0.033초 안)에 위치 소식과 한 덩어리([..])로 보냄.
+// 그 폰에 다른 것을 보낼 때는 모아 둔 것을 앞에 붙여 같이 보내므로 순서는 그대로. 메인 화면에는 모으지 않고 바로
+function out(ws, data) {
+  if (!ws || ws.readyState !== 1) return;
+  if (ws.q && ws.q.length) { ws.q.push(data); data = '[' + ws.q.join(',') + ']'; ws.q.length = 0; }
+  ws.send(data);
+}
+function later(ws, data) { if (ws && ws.readyState === 1) (ws.q || (ws.q = [])).push(data); }
+function flushQ(ws) {
+  if (!ws || !ws.q || !ws.q.length) return;
+  const data = ws.q.length === 1 ? ws.q[0] : '[' + ws.q.join(',') + ']';
+  ws.q.length = 0;
+  if (ws.readyState === 1) ws.send(data);
+}
+// 지금 연결된 폰 수에 맞는 위치 주고받기 간격
+function netMs() {
+  let n = 0; for (const p of players.values()) if (!p.bot && !p.ai && p.ws && p.ws.readyState === 1) n++;
+  for (const [max, ms] of NET_STEPS) if (n <= max) return ms;
+  return 50;
 }
 
 // 전체 상태 보내기: 같은 순간에 여러 번 불려도 한 번만 보냄. 게임 중에는 0.1초에 최대 한 번.
@@ -404,7 +429,7 @@ function broadcast() {
     statePending = false; stateSentAt = Date.now();
     const data = JSON.stringify(snapshot());
     for (const ws of hosts) if (ws.readyState === 1) ws.send(data);
-    for (const p of players.values()) if (p.ws && p.ws.readyState === 1) p.ws.send(data);
+    for (const p of players.values()) if (p.ws) out(p.ws, data);
   };
   if (wait > 0) setTimeout(flush, wait); else setImmediate(flush);
 }
@@ -609,7 +634,7 @@ function shuffled(list) {
 function sendAll(msg) {
   const data = JSON.stringify(msg);
   for (const ws of hosts) if (ws.readyState === 1) ws.send(data);
-  for (const p of players.values()) if (p.ws && p.ws.readyState === 1) p.ws.send(data);
+  for (const p of players.values()) if (p.ws) { if (phase === 'game') later(p.ws, data); else out(p.ws, data); }
 }
 
 // 발 디딜 곳이 있는지: 얼음 구멍, 강·협곡(다리 위는 괜찮음). 움직이는 다리는 펴져 있을 때만.
@@ -1791,7 +1816,7 @@ const validTarget = (p, t) => !!t && canHurt(p, t) && t.connected && t.hp > 0;
 
 function sendPlayers(msg, except) {
   const data = JSON.stringify(msg);
-  for (const p of players.values()) if (p !== except && p.ws && p.ws.readyState === 1) p.ws.send(data);
+  for (const p of players.values()) if (p !== except && p.ws) { if (phase === 'game') later(p.ws, data); else out(p.ws, data); }
 }
 function sendHosts(msg) {
   const data = JSON.stringify(msg);
@@ -2033,11 +2058,17 @@ function tick() {
   // 위치 소식은 새것이 오면 옛것이 쓸모없으므로, 보낼 것이 밀린 폰에는 이번 것을 건너뜀
   const data = JSON.stringify(msg);
   for (const ws of hosts) if (ws.readyState === 1) ws.send(data);
-  for (const p of players.values()) if (p.ws && p.ws.readyState === 1 && p.ws.bufferedAmount < WORLD_BACKLOG) p.ws.send(data);
+  // 폰에는 폰 수에 맞는 간격으로만 (박자는 그대로 초당 30번: 봇 · 판정). 이번에 안 보내면 모아 둔 소식만 (setInterval 쪽 flushQ)
+  const ms = netMs(); wCredit += TICK_MS;
+  if (wCredit < ms - 1) return;
+  wCredit = Math.min(wCredit - ms, TICK_MS);
+  for (const p of players.values()) if (p.ws && p.ws.readyState === 1 && p.ws.bufferedAmount < WORLD_BACKLOG) out(p.ws, data);
 }
+let wCredit = 0;
 const PROF = !!process.env.PP_PROF; let profMax = 0, profSum = 0, profN = 0;
 setInterval(() => {
   const t0 = performance.now(); tick(); const dt = performance.now() - t0;
+  for (const p of players.values()) if (p.ws) flushQ(p.ws); // 위치 소식에 못 붙은 모아 둔 소식
   if (PROF) { profMax = Math.max(profMax, dt); profSum += dt; if (++profN >= 150) { console.log(`tick avg ${(profSum / profN).toFixed(2)}ms max ${profMax.toFixed(1)}ms`); profMax = profSum = profN = 0; } }
 }, TICK_MS).unref();
 
@@ -2161,6 +2192,10 @@ wss.on('connection', (ws, req) => {
   ws.on('message', (raw) => {
     let m;
     try { m = JSON.parse(raw.toString()); } catch { return; }
+    if (Array.isArray(m)) { for (const x of m.slice(0, 40)) onWsMessage(ws, x); return; } // 폰이 쏘기 · 맞힘을 위치와 한 덩어리로 보냄
+    onWsMessage(ws, m);
+  });
+  function onWsMessage(ws, m) {
     if (!m || typeof m.t !== 'string') return;
 
     if (m.t === 'host') {
@@ -2172,7 +2207,7 @@ wss.on('connection', (ws, req) => {
     }
     if (ws.role === 'host') return onHostMessage(ws, m);
     onPlayerMessage(ws, m);
-  });
+  }
 
   ws.on('close', () => {
     hosts.delete(ws);
