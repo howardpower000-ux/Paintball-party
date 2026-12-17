@@ -38,8 +38,13 @@ const RPG_RADIUS = 2.5;     // 폭발 반경 (m)
 const MAX_SPLATS = 120;
 const SPLAT_SEC = 3;        // 물감 자국이 남아 있는 시간 (초)
 // 다른 플레이어는 조금 과거 위치로 그려서 통신이 들쭉날쭉해도 부드럽게 이어 보이게 함.
-// 과거로 가는 폭은 고정이 아니라 지금 통신 상태에 맞춰 자동으로 정함: 안정적이면 50ms까지 줄이고, 끊기면 200ms까지 늘림
-const INTERP_MIN = 50, INTERP_MAX = 200;
+// 과거로 가는 폭은 사람마다 '평소' 통신 상태에 맞춰 자동으로 정함 (소식이 고르게 오면 30ms까지 줄고, 늘 들쭉날쭉해도 90ms까지만)
+// 가끔 한 번 크게 늦는 것(와이파이가 순간 끊김)에는 폭을 늘리지 않고, 그 순간만 마지막 속도로 이어 그림.
+// (예전에는 최근 가장 늦었던 한 번에 맞춰 폭을 늘려서, 0.3초 한 번 끊기면 그 뒤 15초 넘게 모두가 0.2초씩 늦게 보였음)
+const INTERP_MIN = 30, INTERP_MAX = 90;
+const PEAK_N = 72, PEAK_Q = 0.65; // 최근 소식 72번(2~4초) 가운데 65%가 끊기지 않을 만큼만 과거를 그림 (나머지는 잠깐 이어 그림)
+const EXTRAP_FULL = 60, EXTRAP_MS = 170; // 소식이 늦으면 마지막 속도로 이어 그리는 시간: 0.06초까지 그대로, 그 뒤 서서히 멈춰 0.17초에 정지
+const CORR_SEC = 0.09;   // 이어 그린 자리와 실제 자리가 다를 때 이 시간에 걸쳐 부드럽게 맞춤
 const TAP_BUFFER_MS = 220;  // 쿨다운 중에 누른 발사를 이만큼 기억해 뒀다가, 쿨다운이 끝나자마자 쏨
 const QUALITY_MIN = 0.3;    // 화면 선명도 자동 조절의 최저값 (느린 기기는 더 흐리게 해서라도 속도를 지킴)
 const GUN_X = 0.27, GUN_Y = -0.2, GUN_Z = -0.48; // 손에 든 총 위치 (화면 오른쪽 아래)
@@ -1286,7 +1291,7 @@ function makeAvatar(info) {
   g.add(body, head, arm, label, bubble);
   scene.add(g);
   return { group: g, arm, gun: g2, tube, mat, label, bubble, shield: 0, invis: false, id: info.id, name: info.name, color: dispColor(info), team: info.team, bot: !!info.bot, hp: 100, flash: 0,
-    x: 0, z: 0, yaw: 0, pitch: 0, buf: [], agePeak: 0, interp: 0, safe: false };
+    x: 0, z: 0, yaw: 0, pitch: 0, buf: [], peaks: [], want: 60, interp: 0, cx: 0, cz: 0, cy: 0, cyaw: 0, cpitch: 0, safe: false };
 }
 
 function disposeGroup(g) {
@@ -1335,6 +1340,8 @@ function restStick() { placeStick(96 + safe.l, gh - 96 - safe.b, 0, 0); }
 // 화면 크기에 맞는 최대 배율 × 자동 조절 값(quality, 0.5~1)
 let quality = 1, frameAvg = 16, qualityAt = 0, fpsShown = 0, frames = 0, fpsAt = 0, pingMs = null;
 let pingBuf = [], pingTimer = 0, gapMax = 0; // 통신 지연 표본(최근 4개), 지연 재는 타이머, 최근 1초에서 화면이 가장 길게 멈춘 시간
+// 와이파이 끊김: 서버 소식이 '가장 빨리 올 때'보다 얼마나 늦게 왔는지의 최근 최댓값 (평균 지연이 짧아도 가끔 크게 늦으면 여기 잡힘)
+let lateMax = 0, spikePrev = 0, spikeNow = 0, netBadRun = 0, netTold = false, netSentAt = 0;
 function applyQuality() {
   const dpr = window.devicePixelRatio || 1;
   const cap = Math.sqrt(MAX_PIXELS / Math.max(1, gw * gh));
@@ -1709,7 +1716,7 @@ function fire() {
     const muzzle = muzzleFrom(r, 0.7);
     spawnTracer(muzzle, end, color, p ? null : w.n);
     if (p) hitPreview(p.id);
-    api.send({ t: 'shot', o: r3(muzzle), e: r3(end), n: p ? null : w.n, hit: p ? p.id : null, hs: !!(p && p.head) });
+    api.send({ t: 'shot', o: r3(muzzle), e: r3(end), n: p ? null : w.n, hit: p ? p.id : null, hs: !!(p && p.head), vt: p ? viewT(p.id) : undefined });
     return;
   }
 
@@ -1746,6 +1753,12 @@ function fire() {
   api.send({ t: 'fire', pid, k: kind, o: r3([r.ox, r.oy, r.oz]), d: [+dx.toFixed(4), +dy.toFixed(4), +dz.toFixed(4)] });
 }
 
+// 내 화면에 그 사람이 그려져 있던 시각 (서버 시각). 맞힘 보고에 붙여 보내면, 보고가 와이파이에서 늦게 가도 서버가 '그때 그 자리'로 판정함
+function viewT(id) {
+  const v = others.get(id);
+  return v && v.interp && Number.isFinite(clockOff) ? Math.round(performance.now() - clockOff - v.interp) : undefined;
+}
+
 // 내 화면에서 맞은 순간 조준점·상대 깜빡임을 바로 보여 줌 (서버 확인을 기다리지 않음. 소리와 점수는 서버 확인 뒤)
 function hitPreview(id) {
   const v = others.get(id);
@@ -1777,11 +1790,11 @@ function updateShots(dt) {
         if (o.hp <= 0 || (teamMode && o.team === myTeam && !ff) || (trainMode && !o.bot) || (p && p.id === id)) continue;
         if (Math.hypot(o.x - at[0], o.z - at[2]) <= RPG_RADIUS + HIT_R && at[1] - (o.y || 0) > -1 && at[1] - (o.y || 0) < HIT_H + RPG_RADIUS) hits.push(id);
       }
-      api.send({ t: 'boom', pid: b.pid, e: r3(at), n: normal, direct: p ? p.id : null, hits });
+      api.send({ t: 'boom', pid: b.pid, e: r3(at), n: normal, direct: p ? p.id : null, hits, vt: p ? viewT(p.id) : hits.length ? viewT(hits[0]) : undefined });
       disposeMesh(b.mesh);
       explode(at, b.color, normal);
     } else {
-      api.send({ t: 'hit', pid: b.pid, e: r3(at), n: normal, hit: p ? p.id : null, hs: !!(p && p.head) });
+      api.send({ t: 'hit', pid: b.pid, e: r3(at), n: normal, hit: p ? p.id : null, hs: !!(p && p.head), vt: p ? viewT(p.id) : undefined });
       if (p) hitPreview(p.id);
       if (normal) { addSplat(at, normal, b.color, b.kind === 'mg' ? 0.7 : 1); if (b.kind !== 'mg' || Math.random() < 0.3) SFX.play('splat', 0.3); }
     }
@@ -2099,26 +2112,20 @@ function step(dt, now) {
   // 지금의 서버 시각 (추정). 화면 그리기가 밀려 늦게 시작된 경우에도 정확하도록, 그리기 예정 시각(now)이 아니라 실제 지금 시각을 씀
   const srvNow = performance.now() - clockOff;
   let interpSum = 0, interpN = 0;
+  const corrK = Math.exp(-dt / CORR_SEC);
   for (const o of others.values()) {
-    const b = o.buf;
-    if (b.length) {
-      // 과거 보정 폭을 사람마다 자동 조절: 화면을 그리는 순간 '그 사람의 가장 새 위치가 얼마나 묵었는지'의 최근 최댓값만큼만 과거를 그림.
-      // 소식이 고르게 오면 폭이 줄어 덜 늦게 보이고, 들쭉날쭉하거나 그 사람 폰이 느리면 그 사람만 늘어나 끊김을 막음.
-      const age = srvNow - b[b.length - 1].t;
-      if (age >= 0 && age < 400 && age > o.agePeak) o.agePeak = age;
-      o.agePeak = Math.max(0, o.agePeak - dt * 20);
-      const want = Math.max(INTERP_MIN, Math.min(INTERP_MAX, o.agePeak + 8));
-      o.interp = o.interp ? o.interp + Math.max(-dt * 40, Math.min(dt * 150, want - o.interp)) : want;
+    if (o.buf.length) {
+      // 과거 보정 폭: 그 사람의 소식이 '평소' 얼마나 묵어서 오는지(o.want, 소식이 올 때마다 다시 셈)에 맞춤. 늘릴 때는 빨리, 줄일 때는 천천히
+      const want = Math.max(INTERP_MIN, Math.min(INTERP_MAX, o.want));
+      o.interp = o.interp ? o.interp + Math.max(-dt * 60, Math.min(dt * 200, want - o.interp)) : want;
       interpSum += o.interp; interpN++;
-      const rt = srvNow - o.interp;
-      let i = b.length - 1;
-      while (i > 0 && b[i].t > rt) i--;
-      const a = b[i], c = b[i + 1];
-      if (c && rt > a.t) {
-        const f = c.t - a.t < 1 ? 1 : Math.min(1, (rt - a.t) / (c.t - a.t));
-        o.x = a.x + (c.x - a.x) * f; o.z = a.z + (c.z - a.z) * f; o.y = (a.y || 0) + ((c.y || 0) - (a.y || 0)) * f;
-        o.yaw = a.yaw + (c.yaw - a.yaw) * f; o.pitch = a.pitch + (c.pitch - a.pitch) * f;
-      } else { o.x = a.x; o.z = a.z; o.y = a.y || 0; o.yaw = a.yaw; o.pitch = a.pitch; }
+      sampleAt(o, srvNow - o.interp, o);
+      // 이어 그리던 자리와 새로 온 실제 자리의 차이는 한 번에 옮기지 않고 잠깐에 걸쳐 줄임 (순간이동처럼 튀지 않게)
+      if (o.cx || o.cz || o.cy || o.cyaw || o.cpitch) {
+        o.cx *= corrK; o.cz *= corrK; o.cy *= corrK; o.cyaw *= corrK; o.cpitch *= corrK;
+        if (Math.abs(o.cx) + Math.abs(o.cz) + Math.abs(o.cy) < 0.004 && Math.abs(o.cyaw) + Math.abs(o.cpitch) < 0.004) o.cx = o.cz = o.cy = o.cyaw = o.cpitch = 0;
+        o.x += o.cx; o.z += o.cz; o.y += o.cy; o.yaw += o.cyaw; o.pitch += o.cpitch;
+      }
     }
     // 근처 사람 발소리 (투명해도 들림 → 소리로 위치를 짐작할 수 있음)
     if (o.lx !== undefined && o.hp > 0) {
@@ -2171,6 +2178,53 @@ function step(dt, now) {
   if (hitUntil && now > hitUntil) { hitUntil = 0; els.cross.classList.remove('hit', 'hs'); }
 }
 
+// 그 사람이 서버 시각 rt에 있던 자리를 out에 적음: 받은 위치 사이면 이어서, 가장 새 위치보다 뒤면 마지막 속도로 조금 더 나아가게
+const angDiff = (d) => d - Math.PI * 2 * Math.round(d / (Math.PI * 2)); // 가까운 쪽으로 도는 각도 차이
+function sampleAt(o, rt, out) {
+  const b = o.buf, n = b.length, last = b[n - 1];
+  if (rt >= last.t) {
+    const prev = n > 1 ? b[n - 2] : null, span = prev ? last.t - prev.t : 0;
+    let k = 0;
+    if (prev && span > 4 && span < 260 && Math.hypot(last.x - prev.x, last.z - prev.z) / span < 0.014) { // (초속 14m 넘게 움직인 것은 순간이동이므로 잇지 않음)
+      const te = Math.min(rt - last.t, EXTRAP_MS), slow = te - EXTRAP_FULL;
+      k = (slow > 0 ? te - slow * slow / (2 * (EXTRAP_MS - EXTRAP_FULL)) : te) / span;
+    }
+    if (k > 0) {
+      out.x = last.x + (last.x - prev.x) * k; out.z = last.z + (last.z - prev.z) * k; out.y = (last.y || 0) + Math.max(-0.4, Math.min(0.4, ((last.y || 0) - (prev.y || 0)) * k));
+      out.yaw = last.yaw + Math.max(-0.5, Math.min(0.5, angDiff(last.yaw - prev.yaw) * k)); out.pitch = last.pitch + Math.max(-0.3, Math.min(0.3, (last.pitch - prev.pitch) * k));
+    } else { out.x = last.x; out.z = last.z; out.y = last.y || 0; out.yaw = last.yaw; out.pitch = last.pitch; }
+    return;
+  }
+  if (n < 2) { out.x = last.x; out.z = last.z; out.y = last.y || 0; out.yaw = last.yaw; out.pitch = last.pitch; return; }
+  let i = n - 2;
+  while (i > 0 && b[i].t > rt) i--;
+  const a = b[i], c = b[i + 1];
+  if (rt > a.t) {
+    const f = c.t - a.t < 1 ? 1 : Math.min(1, (rt - a.t) / (c.t - a.t));
+    out.x = a.x + (c.x - a.x) * f; out.z = a.z + (c.z - a.z) * f; out.y = (a.y || 0) + ((c.y || 0) - (a.y || 0)) * f;
+    out.yaw = a.yaw + angDiff(c.yaw - a.yaw) * f; out.pitch = a.pitch + (c.pitch - a.pitch) * f;
+  } else { out.x = a.x; out.z = a.z; out.y = a.y || 0; out.yaw = a.yaw; out.pitch = a.pitch; }
+}
+const SA = { x: 0, z: 0, y: 0, yaw: 0, pitch: 0 }, SB = { x: 0, z: 0, y: 0, yaw: 0, pitch: 0 };
+// 새 위치를 넣음. 그 순간 이어 그리던 자리(넣기 전)와 새로 계산되는 자리(넣은 뒤)가 다르면 그 차이를 기억해 뒀다가 서서히 줄임
+function pushSample(o, smp, arr) {
+  const b = o.buf, last = b[b.length - 1];
+  if (last) {
+    // 방금 전까지 가장 새 위치가 얼마나 묵었었나 → 최근 PEAK_N번 가운데 PEAK_Q 자리의 값이 '평소 필요한 과거 폭'
+    const peak = arr - last.t;
+    if (peak >= 0 && peak < 2000) {
+      o.peaks.push(peak); if (o.peaks.length > PEAK_N) o.peaks.shift();
+      const sorted = o.peaks.slice().sort((p, q) => p - q);
+      o.want = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * PEAK_Q))];
+    }
+  }
+  const rt = arr - o.interp;
+  if (!last || !o.interp || rt <= last.t) { b.push(smp); if (b.length > 16) b.shift(); return; }
+  sampleAt(o, rt, SA); b.push(smp); if (b.length > 16) b.shift(); sampleAt(o, rt, SB);
+  o.cx += SA.x - SB.x; o.cz += SA.z - SB.z; o.cy += SA.y - SB.y; o.cyaw += SA.yaw - SB.yaw; o.cpitch += SA.pitch - SB.pitch;
+  if (Math.hypot(o.cx, o.cz) > 3) o.cx = o.cz = o.cy = 0; // 너무 멀면 그냥 옮김
+}
+
 function frame(t) {
   if (!running) return;
   raf = requestAnimationFrame(frame);
@@ -2186,10 +2240,18 @@ function frame(t) {
     if (els.perf) {
       // 멈춤: 최근 1초 동안 화면 한 장이 가장 오래 걸린 시간. 70ms 넘게 멈췄을 때만 보여 줌 (폰이 버벅인 것 — 통신 문제와 구분)
       const stall = gapMax >= 70 ? Math.round(gapMax) : 0;
-      els.perf.textContent = fpsShown + 'fps' + (pingMs == null ? '' : ' · ' + pingMs + 'ms') + (stall ? ' · 멈춤 ' + stall + 'ms' : '');
-      // 화면이 초당 30장 미만, 통신 지연 80ms 초과, 멈춤 120ms 이상이면 빨갛게 → 어느 기기가 왜 느린지 바로 보임
-      const bad = fpsShown < 30 || (pingMs != null && pingMs > 80) || stall >= 120;
+      // 끊김: 최근 2초 동안 서버 소식이 가장 크게 늦은 시간 (화면이 멈춰서 늦게 읽은 것은 뺌). 70ms 넘을 때만 보여 줌 → 이 폰과 공유기 사이가 끊기는 것
+      spikePrev = spikeNow; spikeNow = Math.max(0, Math.round(lateMax - Math.max(0, gapMax - 17))); lateMax = 0;
+      const spike = Math.max(spikeNow, spikePrev) >= 70 ? Math.max(spikeNow, spikePrev) : 0;
+      els.perf.textContent = fpsShown + 'fps' + (pingMs == null ? '' : ' · ' + pingMs + 'ms') + (spike ? ' · 끊김 ' + spike + 'ms' : '') + (stall ? ' · 멈춤 ' + stall + 'ms' : '');
+      // 화면이 초당 30장 미만, 통신 지연 80ms 초과, 끊김 150ms 이상, 멈춤 120ms 이상이면 빨갛게 → 어느 기기가 왜 느린지 바로 보임
+      const bad = fpsShown < 30 || (pingMs != null && pingMs > 80) || spike >= 150 || stall >= 120;
       els.perf.style.color = bad ? '#ff8a8a' : ''; els.perf.style.opacity = bad ? '1' : '';
+      // 이 폰의 와이파이가 계속 끊기면 한 판에 한 번 알려 줌 (게임이 아니라 이 폰과 공유기 사이 문제라는 것)
+      netBadRun = spike >= 150 ? netBadRun + 1 : 0;
+      if (netBadRun >= 6 && !netTold && !ended) { netTold = true; feed('이 폰의 와이파이가 자주 끊겨요 · 공유기 가까이, 블루투스 끄기' + (/Android/i.test(navigator.userAgent) ? ', Wi-Fi 절전 끄기' : ''), false, 9000); }
+      // 메인 화면에 알림: 누구 폰이 느린지 큰 화면에서 보임 (2초에 한 번)
+      if (t - netSentAt >= 1900) { netSentAt = t; api.send({ t: 'net', p: pingMs == null ? -1 : pingMs, j: Math.max(spikeNow, spikePrev), f: fpsShown }); }
     }
     gapMax = 0;
   }
@@ -2577,13 +2639,13 @@ function renderKd() {
   els.kd.innerHTML = (p.kills || 0) + 'K <em>' + (p.deaths || 0) + 'D</em>';
 }
 
-function feed(text, mine) {
+function feed(text, mine, ms) {
   const d = document.createElement('div');
   d.textContent = text;
   if (mine) d.className = 'mine';
   els.feed.appendChild(d);
   while (els.feed.children.length > 3) els.feed.removeChild(els.feed.firstChild);
-  setTimeout(() => { if (d.parentNode) d.parentNode.removeChild(d); }, 3200);
+  setTimeout(() => { if (d.parentNode) d.parentNode.removeChild(d); }, ms || 3200);
 }
 
 function setEnded(v) {
@@ -2737,7 +2799,7 @@ export function onMessage(m) {
       const off = tw - tm;
       if (off < clockOff) { clockOff = off; lateRun = 0; }
       else if (off - clockOff > 1500) { if (++lateRun > 20) { clockOff = off; lateRun = 0; } } // 서버를 껐다 켠 경우 등
-      else lateRun = 0;
+      else { lateRun = 0; if (off - clockOff > lateMax) lateMax = off - clockOff; }
     } else clockOff = 0;
     for (const a of m.p) {
       const id = a[0];
@@ -2759,13 +2821,12 @@ export function onMessage(m) {
       o.hp = a[5]; o.shield = a[6] || 0; o.invis = !!(a[7] & 1); o.safe = !!(a[7] & 2); o.gunCode = a[12];
       const last = o.buf[o.buf.length - 1];
       // 부활처럼 멀리 순간이동한 경우는 미끄러지지 않게 바로 옮김
-      if (last && Math.hypot(a[1] - last.x, a[2] - last.z) > 8) o.buf.length = 0;
+      if (last && Math.hypot(a[1] - last.x, a[2] - last.z) > 8) { o.buf.length = 0; o.cx = o.cz = o.cy = o.cyaw = o.cpitch = 0; }
       // 이 위치가 실제로 만들어진 시각 = 서버가 보낸 시각 - 묵은 시간. 같은 위치가 두 번 실려 와도 한 번만 넣음
       // → 상대 폰이 위치를 보내는 박자와 서버 박자가 어긋나도 움직임이 덜컥거리지 않음
       const st = tm - (a[10] || 0);
-      if (last && st <= last.t) { if (st < last.t - 1000) o.buf.length = 0; else continue; }
-      o.buf.push({ t: st, x: a[1], z: a[2], y: a[11] || 0, yaw: a[3], pitch: a[4] });
-      if (o.buf.length > 16) o.buf.shift();
+      if (o.buf.length && st <= last.t) { if (st < last.t - 1000) { o.buf.length = 0; o.peaks.length = 0; } else continue; }
+      pushSample(o, { t: st, x: a[1], z: a[2], y: a[11] || 0, yaw: a[3], pitch: a[4] }, tw - clockOff);
     }
     for (const [id, o] of others) if (!seen.has(id)) { disposeGroup(o.group); others.delete(id); }
     if (m.ts) renderTeams(m.ts, m.site || 0);
@@ -2871,6 +2932,7 @@ export async function start(a) {
   trainMode = snap.mode === 'train';
   stats.shots = stats.hits = stats.hs = stats.kills = 0;
   clockOff = Infinity; lateRun = 0; interpMs = 0; teamSig = ''; ctfSig = ''; siteShown = null; tapUntil = 0; pingBuf = []; gapMax = 0;
+  lateMax = 0; spikePrev = 0; spikeNow = 0; netBadRun = 0; netTold = false; netSentAt = 0;
   resetVignettes(); hiding = false; if (els.hide) els.hide.classList.remove('on');
   ff = !!(snap.settings && snap.settings.ff);
   siteOn = !(snap.settings && snap.settings.site === false); // 거점을 끈 팀전: 거점을 안 그림
@@ -2939,4 +3001,4 @@ export function stop() {
 }
 
 // 테스트용
-export function debug() { return { me, api, renderer, scene, shots: stats.shots, interp: Math.round(interpMs), quality, others: others.size, gw, gh, rotated, running, ended, splats: splats.length, balls: balls.length, items: [...itemMeshes.values()].map((m) => [m.userData.kind, m.position.x, m.position.z]), rpgItem: !!rpgItem, rpgHolder, booms: booms.length, site: siteGroup ? siteGroup.visible : null }; }
+export function debug() { return { me, api, renderer, scene, shots: stats.shots, interp: Math.round(interpMs), quality, others: others.size, view: [...others.values()].map((o) => [o.id, o.x, o.z, o.yaw, Math.round(o.interp || 0)]), gw, gh, rotated, running, ended, splats: splats.length, balls: balls.length, items: [...itemMeshes.values()].map((m) => [m.userData.kind, m.position.x, m.position.z]), rpgItem: !!rpgItem, rpgHolder, booms: booms.length, site: siteGroup ? siteGroup.visible : null }; }
