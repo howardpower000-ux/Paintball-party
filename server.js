@@ -44,7 +44,7 @@ const MG_MAG = 50;          // 머신건전: 탄창
 const MG_RELOAD_MS = 2000;  // 머신건전: 다 쓰면 장전 시간
 const RPG_MAG = 5;          // RPG전: 탄창 (거점에 떨어지는 RPG는 5발 쓰면 사라짐)
 const RPG_RELOAD_MS = 2500; // RPG전: 다 쓰면 장전 시간
-const RELOAD_SLACK_MS = 250; // 폰과 서버 시간 차이를 봐주는 여유
+const RELOAD_SLACK_MS = 500; // 폰과 서버 시간 차이를 봐주는 여유 (와이파이가 순간 밀려 늦게 도착한 것까지)
 const MG_DAMAGE = 10;       // 머신건 한 발 데미지
 const MG_MIN_MS = 50;       // 머신건 연사 제한
 const PROJ_LIFE_MS = 4000;  // 쏜 탄환이 유효한 시간
@@ -63,8 +63,10 @@ const SHOT_MIN_MS = 150;    // 연사 속도 제한
 const HEADSHOT_X = 1.5;     // 헤드샷 데미지 배수
 const SNIPE_DAMAGE = 100;   // 저격전: 한 발 데미지 (몸에 맞아도 탈락)
 const SNIPE_MIN_MS = 1000;  // 저격전: 연사 제한
-const SHOT_BURST_MS = 250;  // 연사 제한 여유: 와이파이가 밀려 한꺼번에 도착한 정상 탄환을 이만큼까지 인정
+const SHOT_BURST_MS = 600;  // 연사 제한 여유: 와이파이가 밀려 한꺼번에 도착한 정상 탄환을 이만큼까지 인정
 const REWIND_MS = 400;      // 맞혔다는 보고를 인정하는 최대 과거 (이보다 전에 떠난 자리는 맞은 걸로 치지 않음)
+const REWIND_MAX = 1000;    // 보고가 와이파이에서 늦게 온 경우: 쏜 사람 화면에 보였던 시각(vt)까지는 더 과거도 인정하되 이만큼까지만
+const REWIND_PAD = 200;     // vt 앞뒤로 봐주는 여유 (ms)
 const HIT_SLACK = 1.2;      // 보고된 탄착점과 상대가 지나온 길 사이 허용 거리 (m) = 피격 반지름 0.56 + 여유
 const RPG_SLACK = 1.5;      // 폭발 반경에 더하는 여유 (m)
 const WORLD_BACKLOG = 4096; // 폰으로 보낼 데이터가 이만큼 밀려 있으면 위치 소식은 건너뜀 (밀린 만큼 계속 늦어지는 것을 막음)
@@ -609,6 +611,11 @@ function onPlayerMessage(ws, m) {
     return send(ws, { t: 'you', id: p.id, name: p.name, color: p.color, rec: myRecord(p) });
   }
   if (m.t === 'ping') return send(ws, { t: 'pong', c: Number(m.c) || 0 }); // 지연 측정
+  if (m.t === 'net') { // 폰이 잰 자기 통신 상태 (지연, 끊김, 화면 속도) → 메인 화면에 보여 줌
+    const p = ws.player, n = (v, max) => (Number.isFinite(v) ? Math.max(-1, Math.min(max, Math.round(v))) : -1);
+    if (p) p.nq = [n(m.p, 9999), n(m.j, 9999), n(m.f, 240), Date.now()];
+    return;
+  }
   if (m.t === 'solo' || m.t === 'soloAgain' || m.t === 'soloLobby') return onSolo(ws.player, m);
   if (m.t === 'use') return useItem(ws.player, m.k);
   if (m.t === 'swap') return swapGun(ws.player, m.id);
@@ -654,7 +661,13 @@ function atEdge(x, z) {
 function remember(p, now) {
   const h = p.hist || (p.hist = []);
   h.push(now, p.x, p.z);
-  while (h.length > 3 && h[3] <= now - REWIND_MS) h.splice(0, 3); // 기억 구간이 시작될 때의 위치 하나는 남김
+  while (h.length > 3 && h[3] <= now - REWIND_MAX) h.splice(0, 3); // 기억 구간이 시작될 때의 위치 하나는 남김
+}
+// 맞힘 보고에 실려 온 '쏜 사람 화면에 그 상대가 보였던 서버 시각'(vt)으로, 얼마나 과거까지 인정할지 정함.
+// 평소에는 REWIND_MS 그대로. 보고가 와이파이에서 밀려 늦게 왔을 때만 그만큼 더 과거를 봄 (쏜 사람 화면에서는 정상적으로 맞힌 것)
+function rewindFor(vt) {
+  if (!Number.isFinite(vt)) return REWIND_MS;
+  return Math.max(REWIND_MS, Math.min(REWIND_MAX, performance.now() - vt + REWIND_PAD));
 }
 function distSeg(px, pz, ax, az, bx, bz) {
   const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
@@ -663,10 +676,10 @@ function distSeg(px, pz, ax, az, bx, bz) {
 }
 // (x, z)가 t가 최근 REWIND_MS 동안 지나온 길에서 r 이내인지.
 // 쏜 사람 화면에는 상대가 조금 과거 위치로 보이므로 그만큼은 인정하되, 오래전에 떠난 자리는 인정하지 않음.
-function wasNear(t, x, z, r, now) {
+function wasNear(t, x, z, r, now, rewind) {
   let bx = t.x, bz = t.z;
   if (Math.hypot(bx - x, bz - z) <= r) return true;
-  const h = t.hist || [], from = now - REWIND_MS;
+  const h = t.hist || [], from = now - (rewind || REWIND_MS);
   for (let i = h.length - 3; i >= 0; i -= 3) {
     if (distSeg(x, z, h[i + 1], h[i + 2], bx, bz) <= r) return true;
     if (h[i] <= from) break;
@@ -1894,7 +1907,7 @@ function onHit(p, m) {
   const now = Date.now();
   const out = { t: 'shot', k: rec.k, id: p.id, pid: m.pid, e: m.e, n: isVec(m.n) ? m.n : null, hit: null, dmg: false, kill: false };
   const target = Number.isInteger(m.hit) ? findPlayer(m.hit) : null;
-  if (!validTarget(p, target) || !wasNear(target, m.e[0], m.e[2], HIT_SLACK, now)) {
+  if (!validTarget(p, target) || !wasNear(target, m.e[0], m.e[2], HIT_SLACK, now, rewindFor(m.vt))) {
     if (out.n) sendHosts(out); // 벽·바닥에 맞은 자국은 메인 화면 지도에만 필요
     return;
   }
@@ -1915,7 +1928,8 @@ function onBoom(p, m) {
   if (!rec || !isVec(m.e)) return;
   const now = Date.now();
   const out = { t: 'shot', k: 'rpg', id: p.id, pid: m.pid, e: m.e, n: isVec(m.n) ? m.n : null, boom: [] };
-  const near = (t) => wasNear(t, m.e[0], m.e[2], RPG_RADIUS + RPG_SLACK, now); // 최근에 폭발 반경 근처에 있었던 사람만
+  const rew = rewindFor(m.vt);
+  const near = (t) => wasNear(t, m.e[0], m.e[2], RPG_RADIUS + RPG_SLACK, now, rew); // 최근에 폭발 반경 근처에 있었던 사람만
   const direct = Number.isInteger(m.direct) ? findPlayer(m.direct) : null;
   const hitOne = (t, amount, isDirect) => {
     if (!validTarget(p, t) || !near(t)) return;
@@ -1944,7 +1958,7 @@ function onShot(p, m) {
   const out = { t: 'shot', id: p.id, o: m.o, e: m.e, n: isVec(m.n) ? m.n : null, hit: null, dmg: false, kill: false, sn: true };
   if (!p.ai) botsHear(p, now);
   const target = Number.isInteger(m.hit) ? findPlayer(m.hit) : null;
-  if (validTarget(p, target) && wasNear(target, m.e[0], m.e[2], HIT_SLACK, now)) {
+  if (validTarget(p, target) && wasNear(target, m.e[0], m.e[2], HIT_SLACK, now, rewindFor(m.vt))) {
     out.hit = target.id;
     const head = m.hs === true;
     const r = damage(p, target, isBr() ? (head ? BR_SNIPE_HS : BR_SNIPE_DMG) : Math.round(head ? SNIPE_DAMAGE * HEADSHOT_X : SNIPE_DAMAGE), now);
@@ -2005,7 +2019,7 @@ function tick() {
   const r = (v) => Math.round(v * 1000) / 1000;
   const tmNow = Math.round(performance.now());
   // 이 위치가 폰에서 온 지 몇 ms 됐는지 (탈락한 사람은 0). 폰이 움직임을 실제 시간 간격대로 이어 그리는 데 씀
-  const ageOf = (p) => (p.hp > 0 ? Math.max(0, Math.min(100, tmNow - Math.round(p.posAt || tmNow))) : 0);
+  const ageOf = (p) => (p.hp > 0 ? Math.max(0, Math.min(1000, tmNow - Math.round(p.posAt || tmNow))) : 0);
   const list = [];
   botsTick(now, TICK_MS / 1000);
   if (phase !== 'game') return;
@@ -2055,16 +2069,21 @@ function tick() {
     msg.cs = [ctf.score.blue, ctf.score.red];
     msg.left = ctf.sudden ? -1 : Math.max(0, Math.ceil((endsAt - now) / 1000));
   }
+  // 폰들의 통신 상태를 메인 화면에 2초마다 (어느 폰의 와이파이가 느린지 보이게)
+  if (now - netSentAt >= 2000) {
+    netSentAt = now;
+    msg.nq = [...players.values()].filter((p) => !p.bot && !p.ai && p.connected && p.nq && now - p.nq[3] < 6000).map((p) => [p.id, p.nq[0], p.nq[1], p.nq[2]]);
+  }
   // 위치 소식은 새것이 오면 옛것이 쓸모없으므로, 보낼 것이 밀린 폰에는 이번 것을 건너뜀
-  const data = JSON.stringify(msg);
+  let data = JSON.stringify(msg);
   for (const ws of hosts) if (ws.readyState === 1) ws.send(data);
-  // 폰에는 폰 수에 맞는 간격으로만 (박자는 그대로 초당 30번: 봇 · 판정). 이번에 안 보내면 모아 둔 소식만 (setInterval 쪽 flushQ)
+  if (msg.nq) { delete msg.nq; data = JSON.stringify(msg); } // 통신 상태 표는 메인 화면에만
   const ms = netMs(); wCredit += TICK_MS;
   if (wCredit < ms - 1) return;
   wCredit = Math.min(wCredit - ms, TICK_MS);
   for (const p of players.values()) if (p.ws && p.ws.readyState === 1 && p.ws.bufferedAmount < WORLD_BACKLOG) out(p.ws, data);
 }
-let wCredit = 0;
+let netSentAt = 0, wCredit = 0;
 const PROF = !!process.env.PP_PROF; let profMax = 0, profSum = 0, profN = 0;
 setInterval(() => {
   const t0 = performance.now(); tick(); const dt = performance.now() - t0;

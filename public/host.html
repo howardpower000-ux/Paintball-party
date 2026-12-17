@@ -184,6 +184,12 @@
   @media (prefers-reduced-motion: reduce) { .confetti { display: none; } .mvp { animation: none; } }
   .brow .nm { text-align: left; line-height: 1.15; }
   .brow .kd { display: block; font-size: .58em; color: var(--dim); font-weight: 700; }
+  .brow .nq { display: none; font-size: .58em; font-weight: 700; font-variant-numeric: tabular-nums; color: #ffd84a; }
+  .brow .nq.warn, .brow .nq.bad { display: block; }
+  .brow .nq.bad { color: #ff8a8a; }
+  .nethint { display: none; padding: 9px 12px; border-radius: 12px; background: rgba(255,138,138,.12); color: #ffb3b3; font-size: clamp(12px, 1vw, 15px); font-weight: 700; line-height: 1.35; word-break: keep-all; }
+  .nethint.on { display: block; }
+  .nethint b { color: #fff; }
   .feed { display: flex; flex-direction: column; gap: 6px; min-height: 96px; justify-content: flex-end; }
   .feed div { font-size: clamp(13px, 1.1vw, 16px); font-weight: 700; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .feed div b { color: var(--text); }
@@ -294,6 +300,7 @@
     </div>
     <h2>SCOREBOARD</h2>
     <div class="board" id="board"></div>
+    <div class="nethint" id="nethint"></div>
     <div class="feed" id="feed"></div>
     <button class="ghost" id="back">대기실로 돌아가기</button>
   </div>
@@ -562,6 +569,7 @@
       var nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = p.name;
       var kd = document.createElement('span'); kd.className = 'kd'; kd.textContent = (p.kills || 0) + '킬 ' + (p.deaths || 0) + '데스';
       nm.appendChild(kd);
+      if (box.id === 'board' && !p.ai) { var nq = document.createElement('span'); nq.className = 'nq'; nq.setAttribute('data-pid', p.id); nm.appendChild(nq); }
       var pt = document.createElement('div'); pt.className = 'pt'; pt.textContent = (p.score || 0) + ' pts';
       row.appendChild(rk); row.appendChild(blob); row.appendChild(nm);
       if (p.rk && box.id === 'final') row.appendChild(tierTag(p.rk));
@@ -574,13 +582,59 @@
       }
       box.appendChild(row);
     });
+    if (box.id === 'board') paintNet();
+  }
+
+  // ---------- 폰들의 통신 상태 (폰이 스스로 재서 2초마다 알려 줌): 나쁜 폰만 점수판 이름 아래에 한 줄 + 계속 나쁘면 안내 ----------
+  // [지연 ms, 끊김 ms(소식이 순간 가장 크게 늦은 시간), 화면 fps]. 지연이 짧아도 끊김이 크면 그 폰에서는 상대가 늦게·뚝뚝 끊겨 보임
+  var netq = {}, netRun = {};
+  var NET_BAD_PING = 80, NET_BAD_SPIKE = 150, NET_WARN_PING = 50, NET_WARN_SPIKE = 70;
+  function netBad(a) { return a[1] > NET_BAD_PING || a[2] >= NET_BAD_SPIKE; }
+  function paintNet() {
+    var els = $('board').querySelectorAll('.nq');
+    for (var i = 0; i < els.length; i++) {
+      var a = netq[els[i].getAttribute('data-pid')];
+      var parts = [];
+      if (a) { // 괜찮을 때는 아무것도 안 보임
+        if (a[1] > NET_WARN_PING) parts.push('지연 ' + a[1] + 'ms');
+        if (a[2] >= NET_WARN_SPIKE) parts.push('끊김 ' + a[2] + 'ms');
+        if (a[3] > 0 && a[3] < 30) parts.push('화면 ' + a[3] + 'fps');
+      }
+      els[i].textContent = parts.length ? '📶 ' + parts.join(' · ') : '';
+      els[i].className = 'nq' + (!parts.length ? '' : netBad(a) || (a[3] > 0 && a[3] < 20) ? ' bad' : ' warn');
+    }
+  }
+  function onNet(list) {
+    netq = {};
+    var bad = [], n = 0, run = {};
+    list.forEach(function (a) {
+      netq[a[0]] = a; n++;
+      if (netBad(a)) { run[a[0]] = (netRun[a[0]] || 0) + 1; if (run[a[0]] >= 3) bad.push(a[0]); } // 6초 넘게 이어질 때만 알림
+    });
+    netRun = run;
+    paintNet();
+    // 폰 대부분이 함께 나쁘면 이 컴퓨터(서버) 쪽 와이파이, 한두 대만 나쁘면 그 폰과 공유기 사이
+    var most = n >= 3 && bad.length >= Math.ceil(n * 0.6);
+    var box = $('nethint');
+    box.textContent = '';
+    if (most) {
+      box.appendChild(document.createTextNode('폰 여러 대가 함께 끊겨요. 이 컴퓨터 쪽 와이파이가 원인일 수 있어요 · 랜선 연결 · AirDrop 끄기 · 공유기 가까이'));
+    } else if (bad.length) {
+      var names = bad.map(function (id) { var p = byId(id); return p ? p.name : ''; }).filter(Boolean);
+      if (names.length) {
+        var b = document.createElement('b'); b.textContent = names.join(', ');
+        box.appendChild(b);
+        box.appendChild(document.createTextNode(' 님 폰의 와이파이가 끊겨요' + (n > bad.length ? ' (다른 폰은 정상)' : '') + ' · 공유기 가까이 · 5GHz 와이파이 · 블루투스 끄기 · 갤럭시는 Wi-Fi 절전 모드 끄기'));
+      }
+    }
+    box.classList.toggle('on', !!box.firstChild);
   }
 
   var zoneNow = null, aliveNow = 0, supNow = [], staticCv = null, staticKey = '';
   function setGame(on) {
     if (on === mapOn) return;
     mapOn = on;
-    if (on) { pos = {}; paint = []; items = []; rpgNow = null; booms = []; zoneNow = null; supNow = []; staticKey = ''; $('feed').textContent = ''; lastT = performance.now(); mapRaf = requestAnimationFrame(drawMap); }
+    if (on) { pos = {}; paint = []; items = []; rpgNow = null; booms = []; zoneNow = null; supNow = []; staticKey = ''; $('feed').textContent = ''; netq = {}; netRun = {}; $('nethint').classList.remove('on'); lastT = performance.now(); mapRaf = requestAnimationFrame(drawMap); }
     else cancelAnimationFrame(mapRaf);
   }
 
@@ -594,6 +648,7 @@
       seen[a[0]] = true;
     });
     Object.keys(pos).forEach(function (id) { if (!seen[id]) delete pos[id]; });
+    if (m.nq) onNet(m.nq);
     if (m.it) items = m.it; rpgNow = m.rg || null;
     if (m.zn) { zoneNow = m.zn; aliveNow = m.al; supNow = m.sp || []; var t = m.zn[6]; $('timer').textContent = m.al + '명 · ' + (m.zn[8] >= 5 ? '끝' : Math.floor(t / 60) + ':' + ('0' + (t % 60)).slice(-2)); $('timer').classList.toggle('end', !!m.zn[7]); }
     if (m.br) brNow = m.br;
