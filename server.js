@@ -1435,8 +1435,8 @@ function onSolo(p, m) {
   if (m.t === 'soloLobby') { if (phase !== 'lobby') { solo = false; toLobby(); } return; }
   if (m.t === 'soloAgain') { if (phase === 'result' && solo) startGame(); return; }
   if (phase !== 'lobby') return;
-  if (!['ffa', 'team', 'ctf', 'br'].includes(m.mode) || !BOT_LEVELS[m.level] || !WEAPONS.includes(m.weapon)) return;
-  const n = Math.max(1, Math.min((m.mode === 'br' ? BR_MAX : MAX_PLAYERS) - 1, Number(m.n) || 3));
+  if (!['ffa', 'team', 'ctf', 'br', 'train'].includes(m.mode) || !BOT_LEVELS[m.level] || !WEAPONS.includes(m.weapon)) return;
+  const n = m.mode === 'train' ? 0 : Math.max(1, Math.min((m.mode === 'br' ? BR_MAX : MAX_PLAYERS) - 1, Number(m.n) || 3)); // 훈련장은 AI 봇 없이 표적만 (끝이 없어서 '나가기'로 끝냄)
   removeAiBots();
   mode = m.mode; botLevel = m.level; weapon = m.weapon;
   if (typeof m.map === 'string' && MAPS[m.map] && supports(m.map, mode)) mapSel[mode] = m.map;
@@ -1444,7 +1444,7 @@ function onSolo(p, m) {
   if (mode !== 'ffa') { p.team = 'blue'; }
   for (let i = 0; i < n; i++) addAiBot(mode === 'ffa' || mode === 'br' ? 'blue' : smallerTeam());
   solo = true;
-  console.log(`  혼자 하기: ${p.name} + 봇 ${n} (${BOT_LEVELS[botLevel].label})`);
+  console.log(mode === 'train' ? `  혼자 하기: ${p.name} 훈련장` : `  혼자 하기: ${p.name} + 봇 ${n} (${BOT_LEVELS[botLevel].label})`);
   startGame();
 }
 

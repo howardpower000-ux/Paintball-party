@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#14151c">
+<!-- 홈 화면에 추가하면 앱처럼(주소창 없이) 열리게: 앱 이름 · 아이콘 · 화면 방식은 manifest.webmanifest, 아이폰은 아래 apple-… 줄도 봄 -->
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/favicon-64.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="페인트볼">
+<title>Paintball Party 혼자 연습</title>
+<script src="gate.js"></script><!-- 웹(GitHub Pages)에 올렸을 때만 접속 비밀번호를 물어요. 설정: gate-config.js, 바꾸기: gate-admin.html -->
+<!--
+  혼자 연습 (GitHub Pages): 게임 서버 없이 이 기기 하나로 봇과 해요.
+  화면은 play.html을 그대로 불러와 쓰고(practice.js), 게임 서버(server.js)는 localserver.js가 이 기기 안에서 돌려요.
+  그래서 이 파일에는 혼자 연습에만 필요한 것(비밀번호 · 앱 설치 · 대기실 다듬기)만 있어요.
+-->
+<style id="practice-style">
+  #pboot, #pfail { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center;
+    background: #14151c; color: #f4f2ea; font: 700 16px ui-rounded, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif; }
+  #pboot b { font-size: 30px; font-style: italic; font-weight: 900; } #pboot b span { color: #ff3d8b; }
+  #pboot p { margin: 0; color: #9a9cae; }
+  #pfail { z-index: 100; } #pfail b { font-size: 20px; } #pfail p { margin: 0; max-width: 420px; color: #ffc21a; font-size: 14px; line-height: 1.5; }
+  #pfail button { height: 50px; padding: 0 26px; border: 0; border-radius: 14px; background: #ff3d8b; color: #fff; font: inherit; font-size: 17px; }
+
+  /* 혼자 연습에는 필요 없는 것: 랭크 · 개인 코드 · 스페셜 코드 · 팀 바꾸기 · 다른 사람 목록 · '혼자 하기' 여닫기 */
+  #rec, #special, #spmsg, #usecode, #code, #chips, #swap, #solo-open, #solo-busy, #modeline, #opts { display: none !important; }
+  #scr-wait { gap: 16px; }
+  .ptitle { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .ptitle h1 { font-size: clamp(30px, 9vw, 42px); }
+  #scr-wait .badge { display: none; }
+  #scr-wait .myname { font-size: 22px; margin: -4px 0 -6px; }
+  #scr-wait .myname::before { content: '플레이어 · '; color: #9a9cae; font-size: 15px; font-weight: 700; }
+
+  /* 시작 버튼은 늘 보이게: 가로 폰처럼 낮은 화면에서도 스크롤 없이 누를 수 있게 화면 아래에 붙어 있음 */
+  #solo-go { position: sticky; bottom: max(10px, env(safe-area-inset-bottom)); z-index: 2; }
+  @media (max-height: 520px) {
+    .ptitle { flex-direction: row; flex-wrap: wrap; justify-content: center; gap: 4px 12px; }
+    .ptitle h1 { font-size: 26px; } .ptitle h1 span { display: inline; margin-left: 8px; }
+    #scr-wait { gap: 12px; }
+  }
+
+  #papp { position: relative; width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 14px 40px 14px 14px; border-radius: 18px; text-align: left;
+    background: #2a1d33; box-shadow: inset 0 0 0 1.5px rgba(255, 61, 139, .45); }
+  #papp[hidden] { display: none; }
+  #papp img { width: 48px; height: 48px; border-radius: 12px; flex: none; }
+  #papp .txt { flex: 1 1 200px; min-width: 0; font-size: 13px; line-height: 1.45; color: #d9dbe6; }
+  #papp .txt b { display: block; font-size: 15px; color: #f4f2ea; margin-bottom: 2px; }
+  #papp .txt .how { display: block; margin-top: 3px; color: #ffb3d1; font-weight: 700; }
+  #pinstall { flex: 1 1 100%; height: 44px; border-radius: 999px; font-size: 15px; box-shadow: none; }
+  #pinstall[hidden] { display: none; }
+  #pappx { position: absolute; top: 6px; right: 6px; width: 32px; height: 32px; padding: 0; border-radius: 50%; background: transparent; box-shadow: none; color: #9a9cae; font-size: 20px; line-height: 32px; }
+  #pappx:active { transform: none; }
+</style>
+</head>
+<body>
+<div id="pboot"><b>PAINTBALL <span>PARTY</span></b><p>혼자 연습을 준비하는 중…</p></div>
+<template id="papp-tpl">
+  <div id="papp" hidden>
+    <img src="icons/icon-192.png" alt="">
+    <div class="txt"><b>홈 화면에 추가하면 앱처럼</b>주소창 없이 꽉 찬 화면으로 열리고, 인터넷이 없어도 켜져요.<span class="how" id="papphow"></span></div>
+    <button type="button" id="pinstall" hidden>홈 화면에 추가</button>
+    <button type="button" id="pappx" aria-label="닫기">×</button>
+  </div>
+</template>
+<script src="practice.js"></script>
+</body>
+</html>
