@@ -644,11 +644,12 @@ function sendAll(msg) {
   for (const p of players.values()) if (p.ws) { if (phase === 'game') later(p.ws, data); else out(p.ws, data); }
 }
 
-// 발 디딜 곳이 있는지: 얼음 구멍, 강·협곡(다리 위는 괜찮음). 움직이는 다리는 펴져 있을 때만.
+// 발 디딜 곳이 있는지: 얼음 구멍, 연못, 강·협곡(다리 위는 괜찮음). 움직이는 다리는 펴져 있을 때만.
 const BRIDGE_OPEN_MS = 20000, BRIDGE_CLOSED_MS = 10000;
 let bridgeOpen = true;
 function onGround(x, z) {
   for (const h of MAP.holes || []) if ((x - h.x) ** 2 + (z - h.z) ** 2 < h.r * h.r) return false;
+  for (const q of MAP.pools || []) if (x > q.x0 && x < q.x1 && z > q.z0 && z < q.z1) return false; // 연못 물 (네모)
   const r = MAP.river || MAP.canyon;
   if (!r || x <= r.x0 || x >= r.x1) return true;
   return (MAP.decks || []).some((d) => z >= d.z0 && z <= d.z1 && x >= d.x0 && x <= d.x1 && (d.kind !== 'moving' || bridgeOpen));
