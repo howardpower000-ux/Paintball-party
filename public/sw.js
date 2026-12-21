@@ -7,7 +7,7 @@
 const CACHE = 'paint-practice-1';
 const FILES = [
   'practice.html', 'practice.js', 'localserver.js', '../server.js', 'play.html', 'gate.html', 'gate.js', 'gate-config.js',
-  'game.js', 'gunskins.js', 'avatar.js', 'sfx.js', 'emblems.js', 'maps.json', 'vendor/three.module.min.js',
+  'game.js', 'gunskins.js', 'avatar.js', 'mapdeco.js', 'sfx.js', 'emblems.js', 'maps.json', 'vendor/three.module.min.js',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-192.png', 'icons/icon-maskable-512.png',
   'icons/apple-touch-icon.png', 'icons/favicon-64.png',
 ];

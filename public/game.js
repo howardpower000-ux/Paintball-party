@@ -3,6 +3,7 @@
 import * as THREE from './vendor/three.module.min.js';
 import { makeSkinGun } from './gunskins.js';
 import { makeCharacter } from './avatar.js';
+import * as Deco from './mapdeco.js'; // 꾸민 맵(벚꽃 정원)의 그림
 
 // ----- 조작감 / 밸런스 숫자 -----
 const SPEED = 7.0;          // 이동 속도 (m/s)
@@ -347,6 +348,9 @@ const THEMES = {
   factory: { sky: '#2b2e35', fog: [24, 70],  light: [1.0, 1.0], outer: '#44474f', kinds: { wall: '#7a3d30', belt: '#3b3f47', pillar: '#26282d', crate: '#b98a4e', tank: '#5f7052', machine: '#5a5f6b', roof: '#33363d' } },
   br:      { sky: '#b8dcf0', fog: [30, 95], light: [1.5, 1.6], outer: '#7f8a6b', kinds: { rock: '#8a8f98', tent: '#e67e22', tower: '#5d6470', hay: '#e0c068', fence: '#8d6e4c', step: '#8d6e4c', floor: '#a1887f', roof: '#6d4c41' }, bush: ['#4f9a4a', '#43884a'] },
   canyon:  { sky: '#ffdcb0', fog: [70, 180], light: [1.5, 1.7], outer: '#a07a52', kinds: { rock: '#8a6f55', low: '#c98f4e' } },
+  // 벚꽃 정원: 하늘·안개가 봄 안개 분홍으로 이어지고, 해는 따뜻한 색. 정자·석등·연못 등은 mapdeco.js가 그림
+  blossom: { sky: '#f7e4ea', fog: [60, 210], light: [1.35, 1.75], outer: '#f1e6cf', kinds: { trunk: '#6b4637' }, bush: ['#4e9a4c', '#5aa356'],
+    sun: '#fff1dc', hemi: ['#fff6fa', '#c2a7a2'], deco: true },
 };
 const theme = () => THEMES[map.theme] || THEMES.arena;
 const pitDepth = () => map.pitDepth || (map.river && map.river.depth) || (map.canyon && map.canyon.depth) || 3;
@@ -518,6 +522,8 @@ function groundPiece(x0, x1) {
       g.strokeRect((st.x0 - x0) * S, (st.z0 + map.d / 2) * S, (st.x1 - st.x0) * S, (st.z1 - st.z0) * S);
       g.setLineDash([]);
     }
+  } else if (th === 'blossom') {
+    Deco.paintGround(g, map, x0, x1, S); // 잔디 · 돌길 · 섬 · 그림자 · 꽃잎
   } else {
     g.fillStyle = '#d6d1c2'; g.fillRect(0, 0, c.width, c.height);
     g.strokeStyle = 'rgba(60,60,80,.13)'; g.lineWidth = 2;
@@ -531,6 +537,12 @@ function groundPiece(x0, x1) {
     g.globalCompositeOperation = 'source-over';
     g.strokeStyle = 'rgba(255,255,255,.95)'; g.lineWidth = 4;
     for (const h of map.holes) { g.beginPath(); g.arc((h.x - x0) * S, (h.z + map.d / 2) * S, h.r * S + 2, 0, Math.PI * 2); g.stroke(); }
+  }
+  // 연못(네모난 물) 자리도 뚫음 → 아래 물이 보임
+  if (map.pools && map.pools.length) {
+    g.globalCompositeOperation = 'destination-out';
+    for (const q of map.pools) g.fillRect((q.x0 - x0) * S, (q.z0 + map.d / 2) * S, (q.x1 - q.x0) * S, (q.z1 - q.z0) * S);
+    g.globalCompositeOperation = 'source-over';
   }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -566,6 +578,8 @@ function buildWorld() {
   scene.background = new THREE.Color(TH.sky);
   scene.fog = new THREE.Fog(TH.sky, TH.fog[0], TH.fog[1]);
   hemi.intensity = TH.light[0]; sun.intensity = TH.light[1];
+  sun.color.set(TH.sun || '#ffffff'); hemi.color.set(TH.hemi ? TH.hemi[0] : '#ffffff'); hemi.groundColor.set(TH.hemi ? TH.hemi[1] : '#8d93a6');
+  Deco.begin();
   const lam = (color, flat) => new THREE.MeshLambertMaterial({ color, flatShading: !!flat });
   movingDecks.length = 0;
   bridgeOpen = true; bridgeLeft = 0; lastBeep = -1;
@@ -653,8 +667,8 @@ function buildWorld() {
   const outer = lam(TH.outer);
   const addSolid = (x, z, sx, sz, y0, h) => solids.push({ x0: x - sx / 2, x1: x + sx / 2, y0, y1: y0 + h, z0: z - sz / 2, z1: z + sz / 2 });
   for (const b of map.boxes) {
-    let m;
-    if (b.kind === 'trunk') m = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.38, b.h, 10), mats.trunk);
+    let m = Deco.box(b); // 정자 기둥 · 석등 · 둘레돌 · 난간 · 돌담 · 화분 · 정원석 (그 밖의 종류는 null)
+    if (m) { /* 위에서 만듦 */ } else if (b.kind === 'trunk') m = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.38, b.h, 10), mats.trunk);
     else if (b.kind === 'container') m = makeContainer(b);
     else if (b.kind === 'fountain') m = makeFountain(b, mats.fountain);
     else if (b.kind === 'hedge') m = new THREE.Mesh(hedgeGeo(b), hedgeMat(b));
@@ -676,7 +690,8 @@ function buildWorld() {
 
   // 나무: 줄기는 막히고, 잎은 머리 위 장식
   const leaf = lam('#2f8f4e', true), leaf2 = lam('#3da35a', true);
-  for (const t of map.trees) {
+  map.trees.forEach((t, ti) => { if (TH.deco) world.add(Deco.tree(t, ti)); }); // 벚나무 · 소나무
+  for (const t of TH.deco ? [] : map.trees) {
     const c1 = new THREE.Mesh(new THREE.ConeGeometry(2.1, 3.2, 8), leaf);
     c1.position.set(t.x, 2.6 + 1.3, t.z);
     const c2 = new THREE.Mesh(new THREE.ConeGeometry(1.5, 2.6, 8), leaf2);
@@ -708,7 +723,9 @@ function buildWorld() {
     m.scale.set(b.r, b.r * 0.95, b.r);
     m.position.set(b.x, 1.1, b.z);
     world.add(m);
+    if (TH.deco) Deco.bushFlowers(world, b, bi); // 철쭉 꽃
   });
+  if (TH.deco) Deco.build(world, map, camera); // 연못 · 다리 · 팔각정 · 문 · 담 기와 · 담 너머 풍경 · 하늘 · 꽃잎
   mergeStatic(world);
   world.add(splatIM = makeSplatLayer());
   buildBoxGrid();
@@ -882,6 +899,7 @@ function makeFountain(b, mat) {
 // 발 디딜 곳이 있는지 (서버와 같은 규칙)
 function onGround(x, z) {
   for (const h of map.holes || []) if ((x - h.x) ** 2 + (z - h.z) ** 2 < h.r * h.r) return false;
+  for (const q of map.pools || []) if (x > q.x0 && x < q.x1 && z > q.z0 && z < q.z1) return false; // 연못 물 (네모)
   const R = map.river || map.canyon;
   if (!R || x <= R.x0 || x >= R.x1) return true;
   for (const d of map.decks) if (z >= d.z0 && z <= d.z1 && x >= d.x0 && x <= d.x1 && (d.kind !== 'moving' || bridgeOpen)) return true;
@@ -889,6 +907,7 @@ function onGround(x, z) {
 }
 
 function fallText(short) {
+  if (map.pools && map.pools.length) return short ? '연못에 빠짐' : '연못에 빠졌어요';
   if (map.holes && map.holes.length) return short ? '얼음에 빠짐' : '얼음 구멍에 빠졌어요';
   if (map.canyon) return short ? '협곡으로 추락' : '협곡으로 떨어졌어요';
   return short ? '강에 빠짐' : '강에 빠졌어요';
@@ -2093,6 +2112,7 @@ function step(dt, now) {
   updateBooms(dt);
   if (brMode) { updateZone(); drawMini(now); updateSupplies(now); updateSwap(); }
   updateBridges(dt);
+  Deco.tick(dt, camera); // 꾸민 맵: 물결 · 잉어 · 꽃잎 (다른 맵은 아무것도 안 함)
   updateFlags(dt, now);
   cullChunks();
   updateTracers(dt);
