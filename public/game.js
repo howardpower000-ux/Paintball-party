@@ -283,6 +283,7 @@ let ballGeo = null, splatGeo = null;
 let launcher = null;          // 내가 RPG를 들었을 때 화면에 보이는 발사기
 const itemMeshes = new Map();   // 아이템 id -> 3D 모델 (보호막 / 투명)
 let ff = false;               // 팀킬 설정
+let lite = false, worldLite = null; // 가벼운 그래픽(서버 설정 lite): 캐릭터를 단순한 모양으로, 꾸민 맵 장식을 줄임. worldLite = 지금 맵을 만들 때의 값
 let rpgItem = null;           // 바닥에 놓인 RPG 3D 모델
 let rpgHolder = null;         // RPG를 든 사람 id
 const booms = [];             // 폭발 효과
@@ -579,7 +580,7 @@ function buildWorld() {
   scene.fog = new THREE.Fog(TH.sky, TH.fog[0], TH.fog[1]);
   hemi.intensity = TH.light[0]; sun.intensity = TH.light[1];
   sun.color.set(TH.sun || '#ffffff'); hemi.color.set(TH.hemi ? TH.hemi[0] : '#ffffff'); hemi.groundColor.set(TH.hemi ? TH.hemi[1] : '#8d93a6');
-  Deco.begin();
+  Deco.begin({ lite }); worldLite = lite;
   const lam = (color, flat) => new THREE.MeshLambertMaterial({ color, flatShading: !!flat });
   movingDecks.length = 0;
   bridgeOpen = true; bridgeLeft = 0; lastBeep = -1;
@@ -1281,10 +1282,10 @@ function onFlagMsg(m) {
   else if (m.ev === 'sudden') { feed('연장전! 다음 득점이나 킬로 승부', false); SFX.play('alarm'); }
 }
 
-// 다른 플레이어: 캐릭터 모양은 avatar.js (옷 = 플레이어 색 · 팀전은 팀 색, 머리 모양 · 머리색 · 피부색은 이름으로)
+// 다른 플레이어: 캐릭터 모양은 avatar.js (옷 = 플레이어 색 · 팀전은 팀 색, 머리 모양 · 머리색 · 피부색은 이름으로. 가벼운 그래픽이면 단순한 모양)
 function makeAvatar(info) {
   const color = dispColor(info);
-  const av = makeCharacter(info, color);
+  const av = makeCharacter(info, color, { lite });
   const g = av.group;
   const arm = av.arm; // 총 든 두 팔 — 위아래 시점에 따라 어깨를 축으로 기울어짐
   const g2 = makeGun(color);
@@ -2949,6 +2950,7 @@ export async function start(a) {
   resetVignettes(); hiding = false; if (els.hide) els.hide.classList.remove('on');
   ff = !!(snap.settings && snap.settings.ff);
   siteOn = !(snap.settings && snap.settings.site === false); // 거점을 끈 팀전: 거점을 안 그림
+  lite = !!(snap.settings && snap.settings.lite);
   weaponMode = snap.weapon || 'normal';
   brMode = snap.mode === 'br';
   sniper = !brMode && weaponMode === 'sniper';
@@ -2959,7 +2961,7 @@ export async function start(a) {
   myTeam = mine ? mine.team : null;
   const next = maps[snap.map || (teamMode ? 'team' : 'ffa')];
   for (const [id, o] of others) { disposeGroup(o.group); others.delete(id); }
-  if (map !== next || !world) { map = next; buildWorld(); } else clearPaint();
+  if (map !== next || !world || worldLite !== lite) { map = next; buildWorld(); } else clearPaint();
   setupBr();
   els.mini.classList.toggle('on', brMode); root.classList.toggle('br', brMode); els.brinfo.classList.toggle('on', brMode); els.zonev.classList.remove('on'); els.swap.classList.remove('show');
   renderInv();

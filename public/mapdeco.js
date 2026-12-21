@@ -8,6 +8,7 @@ import * as THREE from './vendor/three.module.min.js';
 
 let cache = new Map(); // 이번 맵에서 쓰는 재질·무늬 (맵을 바꾸면 game.js clearWorld가 정리하고 begin에서 새로 만듦)
 let anim = null;       // 움직이는 것들
+let LITE = false;      // 가벼운 그래픽(서버 설정 lite): 담 너머 풍경(큰 나무 줄 · 전각 · 먼 산) · 꽃잎 · 잉어를 빼고 나무 조각을 줄임
 
 // 같은 씨앗이면 같은 배치 (폰마다 똑같이 보이게)
 function rnd(seed) { let s = Math.abs(Math.round(seed)) % 2147483646 + 1; return () => (s = (s * 16807) % 2147483647) / 2147483647; }
@@ -26,7 +27,7 @@ function canvasTex(w, h, draw) {
 const texMat = (key, tex, color) => mat('t' + key + (color || ''), () => new THREE.MeshLambertMaterial({ map: tex(), color: color || '#ffffff' }));
 const mesh = (geo, m, x, y, z) => { const o = new THREE.Mesh(geo, m); o.position.set(x || 0, y || 0, z || 0); return o; };
 
-export function begin() { cache = new Map(); anim = null; }
+export function begin(opt = {}) { cache = new Map(); anim = null; LITE = !!opt.lite; }
 export function active() { return !!anim; }
 
 // ---------- 무늬 ----------
@@ -371,7 +372,7 @@ function pineTree(x, z, seed, s = 1, trunk = true) {
   }
   return g;
 }
-export function tree(t, i) { return t.k === 'pine' ? pineTree(t.x, t.z, t.x * 17 + t.z * 29 + i) : blossomTree(t.x, t.z, t.x * 13 + t.z * 31 + i); }
+export function tree(t, i) { return t.k === 'pine' ? pineTree(t.x, t.z, t.x * 17 + t.z * 29 + i) : blossomTree(t.x, t.z, t.x * 13 + t.z * 31 + i, 1, false, LITE); }
 
 // ---------- 바닥 그림 ----------
 // game.js groundPiece가 만든 캔버스에 그림 (S: 1m당 픽셀, x0~x1: 이 조각의 x 범위)
@@ -520,21 +521,23 @@ export function build(world, map, camera) {
         world.add(fl);
       }
     }
-    // 잉어: 섬 둘레를 타원으로 천천히 돎 (다리 밑도 지나감). 몸통·무늬·꼬리를 각각 한 번에 그림(InstancedMesh)
-    const kcol = [['#ff6410', '#ffffff'], ['#ffffff', '#e8321f'], ['#ffa21a', '#ffa21a'], ['#f4f0e6', '#1f1f1f'], ['#ff5a00', '#ffd7a0'], ['#e8321f', '#ffffff'], ['#ffc81a', '#ffffff']];
-    const ax = I ? (I.x1 - I.x0) / 2 + (P.x1 - I.x1) / 2 : pw / 4, az = I ? (I.z1 - I.z0) / 2 + (P.z1 - I.z1) / 2 : pd / 4;
-    const NK = kcol.length, white = new THREE.MeshLambertMaterial({ color: '#ffffff' });
-    const bodyGeo = new THREE.SphereGeometry(0.5, 10, 6).scale(0.15, 0.1, 0.46);
-    const spotGeo = new THREE.SphereGeometry(0.5, 8, 5).scale(0.12, 0.08, 0.22).translate(0, 0.025, 0.06);
-    const tailGeo = new THREE.ConeGeometry(0.13, 0.26, 4).rotateX(-Math.PI / 2).scale(0.25, 1, 1).translate(0, 0, -0.12);
-    const body = new THREE.InstancedMesh(bodyGeo, white, NK), spot = new THREE.InstancedMesh(spotGeo, white, NK), tail = new THREE.InstancedMesh(tailGeo, white, NK);
-    for (const im of [body, spot, tail]) { im.userData.keep = true; im.frustumCulled = false; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); world.add(im); }
-    const c3 = new THREE.Color();
-    kcol.forEach((c, i) => {
-      body.setColorAt(i, c3.set(c[0])); tail.setColorAt(i, c3.set(c[0])); spot.setColorAt(i, c3.set(c[1]));
-      dyn.koi.push({ i, s: 1.25 + (i % 3) * 0.2, a: (i / NK) * Math.PI * 2, w: (0.07 + (i % 4) * 0.025) * (i % 2 ? -1 : 1), rx: ax + ((i % 3) - 1) * 0.9, rz: az + ((i % 3) - 1) * 0.8, y: WY - 0.13 - (i % 3) * 0.06, cx, cz, ph: i * 1.7 });
-    });
-    dyn.koiMesh = { body, spot, tail };
+    if (!LITE) {
+      // 잉어: 섬 둘레를 타원으로 천천히 돎 (다리 밑도 지나감). 몸통·무늬·꼬리를 각각 한 번에 그림(InstancedMesh)
+      const kcol = [['#ff6410', '#ffffff'], ['#ffffff', '#e8321f'], ['#ffa21a', '#ffa21a'], ['#f4f0e6', '#1f1f1f'], ['#ff5a00', '#ffd7a0'], ['#e8321f', '#ffffff'], ['#ffc81a', '#ffffff']];
+      const ax = I ? (I.x1 - I.x0) / 2 + (P.x1 - I.x1) / 2 : pw / 4, az = I ? (I.z1 - I.z0) / 2 + (P.z1 - I.z1) / 2 : pd / 4;
+      const NK = kcol.length, white = new THREE.MeshLambertMaterial({ color: '#ffffff' });
+      const bodyGeo = new THREE.SphereGeometry(0.5, 10, 6).scale(0.15, 0.1, 0.46);
+      const spotGeo = new THREE.SphereGeometry(0.5, 8, 5).scale(0.12, 0.08, 0.22).translate(0, 0.025, 0.06);
+      const tailGeo = new THREE.ConeGeometry(0.13, 0.26, 4).rotateX(-Math.PI / 2).scale(0.25, 1, 1).translate(0, 0, -0.12);
+      const body = new THREE.InstancedMesh(bodyGeo, white, NK), spot = new THREE.InstancedMesh(spotGeo, white, NK), tail = new THREE.InstancedMesh(tailGeo, white, NK);
+      for (const im of [body, spot, tail]) { im.userData.keep = true; im.frustumCulled = false; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); world.add(im); }
+      const c3 = new THREE.Color();
+      kcol.forEach((c, i) => {
+        body.setColorAt(i, c3.set(c[0])); tail.setColorAt(i, c3.set(c[0])); spot.setColorAt(i, c3.set(c[1]));
+        dyn.koi.push({ i, s: 1.25 + (i % 3) * 0.2, a: (i / NK) * Math.PI * 2, w: (0.07 + (i % 4) * 0.025) * (i % 2 ? -1 : 1), rx: ax + ((i % 3) - 1) * 0.9, rz: az + ((i % 3) - 1) * 0.8, y: WY - 0.13 - (i % 3) * 0.06, cx, cz, ph: i * 1.7 });
+      });
+      dyn.koiMesh = { body, spot, tail };
+    }
   }
 
   // 다리 바닥판 (땅 높이와 같게: 위에서 쏘면 물감이 묻음) + 받침
@@ -616,8 +619,8 @@ export function build(world, map, camera) {
     }
   }
 
-  // 담 너머 풍경: 큰 벚나무 줄, 전각 지붕, 먼 산
-  {
+  // 담 너머 풍경: 큰 벚나무 줄, 전각 지붕, 먼 산 (가벼운 그래픽이면 뺌: 안개 색 하늘만 보임)
+  if (!LITE) {
     const r = rnd(555), hw = map.w / 2, hd = map.d / 2;
     const ring = [];
     for (let x = -hw - 2; x <= hw + 2; x += 9) { ring.push([x + r() * 3, -hd - 4 - r() * 3]); ring.push([x + r() * 3, hd + 4 + r() * 3]); }
@@ -663,8 +666,8 @@ export function build(world, map, camera) {
     world.add(sky); dyn.sky = sky;
   }
 
-  // 흩날리는 꽃잎: 카메라 둘레 상자 안에서 천천히 떨어지고, 바닥에 닿으면 위로 돌아감
-  {
+  // 흩날리는 꽃잎: 카메라 둘레 상자 안에서 천천히 떨어지고, 바닥에 닿으면 위로 돌아감 (가벼운 그래픽이면 뺌)
+  if (!LITE) {
     const N = 240, pos = new Float32Array(N * 3), r = rnd(321), sp = [];
     for (let i = 0; i < N; i++) { pos[i * 3] = (r() - 0.5) * 44; pos[i * 3 + 1] = r() * 9; pos[i * 3 + 2] = (r() - 0.5) * 44; sp.push(0.45 + r() * 0.5, r() * 6.28); }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));

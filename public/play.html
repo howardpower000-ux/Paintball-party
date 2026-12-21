@@ -158,6 +158,7 @@
         <div class="srow"><span>맵</span><div class="sopts" id="so-map"></div></div>
         <div class="srow" id="so-site-row"><span>거점</span><div class="sopts" id="so-site"></div></div>
         <div class="srow"><span>전투</span><div class="sopts" id="so-weapon"></div></div>
+        <div class="srow"><span>그래픽</span><div class="sopts" id="so-lite"></div></div>
         <div class="srow"><span>난이도</span><div class="sopts" id="so-level"></div></div>
         <div class="srow"><span>봇</span><div class="sopts"><button type="button" id="so-minus">−</button><b id="so-n">3</b><button type="button" id="so-plus">+</button><small id="so-teams"></small></div></div>
         <button id="solo-go" type="button">시작!</button>
@@ -317,6 +318,7 @@
     on.unshift({ normal: '일반전', sniper: '저격전', mg: '머신건전', rpg: 'RPG전' }[snap.weapon || 'normal']);
     if (st.shield) on.push('보호막');
     if (st.invis) on.push('투명 물약');
+    if (st.lite) on.push('가벼운 그래픽');
     $('opts').textContent = on.length ? '켜진 설정: ' + on.join(' · ') : '';
     $('modeline').style.color = team ? TEAM[team] : '';
     $('swap').style.display = team ? '' : 'none';
@@ -463,7 +465,7 @@
   // ---------- 혼자 하기 (봇과 바로 시작) ----------
   var SOLO_NAME = 'pp_solo';
   var soloCfg = (function () { try { return JSON.parse(store.get(SOLO_NAME) || '') || {}; } catch (e) { return {}; } })();
-  soloCfg = { mode: soloCfg.mode || 'ffa', map: soloCfg.map || null, weapon: soloCfg.weapon || 'normal', level: soloCfg.level || 'normal', n: soloCfg.n || 3, site: soloCfg.site !== false };
+  soloCfg = { mode: soloCfg.mode || 'ffa', map: soloCfg.map || null, weapon: soloCfg.weapon || 'normal', level: soloCfg.level || 'normal', n: soloCfg.n || 3, site: soloCfg.site !== false, lite: soloCfg.lite === true };
   var soloOpen = false;
   function soloSave() { store.set(SOLO_NAME, JSON.stringify(soloCfg)); }
   function opts(box, list, cur, pick) {
@@ -489,6 +491,7 @@
     opts($('so-site'), [[true, '켜기'], [false, '끄기 · 킬로만']], soloCfg.site, function (v) { soloCfg.site = v; }); // 팀전 거점
     $('so-site-row').style.display = soloCfg.mode === 'team' ? '' : 'none';
     opts($('so-weapon'), [['normal', '일반'], ['sniper', '저격'], ['mg', '머신건'], ['rpg', 'RPG']], soloCfg.weapon, function (v) { soloCfg.weapon = v; });
+    opts($('so-lite'), [[false, '예쁘게'], [true, '가볍게 · 버벅일 때']], soloCfg.lite, function (v) { soloCfg.lite = v; }); // 가벼운 그래픽
     var lvls = snap.botLevels ? Object.keys(snap.botLevels).map(function (k) { return [k, snap.botLevels[k]]; }) : [['normal', '보통'], ['hard', '어려움'], ['hell', '지옥']]; // 서버가 알려 주는 난이도 목록 (지옥 위: 불지옥 · 심연 · 신)
     if (!lvls.some(function (x) { return x[0] === soloCfg.level; })) soloCfg.level = 'normal';
     opts($('so-level'), lvls, soloCfg.level, function (v) { soloCfg.level = v; });
@@ -505,7 +508,7 @@
   $('so-plus').addEventListener('click', function () { soloCfg.n = Math.min(soloCfg.mode === 'br' ? 9 : 5, soloCfg.n + 1); soloSave(); renderSolo(); });
   $('solo-go').addEventListener('click', function () {
     if (window.SFX) SFX.unlock();
-    send({ t: 'solo', mode: soloCfg.mode, map: soloCfg.map, weapon: soloCfg.weapon, level: soloCfg.level, n: soloCfg.n, site: soloCfg.site });
+    send({ t: 'solo', mode: soloCfg.mode, map: soloCfg.map, weapon: soloCfg.weapon, level: soloCfg.level, n: soloCfg.n, site: soloCfg.site, lite: soloCfg.lite });
   });
 
   $('special').addEventListener('submit', function (e) {
