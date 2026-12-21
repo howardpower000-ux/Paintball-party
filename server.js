@@ -22,6 +22,7 @@ const TICK_MS = 33; // 위치 동기화 주기 (초당 30회) — 짧을수록 �
 const NET_STEPS = [[4, 33], [Infinity, 50]];
 
 // ----- 게임 규칙 (여기 숫자만 바꾸면 밸런스 조정 가능) -----
+// 승리 점수 3가지와 개인전·깃발 뺏기 시간은 큰 화면 ⚙ 설정(목표 점수 · 한 판 시간)과 폰 혼자 하기에서 바꿀 수 있음. 아래는 서버를 켰을 때의 기본값
 const ROUND_SEC = Number(process.env.ROUND_SEC) || 180; // 개인전 한 판 길이 (초)
 const TEAM_TARGET = Number(process.env.TEAM_TARGET) || 2000; // 팀전 승리 점수
 const TEAM_KILL_TARGET = Number(process.env.TEAM_KILL_TARGET) || 1500; // 거점을 끈 팀전 승리 점수 (킬로만 점수, 킬 1번 100점)
@@ -30,13 +31,13 @@ const DAMAGE = 20;          // 한 발 데미지 (5발 맞으면 탈락)
 const KILL_POINTS = 100;    // 탈락시키면 얻는 점수
 const SITE_POINTS = 25;     // 팀전: 거점 안에 있는 사람 1명당 1초마다 얻는 점수 (적이 같이 있으면 0)
 // 깃발 뺏기
-const CTF_SEC = Number(process.env.CTF_SEC) || 300;      // 한 판 길이 (5분)
-const CTF_TARGET = Number(process.env.CTF_TARGET) || 3;  // 먼저 이 점수를 내면 승리
+const CTF_SEC = Number(process.env.CTF_SEC) || 300;      // 한 판 길이 (5분, 설정에서 바꿀 수 있음)
+const CTF_TARGET = Number(process.env.CTF_TARGET) || 3;  // 먼저 이 점수를 내면 승리 (기본값, 설정에서 바꿀 수 있음)
 const FLAG_R = 1.5;            // 깃발을 줍거나 기지에 찍는 거리 (m)
 const FLAG_RETURN_MS = 10000;  // 떨어진 깃발이 저절로 돌아가는 시간
 const CTF_CAP_POINTS = 300, CTF_RETURN_POINTS = 100, CTF_TAKE_POINTS = 50, CARRIER_KILL_BONUS = 50;
-const CTF_RPG_AT = 2;          // 한 팀이 이 점수를 내면 RPG가 가운데에 1개
-const RPG_AT = Number(process.env.RPG_AT) || 1000;        // 팀전: 어느 팀이든 이 점수에 처음 도달하면 거점에 RPG 1개가 생김 (거점을 끄면 승리 점수의 절반에서 가운데에)
+// 깃발 뺏기 RPG: 한 팀이 승리 점수의 절반(올림)을 내면 가운데에 1개 (3점 승리면 2점)
+const RPG_AT = Number(process.env.RPG_AT) || 0;           // 팀전: 어느 팀이든 승리 점수의 절반(2000점이면 1000)에 처음 도달하면 거점에 RPG 1개 (거점을 끄면 가운데에). 숫자를 주면 거점 켠 팀전은 그 점수로 고정
 const RPG_SHOTS = 5;        // RPG 탄수 (재장전 없음)
 const RPG_DAMAGE = 100;     // RPG 직격 데미지
 const RPG_SPLASH = 80;      // RPG 폭발에 휘말렸을 때 데미지
@@ -185,7 +186,7 @@ function ctfTick(now) {
         flagEvent('cap', h.team, h);
         console.log(`  ${h.name} 깃발 득점! (${ctf.score.blue}:${ctf.score.red})`);
         broadcast();
-        if (ctf.score[h.team] >= CTF_TARGET || ctf.sudden) return endGame(h.team);
+        if (ctf.score[h.team] >= settings.ctfTarget || ctf.sudden) return endGame(h.team);
       }
       continue;
     }
@@ -219,10 +220,20 @@ let items = [];      // { id, kind: 'shield' | 'invis', x, z }
 let nextItemAt = 0, nextItemId = 1;
 // 대기실 설정 (노트북에서 켜고 끔)
 // site: 팀전 거점 (끄면 거점이 없고 킬로만 점수를 내는 순수 팀 대결)
-const settings = { site: true, rpg: true, ff: false, shield: true, invis: true, lite: false }; // lite: 가벼운 그래픽 (폰이 캐릭터·맵 장식을 단순하게 그림, 게임 규칙은 같음)
+// 목표 점수(숫자): target 거점 켠 팀전 점수 · killTarget 거점 끈 팀전 점수(킬 1번 100점이라 1500이면 15킬) · ctfTarget 깃발 뺏기 득점 수
+// 한 판 시간(초): ffaSec 개인전 · ctfSec 깃발 뺏기 (팀전은 시간 제한 없이 목표 점수까지)
+const settings = { site: true, rpg: true, ff: false, shield: true, invis: true, lite: false, target: TEAM_TARGET, killTarget: TEAM_KILL_TARGET, ctfTarget: CTF_TARGET, ffaSec: ROUND_SEC, ctfSec: CTF_SEC }; // lite: 가벼운 그래픽 (폰이 캐릭터·맵 장식을 단순하게 그림, 게임 규칙은 같음)
+// 숫자 설정으로 받아 주는 범위 [가장 작게, 가장 크게, 단위]. 큰 화면·폰의 −/+ 단계는 host.html·play.html의 NUM_STEPS
+const NUM_RANGE = { target: [100, 20000, 100], killTarget: [100, 10000, 100], ctfTarget: [1, 20, 1], ffaSec: [30, 1800, 30], ctfSec: [60, 1800, 30] };
+function numValue(k, v) { // 범위 밖이면 끝으로, 단위에 맞게 반올림. 숫자가 아니면 null
+  const r = NUM_RANGE[k];
+  if (!r || typeof v !== 'number' || !Number.isFinite(v)) return null;
+  return Math.min(r[1], Math.max(r[0], Math.round(v / r[2]) * r[2]));
+}
 const siteOn = () => mode === 'team' && settings.site; // 이번 팀전에 거점이 있는지
-function teamTarget() { return settings.site ? TEAM_TARGET : TEAM_KILL_TARGET; }
-function teamRpgAt() { return settings.site ? RPG_AT : Math.round(TEAM_KILL_TARGET / 2 / KILL_POINTS) * KILL_POINTS; }
+function teamTarget() { return settings.site ? settings.target : settings.killTarget; }
+function teamRpgAt() { return settings.site && RPG_AT ? RPG_AT : Math.max(KILL_POINTS, Math.round(teamTarget() / 2 / KILL_POINTS) * KILL_POINTS); }
+const ctfRpgAt = () => Math.ceil(settings.ctfTarget / 2);
 // 전투 종류: 'normal' 일반전 | 'sniper' 저격전 | 'mg' 머신건전 | 'rpg' RPG전 (모두가 같은 기본 무기)
 let weapon = 'normal';
 const WEAPONS = ['normal', 'sniper', 'mg', 'rpg'];
@@ -384,8 +395,8 @@ function snapshot() {
     t: 'state',
     phase, mode, weapon, map: mapKey(), mapLabel: MAPS[mapKey()].label, maps: MAP_LIST,
     max: capacity(),
-    teamScore, target: teamTarget(), rpgAt: teamRpgAt(), winner, mvp, settings,
-    ctf: ctf ? { score: ctf.score, kills: ctf.kills, target: CTF_TARGET, sec: CTF_SEC, bases: { blue: [ctf.flags.blue.bx, ctf.flags.blue.bz], red: [ctf.flags.red.bx, ctf.flags.red.bz] }, sudden: ctf.sudden } : { target: CTF_TARGET, sec: CTF_SEC },
+    teamScore, target: teamTarget(), rpgAt: teamRpgAt(), roundSec: settings.ffaSec, winner, mvp, settings,
+    ctf: ctf ? { score: ctf.score, kills: ctf.kills, target: settings.ctfTarget, sec: settings.ctfSec, bases: { blue: [ctf.flags.blue.bx, ctf.flags.blue.bz], red: [ctf.flags.red.bx, ctf.flags.red.bz] }, sudden: ctf.sudden } : { target: settings.ctfTarget, sec: settings.ctfSec },
     solo, botLevel, botLevels: Object.fromEntries(Object.entries(BOT_LEVELS).map(([k, v]) => [k, v.label])),
     net: netMs(), // 폰이 내 위치를 보내는 간격(ms)
     players: [...players.values()].filter((p) => !(p.benched && phase !== 'lobby')).map((p) => ({
@@ -1442,6 +1453,10 @@ function onSolo(p, m) {
   mode = m.mode; botLevel = m.level; weapon = m.weapon;
   if (typeof m.map === 'string' && MAPS[m.map] && supports(m.map, mode)) mapSel[mode] = m.map;
   if (mode === 'team' && typeof m.site === 'boolean') settings.site = m.site; // 폰에서 고른 거점 켜기·끄기
+  const gk = mode === 'ctf' ? 'ctfTarget' : mode === 'team' ? (settings.site ? 'target' : 'killTarget') : null; // 폰에서 고른 목표 점수
+  if (gk && numValue(gk, m.goal) !== null) settings[gk] = numValue(gk, m.goal);
+  const tk = mode === 'ffa' ? 'ffaSec' : mode === 'ctf' ? 'ctfSec' : null; // 폰에서 고른 한 판 시간
+  if (tk && numValue(tk, m.sec) !== null) settings[tk] = numValue(tk, m.sec);
   if (typeof m.lite === 'boolean') settings.lite = m.lite; // 폰에서 고른 가벼운 그래픽
   if (mode !== 'ffa') { p.team = 'blue'; }
   for (let i = 0; i < n; i++) addAiBot(mode === 'ffa' || mode === 'br' ? 'blue' : smallerTeam());
@@ -1458,7 +1473,7 @@ function startGame() {
   for (const p of [...players.values()]) if (!p.connected && Date.now() - (p.lostAt || 0) > DROP_AFTER_MS) removePlayer(p);
   phase = 'game';
   MAP = MAPS[mapKey()];
-  endsAt = Date.now() + (mode === 'ctf' ? CTF_SEC : mode === 'br' ? 3600 : ROUND_SEC) * 1000;
+  endsAt = Date.now() + (mode === 'ctf' ? settings.ctfSec : mode === 'br' ? 3600 : settings.ffaSec) * 1000;
   ctf = mode === 'ctf' ? newCtf() : null;
   teamScore = { blue: 0, red: 0 };
   siteState = 0; siteTickAt = Date.now() + 1000;
@@ -1769,7 +1784,7 @@ function itemTick(now) {
       if (s) { items.push({ id: nextItemId++, kind: kinds[Math.floor(Math.random() * kinds.length)], x: s.x, z: s.z }); itemsVer++; }
     }
   }
-  const rpgReady = isBr() ? false : mode === 'team' ? Math.max(teamScore.blue, teamScore.red) >= teamRpgAt() : mode === 'ctf' && Math.max(ctf.score.blue, ctf.score.red) >= CTF_RPG_AT;
+  const rpgReady = isBr() ? false : mode === 'team' ? Math.max(teamScore.blue, teamScore.red) >= teamRpgAt() : mode === 'ctf' && Math.max(ctf.score.blue, ctf.score.red) >= ctfRpgAt();
   if (rpgReady && settings.rpg && weapon !== 'rpg' && !rpgSpawned) {
     rpgSpawned = true;
     const at = MAP.rpgAt || { x: 0, z: 3.5 }; // 맵마다 정해 둔 거점 안 자리
@@ -2095,7 +2110,9 @@ function onHostMessage(ws, m) {
   } else if (m.t === 'weapon') {
     if (phase !== 'game' && WEAPONS.includes(m.w)) { weapon = m.w; broadcast(); }
   } else if (m.t === 'set') {
-    if (phase === 'lobby' && Object.prototype.hasOwnProperty.call(settings, m.k) && typeof m.v === 'boolean') { settings[m.k] = m.v; broadcast(); }
+    if (phase !== 'lobby' || !Object.prototype.hasOwnProperty.call(settings, m.k)) return;
+    if (NUM_RANGE[m.k]) { const v = numValue(m.k, m.v); if (v !== null) { settings[m.k] = v; broadcast(); } } // 목표 점수 · 한 판 시간 (숫자)
+    else if (typeof m.v === 'boolean') { settings[m.k] = m.v; broadcast(); } // 켜기·끄기
   } else if (m.t === 'map') {
     if (phase === 'lobby' && typeof m.map === 'string' && supports(m.map, mode)) { mapSel[mode] = m.map; broadcast(); }
   } else if (m.t === 'mode') {
