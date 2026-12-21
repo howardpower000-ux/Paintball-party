@@ -1,7 +1,7 @@
 // Paintball Party — 폰 화면 (1인칭 3D)
 // 이동, 시점, 발사(무한 탄창), RPG, 보호막·투명 아이템, 체력, 부활 — 개인전 / 팀전 공통
-import * as THREE from '/vendor/three.module.min.js';
-import { makeSkinGun } from '/gunskins.js';
+import * as THREE from './vendor/three.module.min.js';
+import { makeSkinGun } from './gunskins.js';
 
 // ----- 조작감 / 밸런스 숫자 -----
 const SPEED = 7.0;          // 이동 속도 (m/s)
@@ -195,7 +195,7 @@ const CSS = `
 #game .solobtns.on { display: flex; }
 #game .solobtns button { height: 46px; padding: 0 22px; border: 0; border-radius: 14px; font: 900 17px ui-rounded, system-ui, sans-serif; background: #f4f2ea; color: #14151c; }
 #game .solobtns .tolobby { background: rgba(255,255,255,.18); color: #f4f2ea; }
-#game .quit { display: none; pointer-events: auto; right: calc(12px + var(--sa-r)); top: calc(62px + var(--sa-t)); height: 28px; padding: 0 12px; border: 0; border-radius: 9px; background: rgba(20,21,28,.55); color: #f4f2ea; font: 800 12px ui-rounded, system-ui, sans-serif; }
+#game .quit { display: none; pointer-events: auto; z-index: 4; /* (컴퓨터: '클릭해서 시작' 막 위에서도 눌리게) */ right: calc(12px + var(--sa-r)); top: calc(62px + var(--sa-t)); height: 28px; padding: 0 12px; border: 0; border-radius: 9px; background: rgba(20,21,28,.55); color: #f4f2ea; font: 800 12px ui-rounded, system-ui, sans-serif; }
 #game .quit.on { display: block; }
 #game .quit.sure { background: #ff4a4a; }
 #game .rkline .emb { line-height: 0; }
@@ -2920,7 +2920,7 @@ export function onMessage(m) {
 export async function start(a) {
   api = a;
   if (!built) {
-    maps = await (await fetch('/maps.json')).json();
+    maps = await (await fetch(new URL('./maps.json', import.meta.url))).json(); // (상대 주소: 게임 서버에서도, 웹의 혼자 연습에서도 같은 폴더)
     buildDom();
     initRenderer();
     bindInput();
@@ -2959,6 +2959,7 @@ export async function start(a) {
   els.teams.classList.toggle('on', teamMode && !ctfMode);
   els.ctfbar.classList.toggle('on', ctfMode);
   els.quit.classList.toggle('on', !!snap.solo);
+  els.quit.style.top = trainMode ? 'calc(106px + var(--sa-t))' : ''; // 훈련장: 오른쪽 위 명중률 표 밑으로
   els.carry.classList.remove('on');
   setupFlags(snap);
   if (ctfMode) renderCtf(flagState, [snap.ctf.score ? snap.ctf.score.blue : 0, snap.ctf.score ? snap.ctf.score.red : 0], 0);

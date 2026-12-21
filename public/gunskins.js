@@ -1,7 +1,7 @@
 // 기본 총 스킨 — 등급마다 하나씩 (RPG·머신건에는 적용하지 않음)
 // makeSkinGun(skin, tint): skin = 'default' | '브론즈' | '실버' | '골드' | '플래티넘' | '다이아' | '마스터'
 //   tint = 탄창(호퍼) 색. 팀전에서는 팀 색이라 스킨을 바꿔도 아군/적 구분이 그대로 됨.
-import * as THREE from '/vendor/three.module.min.js';
+import * as THREE from './vendor/three.module.min.js';
 
 export const SKINS = ['default', '브론즈', '실버', '골드', '플래티넘', '다이아', '마스터', '퀀텀'];
 export const SKIN_LABEL = { default: '기본', 브론즈: '브론즈', 실버: '실버', 골드: '골드', 플래티넘: '플래티넘', 다이아: '다이아', 마스터: '마스터', 퀀텀: '퀀텀 (스페셜)' };
