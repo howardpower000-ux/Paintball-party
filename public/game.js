@@ -2,6 +2,7 @@
 // 이동, 시점, 발사(무한 탄창), RPG, 보호막·투명 아이템, 체력, 부활 — 개인전 / 팀전 공통
 import * as THREE from './vendor/three.module.min.js';
 import { makeSkinGun } from './gunskins.js';
+import { makeCharacter } from './avatar.js';
 
 // ----- 조작감 / 밸런스 숫자 -----
 const SPEED = 7.0;          // 이동 속도 (m/s)
@@ -1096,20 +1097,14 @@ let SHARED = null;
 function shared() {
   if (SHARED) return SHARED;
   const dark = new THREE.MeshLambertMaterial({ color: '#23252f' }); dark.userData.shared = true;
-  const headMat = new THREE.MeshLambertMaterial({ vertexColors: true }); headMat.userData.shared = true;
   const hopperGeo = new THREE.SphereGeometry(0.1, 14, 10); hopperGeo.userData.shared = true;
-  const bodyGeo = new THREE.CylinderGeometry(0.3, 0.36, 1.15, 14); bodyGeo.userData.shared = true;
   SHARED = {
-    dark, headMat, hopperGeo, bodyGeo,
+    dark, hopperGeo,
     gunGeo: mergeParts([ // 총 몸통 + 총열 + 손잡이
       [new THREE.BoxGeometry(0.09, 0.12, 0.42)],
       [new THREE.CylinderGeometry(0.022, 0.022, 0.34, 10), 0, 0.02, -0.36, Math.PI / 2],
       [new THREE.BoxGeometry(0.07, 0.17, 0.08), 0, -0.13, 0.1, 0.25],
     ]),
-    headGeo: mergeParts([ // 얼굴 + 고글
-      [new THREE.SphereGeometry(0.25, 16, 12), 0, 0, 0, 0, 1, 1, 1, '#f3e3cf'],
-      [new THREE.BoxGeometry(0.36, 0.12, 0.2), 0, 0.03, -0.16, 0, 1, 1, 1, '#23252f'],
-    ], true),
   };
   return SHARED;
 }
@@ -1267,31 +1262,27 @@ function onFlagMsg(m) {
   else if (m.ev === 'sudden') { feed('연장전! 다음 득점이나 킬로 승부', false); SFX.play('alarm'); }
 }
 
+// 다른 플레이어: 캐릭터 모양은 avatar.js (옷 = 플레이어 색 · 팀전은 팀 색, 머리 모양 · 머리색 · 피부색은 이름으로)
 function makeAvatar(info) {
-  const g = new THREE.Group();
-  const S = shared();
-  const mat = new THREE.MeshLambertMaterial({ color: dispColor(info) });
-  const body = new THREE.Mesh(S.bodyGeo, mat);
-  body.position.y = 0.6;
-  const head = new THREE.Mesh(S.headGeo, S.headMat); // 얼굴과 고글을 한 번에 그림
-  head.position.y = 1.45;
-  const arm = new THREE.Group(); // 총 든 팔 — 위아래 시점에 따라 기울어짐
-  arm.position.set(0.22, 1.2, -0.1);
-  const g2 = makeGun(dispColor(info));
-  g2.position.set(0, 0, -0.32);
+  const color = dispColor(info);
+  const av = makeCharacter(info, color);
+  const g = av.group;
+  const arm = av.arm; // 총 든 두 팔 — 위아래 시점에 따라 어깨를 축으로 기울어짐
+  const g2 = makeGun(color);
+  g2.position.set(...av.gunAt);
   arm.add(g2);
   const tube = makeLauncher();
-  tube.position.set(0, 0.02, -0.28);
+  tube.position.set(...av.tubeAt);
   tube.visible = false;
   arm.add(tube);
   const label = nameSprite(info.name);
   label.position.y = 2.15;
   const bubble = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), new THREE.MeshBasicMaterial({ color: '#46a0ff', transparent: true, opacity: 0.18, depthWrite: false }));
   bubble.scale.set(0.75, 1.05, 0.75); bubble.position.y = 0.95; bubble.visible = false;
-  g.add(body, head, arm, label, bubble);
+  g.add(label, bubble);
   scene.add(g);
-  return { group: g, arm, gun: g2, tube, mat, label, bubble, shield: 0, invis: false, id: info.id, name: info.name, color: dispColor(info), team: info.team, bot: !!info.bot, hp: 100, flash: 0,
-    x: 0, z: 0, yaw: 0, pitch: 0, buf: [], peaks: [], want: 60, interp: 0, cx: 0, cz: 0, cy: 0, cyaw: 0, cpitch: 0, safe: false };
+  return { group: g, av, arm, gun: g2, tube, mat: av.mat, label, bubble, shield: 0, invis: false, id: info.id, name: info.name, color, team: info.team, bot: !!info.bot, hp: 100, flash: 0,
+    x: 0, z: 0, yaw: 0, pitch: 0, buf: [], peaks: [], want: 60, interp: 0, cx: 0, cz: 0, cy: 0, cyaw: 0, cpitch: 0, safe: false, mv: 0 };
 }
 
 function disposeGroup(g) {
@@ -2137,6 +2128,7 @@ function step(dt, now) {
         if (w[2] < 14) SFX.play('step', w[0], w[1]);
       }
     }
+    o.mv = o.lx === undefined ? 0 : Math.hypot(o.x - o.lx, o.z - o.lz); // 이번 프레임에 움직인 거리 → 걷는 동작
     o.lx = o.x; o.lz = o.z;
     o.group.position.set(o.x, o.y || 0, o.z);
     o.group.rotation.y = o.yaw;
@@ -2144,6 +2136,7 @@ function step(dt, now) {
     const ally = teamMode && o.team === myTeam;
     // 투명: 적에게는 안 보임, 아군에게는 반투명한 보호막 없이 이름만 보임
     o.group.visible = o.hp > 0 && (!o.invis || ally || carriers.has(o.id)); // 깃발을 든 사람은 투명해도 보임
+    if (o.group.visible) o.av.animate(dt, o.mv);
     // 보호막(파랑) 또는 부활 직후 무적(흰색)일 때 둘레에 막을 보여 줌 → 무적인 상대를 쏴도 왜 안 맞는지 보임
     const guard = o.safe && o.hp > 0;
     o.bubble.visible = (o.shield > 0 || guard) && !o.invis;

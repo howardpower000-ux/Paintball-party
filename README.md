@@ -124,6 +124,7 @@ public/
   sfx.js             효과음 (소리 파일 없이 코드로 만듦)
   emblems.js         랭크 엠블럼 그림
   gunskins.js        총 스킨 모델
+  avatar.js          다른 플레이어 캐릭터 모양 (옷 = 플레이어·팀 색, 머리 모양 8가지는 이름으로 정해짐)
   vendor/            three.js (3D 그리기 라이브러리)
   practice.html      웹 혼자 연습 (practice.js가 play.html을 불러와 씀)
   localserver.js     웹 혼자 연습에서 server.js를 브라우저 안에서 돌리는 일꾼
