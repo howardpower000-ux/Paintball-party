@@ -658,9 +658,10 @@ function sendAll(msg) {
 // 발 디딜 곳이 있는지: 얼음 구멍, 연못, 강·협곡(다리 위는 괜찮음). 움직이는 다리는 펴져 있을 때만.
 const BRIDGE_OPEN_MS = 20000, BRIDGE_CLOSED_MS = 10000;
 let bridgeOpen = true;
-function onGround(x, z) {
-  for (const h of MAP.holes || []) if ((x - h.x) ** 2 + (z - h.z) ** 2 < h.r * h.r) return false;
-  for (const q of MAP.pools || []) if (x > q.x0 && x < q.x1 && z > q.z0 && z < q.z1) return false; // 연못 물 (네모)
+function onGround(x, z) { // (봇 길 찾기가 한 번에 수백 번 부름 → 빈 목록을 새로 만들지 않게 씀)
+  const hs = MAP.holes, ps = MAP.pools;
+  if (hs) for (let i = 0; i < hs.length; i++) { const h = hs[i]; if ((x - h.x) ** 2 + (z - h.z) ** 2 < h.r * h.r) return false; }
+  if (ps) for (let i = 0; i < ps.length; i++) { const q = ps[i]; if (x > q.x0 && x < q.x1 && z > q.z0 && z < q.z1) return false; } // 연못 물 (네모)
   const r = MAP.river || MAP.canyon;
   if (!r || x <= r.x0 || x >= r.x1) return true;
   return (MAP.decks || []).some((d) => z >= d.z0 && z <= d.z1 && x >= d.x0 && x <= d.x1 && (d.kind !== 'moving' || bridgeOpen));
@@ -931,7 +932,31 @@ function buildNav() {
     }
     if (!blocked) ok[j * W + i] = onMoving ? 2 : 1; // 2 = 접히는 다리 (펴져 있을 때만 지나감)
   }
-  nav = { W, D, CELL, ok };
+  nav = { W, D, CELL, ok, zoneAll: navZones(W, D, ok, false), zoneFixed: navZones(W, D, ok, true) };
+}
+// 서로 걸어서 오갈 수 있는 칸끼리 같은 번호를 매김 (길 찾기와 같은 이동 규칙). fixedOnly: 접히는 다리를 못 건널 때의 번호.
+// 갈 수 없는 곳(상자·나무에 둘러싸인 빈칸 등)이 목표로 잡히면 예전엔 맵 전체를 다 뒤진 뒤에야 '길 없음'이 나와서
+// 큰 맵에서는 그때마다 서버가 4~10ms씩 멈칫했음(봇은 0.6초마다 다시 시도함). 이제 번호만 견줘서 바로 앎. 결과는 예전과 같음
+function navZones(W, D, ok, fixedOnly) {
+  const zone = new Int32Array(W * D), stack = new Int32Array(W * D);
+  let n = 0;
+  for (let s = 0; s < W * D; s++) {
+    if (zone[s] || !(fixedOnly ? ok[s] === 1 : ok[s] > 0)) continue;
+    let sp = 0; stack[sp++] = s; zone[s] = ++n;
+    while (sp) {
+      const cur = stack[--sp], ci = cur % W, cj = (cur - ci) / W;
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        if (!di && !dj) continue;
+        const ni = ci + di, nj = cj + dj;
+        if (ni < 0 || nj < 0 || ni >= W || nj >= D) continue;
+        const nIdx = nj * W + ni;
+        if (zone[nIdx] || !(fixedOnly ? ok[nIdx] === 1 : ok[nIdx] > 0)) continue;
+        if (di && dj && (!ok[cj * W + ni] || !ok[nj * W + ci])) continue; // 모서리 끼어 지나가기 금지 (findPath와 같음)
+        zone[nIdx] = n; stack[sp++] = nIdx;
+      }
+    }
+  }
+  return zone;
 }
 function cellOf(x, z) { return [Math.floor((x + MAP.w / 2) / nav.CELL), Math.floor((z + MAP.d / 2) / nav.CELL)]; }
 function cellPos(i, j) { return [-MAP.w / 2 + (i + 0.5) * nav.CELL, -MAP.d / 2 + (j + 0.5) * nav.CELL]; }
@@ -943,9 +968,11 @@ function nearestWalk(i, j) {
 }
 let bridgeLeftMs = 0; // 움직이는 다리: 지금 상태가 바뀌기까지 남은 시간
 function walkableAt(x, z, fromX, fromZ) {
-  const [i, j] = cellOf(x, z);
-  if (!walk(i, j)) return false;
-  if (nav.ok[j * nav.W + i] === 2) { // 접히는 다리: 펴져 있고, 접히기까지 3초 넘게 남았을 때만 올라감 (이미 위에 있으면 내려가는 건 허용)
+  const W = nav.W, i = Math.floor((x + MAP.w / 2) / nav.CELL), j = Math.floor((z + MAP.d / 2) / nav.CELL); // (cellOf · walk와 같은 계산. 길 다듬기가 아주 많이 불러서 배열을 만들지 않게 풀어 씀)
+  if (i < 0 || j < 0 || i >= W || j >= nav.D) return false;
+  const kind = nav.ok[j * W + i];
+  if (!kind) return false;
+  if (kind === 2) { // 접히는 다리: 펴져 있고, 접히기까지 3초 넘게 남았을 때만 올라감 (이미 위에 있으면 내려가는 건 허용)
     const [fi, fj] = fromX === undefined ? [-1, -1] : cellOf(fromX, fromZ);
     const already = fi >= 0 && walk(fi, fj) && nav.ok[fj * nav.W + fi] === 2;
     if (!bridgeOpen || (!already && bridgeLeftMs < 3000)) return false;
@@ -960,36 +987,56 @@ function straight(ax, az, bx, bz) {
   return true;
 }
 // A* (8방향, 모서리 끼어 지나가기 금지) → 꺾이는 점들
+// 살펴볼 칸의 줄(heap)은 숫자 배열 두 개(f값 · 칸 번호)에 담아 다시 씀. 예전에는 칸마다 [f, 번호] 배열을 새로 만들어서
+// 큰 맵(배틀로얄)은 길 한 번에 수만 개를 만들고 버렸고, 그 정리가 서버 박자를 가끔 밀었음. 찾는 순서 · 결과는 예전과 똑같음.
+// (혼자 연습에서는 이 서버가 폰 안에서 돌기 때문에 폰에서는 더 크게 느껴짐)
 let pathsThisTick = 0; const PATHS_PER_TICK = 2; // 한 박자에 길 찾기는 2번까지 (몰리면 다음 박자로 미룸 → 서버가 순간적으로 멈추지 않음)
+let heapF = new Float64Array(4096), heapI = new Int32Array(4096);
 function findPath(ax, az, bx, bz) {
   const s = nearestWalk(...cellOf(ax, az)), g = nearestWalk(...cellOf(bx, bz));
   if (!s || !g) return null;
-  const W = nav.W, N = W * nav.D, start = s[1] * W + s[0], goal = g[1] * W + g[0];
+  const W = nav.W, D = nav.D, N = W * D, ok = nav.ok, start = s[1] * W + s[0], goal = g[1] * W + g[0], gx = g[0], gz = g[1];
   if (!nav.buf || nav.buf.N !== N) nav.buf = { N, gs: new Float32Array(N), from: new Int32Array(N), closed: new Uint8Array(N) }; // 매번 새로 만들지 않고 다시 씀
   const { gs, from, closed } = nav.buf;
-  gs.fill(Infinity); from.fill(-1); closed.fill(0);
   pathsThisTick++;
-  const heap = [];
-  const push = (f, idx) => { heap.push([f, idx]); let c = heap.length - 1; while (c > 0) { const pr = (c - 1) >> 1; if (heap[pr][0] <= heap[c][0]) break; [heap[pr], heap[c]] = [heap[c], heap[pr]]; c = pr; } };
-  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let c = 0; for (;;) { const l = 2 * c + 1, r = l + 1; let m = c; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === c) break; [heap[m], heap[c]] = [heap[c], heap[m]]; c = m; } } return top; };
   const avoidMoving = hasMovingBridge() && (!bridgeOpen || bridgeLeftMs < 4000); // 곧 접히거나 접혀 있으면 다른 길로
+  const zone = avoidMoving ? nav.zoneFixed : nav.zoneAll;
+  if (zone[start] && zone[goal] && zone[start] !== zone[goal]) return null; // 걸어서는 못 가는 곳 (뒤져 볼 필요 없음)
+  gs.fill(Infinity); from.fill(-1); closed.fill(0);
+  let hn = 0, hf = heapF, hi = heapI;
+  const push = (f, idx) => {
+    if (hn === hf.length) { heapF = new Float64Array(hn * 2); heapI = new Int32Array(hn * 2); heapF.set(hf); heapI.set(hi); hf = heapF; hi = heapI; }
+    let c = hn++; hf[c] = f; hi[c] = idx;
+    while (c > 0) { const pr = (c - 1) >> 1; if (hf[pr] <= hf[c]) break; const tf = hf[pr], ti = hi[pr]; hf[pr] = hf[c]; hi[pr] = hi[c]; hf[c] = tf; hi[c] = ti; c = pr; }
+  };
+  const pop = () => {
+    const top = hi[0]; hn--;
+    if (hn > 0) {
+      hf[0] = hf[hn]; hi[0] = hi[hn];
+      let c = 0;
+      for (;;) { const l = 2 * c + 1, r = l + 1; let m = c; if (l < hn && hf[l] < hf[m]) m = l; if (r < hn && hf[r] < hf[m]) m = r; if (m === c) break; const tf = hf[m], ti = hi[m]; hf[m] = hf[c]; hi[m] = hi[c]; hf[c] = tf; hi[c] = ti; c = m; }
+    }
+    return top;
+  };
   const hw = W > 100 ? 1.4 : 1; // 큰 맵: 조금 덜 정확한 대신 훨씬 빨리 찾음
-  const h = (idx) => { const dx = Math.abs((idx % W) - g[0]), dz = Math.abs(Math.floor(idx / W) - g[1]); return (Math.max(dx, dz) + 0.414 * Math.min(dx, dz)) * hw; };
-  gs[start] = 0; push(h(start), start);
+  const h = (i, j) => { const dx = Math.abs(i - gx), dz = Math.abs(j - gz); return (Math.max(dx, dz) + 0.414 * Math.min(dx, dz)) * hw; };
+  gs[start] = 0; push(h(s[0], s[1]), start);
   let steps = 0;
-  while (heap.length && steps++ < 40000) {
-    const [, cur] = pop();
+  while (hn && steps++ < 40000) {
+    const cur = pop();
     if (closed[cur]) continue;
     if (cur === goal) break;
     closed[cur] = 1;
-    const ci = cur % W, cj = Math.floor(cur / W);
+    const ci = cur % W, cj = (cur - ci) / W;
     for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
       if (!di && !dj) continue;
       const ni = ci + di, nj = cj + dj;
-      if (!walk(ni, nj) || (avoidMoving && nav.ok[nj * W + ni] === 2)) continue;
-      if (di && dj && (!walk(ci + di, cj) || !walk(ci, cj + dj))) continue;
-      const nIdx = nj * W + ni, cost = gs[cur] + (di && dj ? 1.414 : 1);
-      if (cost < gs[nIdx]) { gs[nIdx] = cost; from[nIdx] = cur; push(cost + h(nIdx), nIdx); }
+      if (ni < 0 || nj < 0 || ni >= W || nj >= D) continue;
+      const nIdx = nj * W + ni, kind = ok[nIdx];
+      if (!kind || (avoidMoving && kind === 2)) continue;
+      if (di && dj && (!ok[cj * W + ni] || !ok[nj * W + ci])) continue;
+      const cost = gs[cur] + (di && dj ? 1.414 : 1);
+      if (cost < gs[nIdx]) { gs[nIdx] = cost; from[nIdx] = cur; push(cost + h(ni, nj), nIdx); }
     }
   }
   if (from[goal] === -1 && goal !== start) return null;

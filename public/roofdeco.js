@@ -630,7 +630,8 @@ export function build(world, map, camera) {
     }
     const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(wire, 3));
     const lines = new THREE.LineSegments(wg, mat('wire', () => new THREE.LineBasicMaterial({ color: '#2b2522' }))); lines.userData.keep = true; world.add(lines);
-    const im = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.05, 0), basic(BULB), bulbs.length / 3), m4 = new THREE.Matrix4();
+    // (재질은 다른 전구 · 빛줄과 따로: 한 재질을 '여러 개 한 번에 그리기'와 보통 그리기에 같이 쓰면 three가 매 화면마다 셰이더를 다시 고름)
+    const im = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.05, 0), mat('bulbs', () => new THREE.MeshBasicMaterial({ color: BULB })), bulbs.length / 3), m4 = new THREE.Matrix4();
     for (let i = 0; i < bulbs.length / 3; i++) im.setMatrixAt(i, m4.makeTranslation(bulbs[i * 3], bulbs[i * 3 + 1], bulbs[i * 3 + 2]));
     im.userData.keep = true; world.add(im);
   }
@@ -638,7 +639,7 @@ export function build(world, map, camera) {
   // 화로 불꽃: 바깥 주황 + 안쪽 노랑, 모든 화로를 한꺼번에 (움직임은 tick)
   if (dyn.fires.length) {
     const per = 9, n = dyn.fires.length * per;
-    const mk = (c, o) => new THREE.InstancedMesh(new THREE.ConeGeometry(0.09, 0.5, 6, 1, true), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }), n);
+    const mk = (c, o) => new THREE.InstancedMesh(new THREE.ConeGeometry(0.09, 0.5, 6, 1, true), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }), n); // (더하는 빛이라 뒷면 · 앞면을 한 번에 그려도 같음)
     const outer = mk('#ff8a2a', 0.85), inner = mk('#ffd36b', 0.9), spots = [], r = rnd(77);
     for (const f of dyn.fires) for (let i = 0; i < per; i++) { const a = (i / per) * Math.PI * 2 + r() * 0.4, d = (i % 3 === 0 ? 0.15 : 0.45) * f.r * 1.6; spots.push({ x: f.x + Math.cos(a) * d, y: f.y, z: f.z + Math.sin(a) * d, ph: r() * 6.28, s: 0.7 + r() * 0.5 }); }
     for (const m of [outer, inner]) { m.userData.keep = true; m.frustumCulled = false; world.add(m); }
@@ -649,6 +650,7 @@ export function build(world, map, camera) {
   city(world, map, dyn);
 
   // 하늘: 위는 짙은 파랑 → 보라 → 장밋빛 → 지평선 금빛(해 쪽)·복숭아빛, 낮은 해 + 해 쪽 구름 (카메라를 따라다님)
+  // 가장 먼 깊이(z = w)에 두고 다른 것을 다 그린 뒤에 그림 → 바닥 · 가구 · 빌딩에 가려진 곳은 하늘(구름 계산이 무거움)을 그리지 않음
   {
     const sm = new THREE.ShaderMaterial({
       defines: LITE ? {} : { CLOUDS: 1 },
@@ -656,7 +658,7 @@ export function build(world, map, camera) {
         uTop: { value: new THREE.Color('#2e3f78') }, uHigh: { value: new THREE.Color('#6c5f9e') }, uMid: { value: new THREE.Color('#d98a95') },
         uHor: { value: new THREE.Color('#f2ad94') }, uHorSun: { value: new THREE.Color('#ffc98a') }, uSun: { value: SUN.clone() },
       },
-      vertexShader: 'varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      vertexShader: 'varying vec3 vD; void main(){ vD = position; gl_Position = (projectionMatrix * modelViewMatrix * vec4(position, 1.0)).xyww; }',
       fragmentShader: 'uniform vec3 uTop; uniform vec3 uHigh; uniform vec3 uMid; uniform vec3 uHor; uniform vec3 uHorSun; uniform vec3 uSun; varying vec3 vD;\n' +
         'float hs(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n' +
         'float ns(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hs(i), hs(i + vec2(1.0, 0.0)), f.x), mix(hs(i + vec2(0.0, 1.0)), hs(i + vec2(1.0, 1.0)), f.x), f.y); }\n' +
@@ -675,13 +677,14 @@ export function build(world, map, camera) {
       side: THREE.BackSide, depthWrite: false, fog: false,
     });
     const sky = new THREE.Mesh(new THREE.SphereGeometry(235, 32, 16), sm);
-    sky.userData.keep = true; sky.renderOrder = -10; sky.frustumCulled = false;
+    sky.userData.keep = true; sky.renderOrder = 10; sky.frustumCulled = false;
     world.add(sky); dyn.sky = sky;
   }
 }
 
 // ---------- 도시: 둘러싼 빌딩(창문 불빛), 우리 빌딩 외벽, 먼 산 능선, 아래 거리, 항공 장애등 ----------
 const BOT = -170;
+const FAR_ORDER = 2; // 먼 풍경을 그리는 차례: 경기장 바닥(1) 다음, 하늘(10) 앞
 function city(world, map, dyn) {
   const r = rnd(8080), styles = [0, 1, 2, 3].map(() => ({ pos: [], uv: [], col: [] })), roofs = [], lights = [];
   const sunH = [SUN.x, SUN.z], sl = Math.hypot(sunH[0], sunH[1]); sunH[0] /= sl; sunH[1] /= sl;
@@ -743,7 +746,8 @@ function city(world, map, dyn) {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(S.uv, 2));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(S.col, 3));
     const m = new THREE.Mesh(geo, mat('fac' + st, () => new THREE.MeshBasicMaterial(LITE ? { vertexColors: true } : { map: facadeTex(st), vertexColors: true })));
-    m.userData.keep = true; m.frustumCulled = false; world.add(m);
+    // 먼 도시는 옥상 바닥·난간에 거의 가려져요. 바닥(renderOrder 1)보다 나중에 그리면 가려진 곳은 색칠을 건너뜀 (하늘은 맨 끝 10)
+    m.userData.keep = true; m.frustumCulled = false; m.renderOrder = FAR_ORDER; world.add(m);
   });
   // 옥상: 어두운 회색 판 + (가까운 낮은 빌딩) 실외기·옥상 정원·헬기장
   const rc = ['#4f4b55', '#5a5660', '#45434b', '#615b5f'];
@@ -767,7 +771,7 @@ function city(world, map, dyn) {
     }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     const m = new THREE.Mesh(geo, mat('ridge', () => new THREE.MeshBasicMaterial({ color: '#7a5f86', side: THREE.DoubleSide })));
-    m.userData.keep = true; m.frustumCulled = false; world.add(m);
+    m.userData.keep = true; m.frustumCulled = false; m.renderOrder = FAR_ORDER; world.add(m);
   }
   // 아래 거리: 어두운 땅 + 주황 가로등 줄 (가벼운 그래픽이면 뺌)
   if (!LITE) {
@@ -782,7 +786,7 @@ function city(world, map, dyn) {
     });
     t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
     const st = mesh(new THREE.PlaneGeometry(520, 520), new THREE.MeshBasicMaterial({ map: t }), 0, BOT + 0.5, 0);
-    st.rotation.x = -Math.PI / 2; st.userData.keep = true; world.add(st);
+    st.rotation.x = -Math.PI / 2; st.userData.keep = true; st.renderOrder = FAR_ORDER; world.add(st);
   }
   // 항공 장애등 (빨간 점, 깜빡임)
   if (lights.length) {

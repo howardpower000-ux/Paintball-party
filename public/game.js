@@ -2,7 +2,7 @@
 // 이동, 시점, 발사(무한 탄창), RPG, 보호막·투명 아이템, 체력, 부활 — 개인전 / 팀전 공통
 import * as THREE from './vendor/three.module.min.js';
 import { makeSkinGun } from './gunskins.js';
-import { makeCharacter } from './avatar.js';
+import { makeCharacter, makeShadows } from './avatar.js';
 import * as Deco from './mapdeco.js'; // 꾸민 맵(벚꽃 정원)의 그림
 import * as Roof from './roofdeco.js'; // 꾸민 맵(루프탑 라운지)의 그림
 
@@ -13,10 +13,13 @@ const PITCH_MAX = 1.25;
 const STICK_R = 52;         // 조이스틱 최대 반경 (px)
 const SEND_MS = 33;           // 내 위치를 서버에 알리는 가장 짧은 간격 (초당 30회). 폰이 많으면 서버가 더 긴 간격을 알려 줌(net)
 const sendMs = () => { const s = api && api.snap(); return Math.max(SEND_MS, Math.min(100, (s && Number(s.net)) || SEND_MS)); };
-// 화면 선명도 자동 조절: 그리는 점의 개수를 제한하고, 버벅이면 더 낮춤
+// 화면 선명도 자동 조절: 그리는 점의 개수를 제한하고, 초당 60장을 못 지키면 더 낮춤. 여유가 생기면 다시 올려 봄 (tuneQuality)
 const MAX_PIXELS = 1.4e6;     // 한 번에 그리는 점 개수 상한 (폰 가로 화면 정도)
-const SLOW_FRAME_MS = 22;     // 평균이 이보다 길면 (약 45fps 미만) 선명도를 낮춤
-const FAST_FRAME_MS = 15;     // 평균이 이보다 짧으면 (약 66fps 이상) 다시 올림
+const Q_SLOW_MS = 19.4;       // 최근 1초의 평균 간격이 이보다 길면(약 52fps 미만) '느림' → 2초 이어지면 선명도를 낮춤
+const Q_OK_MS = 17.6;         // 이보다 짧으면(약 57fps 이상) '여유 있음' → 한동안 이어지면 한 칸 올려 봄
+const Q_DOWN = 0.12, Q_UP = 0.1; // 한 번에 낮추는 폭(많이 느리면 두 배) · 올려 보는 폭
+const Q_UP_WAIT = 6, Q_UP_WAIT_MAX = 96; // 올려 보기 전에 여유가 이어져야 하는 시간(초). 올렸다가 느려져서 되돌릴 때마다 두 배로 길어짐
+const Q_HOLD = 120, Q_HOLD_MAX = 600;    // 낮춰도 소용없던 폰(계산이 느리거나 절전 모드)은 이 시간(초) 동안 다시 낮추지 않음. 되풀이되면 두 배씩
 const FIRE_CD = 0.192;      // 연사 간격 (초) — 초당 약 5.2발
 const RESPAWN_SEC = 5;
 const BALL_SPEED = 165;     // 기본 총 탄환 속도 (m/s) — 실제로 날아가서 맞음
@@ -51,6 +54,10 @@ const CORR_SEC = 0.09;   // 이어 그린 자리와 실제 자리가 다를 때 
 const TAP_BUFFER_MS = 220;  // 쿨다운 중에 누른 발사를 이만큼 기억해 뒀다가, 쿨다운이 끝나자마자 쏨
 const QUALITY_MIN = 0.3;    // 화면 선명도 자동 조절의 최저값 (느린 기기는 더 흐리게 해서라도 속도를 지킴)
 const GUN_X = 0.27, GUN_Y = -0.2, GUN_Z = -0.48; // 손에 든 총 위치 (화면 오른쪽 아래)
+// 다른 캐릭터가 이 거리(m)보다 멀면 면이 적은 모양으로 그림 (부품은 그대로, 둥근 면만 덜 촘촘 → 그 거리에서는 차이가 1픽셀도 안 됨).
+// 다시 원래 모양으로 돌아오는 거리는 조금 더 가깝게(왔다 갔다 하지 않게). 조준경으로 당겨 보면 그만큼 가까운 것으로 침
+const LOD_FAR = 16, LOD_NEAR = 13;
+const ITEM_MAX = 48;        // 한 화면에 그리는 같은 종류 아이템 최대 개수 (가까운 것만 그리므로 넉넉함)
 
 const FONT = 'ui-rounded, "SF Pro Rounded", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif';
 const CSS = `
@@ -282,7 +289,9 @@ const splats = [];         // 벽과 바닥에 남은 물감
 const splatMats = new Map();
 let ballGeo = null, splatGeo = null;
 let launcher = null;          // 내가 RPG를 들었을 때 화면에 보이는 발사기
-const itemMeshes = new Map();   // 아이템 id -> 3D 모델 (보호막 / 투명)
+const items = new Map();        // 아이템 id -> { kind(서버 번호), k(그릴 모양 번호), x, y, z }
+let itemLayer = null;           // 아이템 그림 (종류마다 한 번에 그림)
+let shadows = null;             // 다른 캐릭터 발밑 그림자 (모두 한 번에 그림)
 let ff = false;               // 팀킬 설정
 let lite = false, worldLite = null; // 가벼운 그래픽(서버 설정 lite): 캐릭터를 단순한 모양으로, 꾸민 맵 장식을 줄임. worldLite = 지금 맵을 만들 때의 값
 let rpgItem = null;           // 바닥에 놓인 RPG 3D 모델
@@ -434,19 +443,22 @@ function initRenderer() {
   scene.add(sun);
 
   setGunSkin('default', '#ffffff');
-  launcher = makeLauncher();
+  launcher = baked(makeLauncher());
   launcher.scale.setScalar(0.62);
   launcher.position.set(0.27, -0.21, -0.42);
   launcher.visible = false;
   camera.add(launcher);
-  mgGun = makeMg();
+  mgGun = baked(makeMg());
   mgGun.scale.setScalar(0.6);
   mgGun.visible = false;
   camera.add(mgGun);
-  pistolGun = makePistol();
+  pistolGun = baked(makePistol());
   pistolGun.scale.setScalar(0.75);
   pistolGun.visible = false;
   camera.add(pistolGun);
+  shadows = makeShadows(16);
+  scene.add(shadows.mesh);
+  itemLayer = buildItemLayer();
 
   ballGeo = new THREE.SphereGeometry(0.07, 8, 6);
   // 울퉁불퉁한 물감 자국 모양
@@ -554,7 +566,12 @@ function groundPiece(x0, x1) {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, map.d), new THREE.MeshLambertMaterial({ map: t, alphaTest: 0.5 }));
+  // 뚫린 곳(얼음 구멍 · 연못 · 꾸민 맵의 다리 자리)이 있는 맵만 투명한 점을 버림. 다른 맵 바닥은 꽉 찬 그림이라 그 검사가 필요 없음
+  // (폰 그래픽 칩은 '버릴 수도 있는 면'은 가려진 곳을 미리 걸러 내지 못해서 더 느리게 그림)
+  const cut = (map.holes && map.holes.length) || (map.pools && map.pools.length) || (THEMES[th] && THEMES[th].deco);
+  const gm = new THREE.MeshLambertMaterial(cut ? { map: t, alphaTest: 0.5 } : { map: t });
+  gm.userData.last = true; // 바닥은 화면의 절반을 덮지만 상자 · 벽 · 사람에 많이 가려짐 → 맨 나중에 그려서 가려진 곳은 색을 계산하지 않게 (mergeStatic)
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, map.d), gm);
   m.rotation.x = -Math.PI / 2;
   m.position.set((x0 + x1) / 2, 0, 0);
   world.add(m);
@@ -574,7 +591,7 @@ function clearWorld() {
   scene.add(world);
   solids = [];
   splats.length = 0; balls.length = 0; booms.length = 0; tracers.length = 0; shots.length = 0;
-  itemMeshes.clear(); rpgItem = null; rpgHolder = null;
+  items.clear(); rpgItem = null; rpgHolder = null;
   siteMesh = null; siteGroup = null; siteShown = null;
 }
 
@@ -741,6 +758,7 @@ function buildWorld() {
   mergeStatic(world);
   world.add(splatIM = makeSplatLayer());
   buildBoxGrid();
+  buildBushGrid();
   camera.far = map.br ? TH.fog[1] + 5 : 260; camera.updateProjectionMatrix();
 }
 
@@ -804,6 +822,15 @@ function mergeStatic(rootObj) {
   };
   visit(rootObj);
   for (const o of olds) { o.parent.remove(o); o.geometry.dispose(); }
+  // 조각을 다 내준 빈 묶음(나무 · 정자 · 꽃 한 송이마다 하나씩)은 치움. 남겨 두면 폰이 매 화면마다 그 자리를 다시 계산함
+  const prune = (node) => {
+    for (const ch of node.children.slice()) {
+      if (ch.userData.keep) continue;
+      prune(ch);
+      if (!ch.children.length && !ch.isMesh && !ch.isLine && !ch.isPoints && !ch.isSprite && !ch.isLight) node.remove(ch);
+    }
+  };
+  prune(rootObj);
   for (const bk of buckets.values()) {
     const pos = new Float32Array(bk.n * 3), nor = new Float32Array(bk.n * 3), uv = new Float32Array(bk.n * 2), col = bk.vc ? new Float32Array(bk.n * 3) : null;
     let off = 0;
@@ -822,6 +849,9 @@ function mergeStatic(rootObj) {
     if (col) geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.computeBoundingSphere();
     const mesh = new THREE.Mesh(geo, bk.mt);
+    mesh.matrixAutoUpdate = false; // 움직이지 않음 → 매 화면 자리 계산을 건너뜀
+    if (bk.mt.userData.last) mesh.renderOrder = 1; // 바닥은 다른 것 다음에
+    if (TILE < 1e5) mesh.userData.tile = true; // 큰 맵의 조각 (멀리 있는 조각은 보일 때 올림. warmUp 참고)
     rootObj.add(mesh);
     if (TILE < 1e5) chunks.push({ mesh, c: geo.boundingSphere.center.clone(), r: geo.boundingSphere.radius });
   }
@@ -944,8 +974,25 @@ function updateBridges(dt) {
   if (secs > 3) lastBeep = -1;
 }
 
+// 부시 안인지. 매 화면 나와 다른 사람 모두에 대해 물어보므로, 부시가 많은 맵(배틀로얄 300여 개)은 8m 칸으로 나눠 둔 표에서 근처 것만 봄
+let bushGrid = null;
+const BUSH_CELL = 8;
+function buildBushGrid() {
+  bushGrid = null;
+  if (map.bushes.length < 24) return;
+  bushGrid = new Map();
+  for (const b of map.bushes) {
+    const r = b.r * 0.8;
+    for (let i = Math.floor((b.x - r) / BUSH_CELL); i <= Math.floor((b.x + r) / BUSH_CELL); i++) for (let j = Math.floor((b.z - r) / BUSH_CELL); j <= Math.floor((b.z + r) / BUSH_CELL); j++) {
+      const key = i * 4096 + j, list = bushGrid.get(key);
+      if (list) list.push(b); else bushGrid.set(key, [b]);
+    }
+  }
+}
 function inBush(x, z) {
-  for (const b of map.bushes) if (Math.hypot(x - b.x, z - b.z) < b.r * 0.8) return true;
+  const list = bushGrid ? bushGrid.get(Math.floor(x / BUSH_CELL) * 4096 + Math.floor(z / BUSH_CELL)) : map.bushes;
+  if (!list) return false;
+  for (const b of list) { const dx = x - b.x, dz = z - b.z, r = b.r * 0.8; if (dx * dx + dz * dz < r * r) return true; }
   return false;
 }
 
@@ -1026,11 +1073,11 @@ function makeBandage() {
   g.add(roll, c1, c3);
   return g;
 }
-// 보호막: 파란 방패, 투명: 보라색 유령 물약
+// 보호막: 파란 방패, 투명: 보라색 유령 물약 (빙글빙글 도는 모형만. 바닥 고리는 buildItemLayer가 모든 아이템 것을 한 번에 그림)
+const ITEM_COLOR = { shield: '#46a0ff', mg: '#ff8a2e', mgun: '#ff8a2e', rifle: '#4fe0c8', sniper: '#9be7ff', rpgun: '#ffc21a', band: '#ff6a6a' };
 function makeItem(kind) {
-  const g = new THREE.Group();
   const spin = new THREE.Group();
-  const color = { shield: '#46a0ff', mg: '#ff8a2e', mgun: '#ff8a2e', rifle: '#4fe0c8', sniper: '#9be7ff', rpgun: '#ffc21a', band: '#ff6a6a' }[kind] || '#a878ff';
+  const color = ITEM_COLOR[kind] || '#a878ff';
   const extra = { rifle: makeRifleItem, sniper: makeSniperItem, rpgun: makeLauncher, band: makeBandage }[kind];
   if (extra) {
     const g2 = extra();
@@ -1063,21 +1110,120 @@ function makeItem(kind) {
     e1.position.set(-0.07, 0.03, 0.22); e2.position.set(0.07, 0.03, 0.22);
     spin.add(body, neck, top, e1, e2);
   }
-  const ring = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.6, 28), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.6, side: THREE.DoubleSide }));
-  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03;
-  g.add(spin, ring);
-  g.userData.spin = spin;
-  return g;
+  return spin;
 }
 
+// ---------- 모형 합치기 ----------
+// 여러 조각(조각마다 재질이 다름)으로 만든 작은 모형을 모양 하나로 합쳐서 한 번에 그림. 조각마다 달랐던 색은 꼭짓점 색으로,
+// 스스로 빛나는 색(emissive)과 빛을 안 받는 조각(MeshBasicMaterial)은 꼭짓점의 '빛나는 색'(aGlow)으로 적어 둠 → 보이는 모습은 그대로.
+// pick(재질)을 주면 그 조각만 (예: 투명한 조각만 따로)
+const BLACK = new THREE.Color(0, 0, 0);
+function bake(obj, pick) {
+  obj.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(obj.matrixWorld).invert(), rel = new THREE.Matrix4();
+  const pos = [], nor = [], col = [], glow = [];
+  obj.traverse((o) => {
+    if (!o.isMesh || (pick && !pick(o.material))) return;
+    const mt = o.material, g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+    g.applyMatrix4(rel.multiplyMatrices(inv, o.matrixWorld));
+    const c = mt.isMeshBasicMaterial ? BLACK : mt.color, e = mt.isMeshBasicMaterial ? mt.color : mt.emissive || BLACK;
+    const P = g.attributes.position.array, N = g.attributes.normal.array;
+    for (let i = 0; i < P.length; i += 3) { pos.push(P[i], P[i + 1], P[i + 2]); nor.push(N[i], N[i + 1], N[i + 2]); col.push(c.r, c.g, c.b); glow.push(e.r, e.g, e.b); }
+    g.dispose();
+  });
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  out.setAttribute('aGlow', new THREE.Float32BufferAttribute(glow, 3));
+  out.computeBoundingSphere();
+  out.userData.shared = true; // 여럿이 같이 쓰는 모양 → 하나가 사라져도 지우지 않음
+  return out;
+}
+// 합친 모형이 쓰는 재질 (모두 같이 씀). opacity가 1보다 작으면 반투명 (물약 유리)
+// (여러 개를 한 번에 그리는 것(inst)과 하나씩 그리는 것은 재질을 따로 둠: 한 재질을 두 가지로 같이 쓰면 three가 매 화면마다 셰이더를 다시 고르느라 시간을 씀)
+const bakeMats = {};
+function bakeMat(opacity = 1, inst = false) {
+  const key = opacity + (inst ? 'i' : '');
+  let m = bakeMats[key];
+  if (!m) {
+    m = bakeMats[key] = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: opacity < 1, opacity });
+    m.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aGlow;\nvarying vec3 vGlow;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = aGlow;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vGlow;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance = vGlow;');
+    };
+    m.customProgramCacheKey = () => 'pp-bake-1';
+    m.userData.shared = true;
+  }
+  return m;
+}
+const baked = (obj) => new THREE.Mesh(bake(obj), bakeMat());
+
+// ---------- 아이템 그리기 ----------
+// 같은 종류 아이템은 몇 개가 깔려 있든 한 번에 그림 (InstancedMesh), 바닥 고리는 모든 종류를 합쳐 한 번.
+// 예전에는 아이템 하나가 조각 4~7개 + 고리였고 조각마다 따로 그렸음. 배틀로얄처럼 100개 가까이 깔리면
+// 안 보이는 것까지 폰이 매 화면마다 수백 조각의 자리를 다시 계산했음. 이제 아이템은 자리(x, y, z)만 기억함.
+function buildItemLayer() {
+  const inst = (geo, mt, max) => {
+    const m = new THREE.InstancedMesh(geo, mt, max);
+    m.count = 0; m.visible = false; m.frustumCulled = false;
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    scene.add(m);
+    return m;
+  };
+  const kinds = ITEM_KINDS.map((kind) => {
+    const src = makeItem(kind), meshes = [];
+    const solid = bake(src, (mt) => !mt.transparent), clear = bake(src, (mt) => mt.transparent);
+    if (solid.attributes.position.count) meshes.push(inst(solid, bakeMat(1, true), ITEM_MAX));
+    if (clear.attributes.position.count) meshes.push(inst(clear, bakeMat(0.8, true), ITEM_MAX));
+    return { meshes, color: new THREE.Color(ITEM_COLOR[kind] || '#a878ff'), n: 0 };
+  });
+  // (양면 + 반투명이면 three가 뒷면 · 앞면을 따로 두 번 그리고 그때마다 셰이더를 다시 고름. 납작한 고리는 한 번에 그려도 똑같아서 forceSinglePass)
+  const ringMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.6, side: THREE.DoubleSide, forceSinglePass: true });
+  const ring = inst(new THREE.RingGeometry(0.45, 0.6, 28).rotateX(-Math.PI / 2), ringMat, ITEM_MAX * 3);
+  ring.renderOrder = -0.5; // 바닥에 붙은 고리는 다른 반투명한 것들보다 먼저 그림 (발밑 그림자 다음)
+  ring.setColorAt(0, kinds[0].color); ring.instanceColor.setUsage(THREE.DynamicDrawUsage);
+  return { kinds, ring };
+}
+const _iq = new THREE.Quaternion(), _ip = new THREE.Vector3(), _im = new THREE.Matrix4(), ONE = new THREE.Vector3(1, 1, 1), Y_AXIS = new THREE.Vector3(0, 1, 0);
+// 매 화면: 가까운 아이템만 골라 자리를 적음 (빙글빙글 돌면서 둥실둥실). 먼 것은 그리지 않음
+function drawItems(tt) {
+  const L = itemLayer, far2 = brMode ? 1225 : 3600, cam = camera.position;
+  for (const k of L.kinds) k.n = 0;
+  let rn = 0;
+  if (items.size) {
+    const bob = 0.55 + Math.sin(tt * 3) * 0.08, rmax = L.ring.instanceMatrix.count;
+    _iq.setFromAxisAngle(Y_AXIS, tt * 2);
+    for (const it of items.values()) {
+      const dx = it.x - cam.x, dy = it.y - cam.y, dz = it.z - cam.z;
+      if (dx * dx + dy * dy + dz * dz > far2) continue;
+      const k = L.kinds[it.k];
+      if (k.n < ITEM_MAX) { _im.compose(_ip.set(it.x, it.y + bob, it.z), _iq, ONE); for (const m of k.meshes) m.setMatrixAt(k.n, _im); k.n++; }
+      if (rn < rmax) { L.ring.setMatrixAt(rn, _im.makeTranslation(it.x, it.y + 0.03, it.z)); L.ring.setColorAt(rn, k.color); rn++; }
+    }
+  }
+  for (const k of L.kinds) for (const m of k.meshes) {
+    if (!k.n && !m.count) continue;
+    m.count = k.n; m.visible = k.n > 0;
+    if (k.n) { m.instanceMatrix.clearUpdateRanges(); m.instanceMatrix.addUpdateRange(0, k.n * 16); m.instanceMatrix.needsUpdate = true; }
+  }
+  if (rn || L.ring.count) {
+    L.ring.count = rn; L.ring.visible = rn > 0;
+    if (rn) {
+      L.ring.instanceMatrix.clearUpdateRanges(); L.ring.instanceMatrix.addUpdateRange(0, rn * 16); L.ring.instanceMatrix.needsUpdate = true;
+      L.ring.instanceColor.clearUpdateRanges(); L.ring.instanceColor.addUpdateRange(0, rn * 3); L.ring.instanceColor.needsUpdate = true;
+    }
+  }
+}
+
+// 바닥에 놓인 큰 RPG (개인전 · 팀전 가운데에 나오는 것): 발사기 모형 한 덩어리 + 고리
 function makeRpgItem() {
   const g = new THREE.Group();
   const spin = new THREE.Group();
-  const l = makeLauncher();
-  l.scale.setScalar(2.4);
-  l.rotation.z = 0.35;
-  spin.add(l);
-  const ring = new THREE.Mesh(new THREE.RingGeometry(0.8, 1.05, 32), new THREE.MeshBasicMaterial({ color: '#ffc21a', transparent: true, opacity: 0.75, side: THREE.DoubleSide }));
+  const geo = fxGeo('rpgItem', () => { const src = new THREE.Group(), l = makeLauncher(); l.scale.setScalar(2.4); l.rotation.z = 0.35; src.add(l); return bake(src); });
+  spin.add(new THREE.Mesh(geo, bakeMat()));
+  if (!FX.rpgRingMat) { FX.rpgRingMat = new THREE.MeshBasicMaterial({ color: '#ffc21a', transparent: true, opacity: 0.75, side: THREE.DoubleSide, forceSinglePass: true }); FX.rpgRingMat.userData.shared = true; }
+  const ring = new THREE.Mesh(fxGeo('rpgRing', () => new THREE.RingGeometry(0.8, 1.05, 32)), FX.rpgRingMat);
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03;
   g.add(spin, ring);
   g.userData.spin = spin;
@@ -1221,7 +1367,7 @@ function makeFlag(team) {
   g.add(pole, cloth, knob);
   const mk = flagMarker(team); g.add(mk);
   // 기지 표시: 바닥의 팀 색 고리
-  const ring = new THREE.Mesh(new THREE.RingGeometry(1.15, 1.5, 40), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.75, side: THREE.DoubleSide }));
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.15, 1.5, 40), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.75, side: THREE.DoubleSide, forceSinglePass: true }));
   ring.rotation.x = -Math.PI / 2;
   const pad = new THREE.Mesh(new THREE.CircleGeometry(1.15, 40), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.18 }));
   pad.rotation.x = -Math.PI / 2;
@@ -1293,32 +1439,36 @@ function onFlagMsg(m) {
   else if (m.ev === 'sudden') { feed('연장전! 다음 득점이나 킬로 승부', false); SFX.play('alarm'); }
 }
 
+// 보호막(파랑) · 부활 직후 무적(흰색)일 때 캐릭터를 감싸는 막: 모양 하나 · 재질 둘을 모두가 같이 씀
+let BUBBLE = null;
+function bubbleParts() {
+  if (!BUBBLE) {
+    const mk = (color, opacity) => { const m = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }); m.userData.shared = true; return m; };
+    const geo = new THREE.SphereGeometry(1, 20, 14); geo.userData.shared = true;
+    BUBBLE = { geo, shield: mk('#46a0ff', 0.18), safe: mk('#ffffff', 0.32) };
+  }
+  return BUBBLE;
+}
 // 다른 플레이어: 캐릭터 모양은 avatar.js (옷 = 플레이어 색 · 팀전은 팀 색, 머리 모양 · 머리색 · 피부색은 이름으로. 가벼운 그래픽이면 단순한 모양)
+// 몸 · 팔 · 다리 · 든 총 · RPG까지 한 번에 그림 (자세는 매 화면 av.animate가 정함), 발밑 그림자는 shadows가 모두의 것을 한 번에
 function makeAvatar(info) {
   const color = dispColor(info);
   const av = makeCharacter(info, color, { lite });
   const g = av.group;
-  const arm = av.arm; // 총 든 두 팔 — 위아래 시점에 따라 어깨를 축으로 기울어짐
-  const g2 = makeGun(color);
-  g2.position.set(...av.gunAt);
-  arm.add(g2);
-  const tube = makeLauncher();
-  tube.position.set(...av.tubeAt);
-  tube.visible = false;
-  arm.add(tube);
   const label = nameSprite(info.name);
   label.position.y = 2.15;
-  const bubble = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), new THREE.MeshBasicMaterial({ color: '#46a0ff', transparent: true, opacity: 0.18, depthWrite: false }));
+  const B = bubbleParts();
+  const bubble = new THREE.Mesh(B.geo, B.shield);
   bubble.scale.set(0.75, 1.05, 0.75); bubble.position.y = 0.95; bubble.visible = false;
   g.add(label, bubble);
   scene.add(g);
-  return { group: g, av, arm, gun: g2, tube, mat: av.mat, label, bubble, shield: 0, invis: false, id: info.id, name: info.name, color, team: info.team, bot: !!info.bot, hp: 100, flash: 0,
-    x: 0, z: 0, yaw: 0, pitch: 0, buf: [], peaks: [], want: 60, interp: 0, cx: 0, cz: 0, cy: 0, cyaw: 0, cpitch: 0, safe: false, mv: 0 };
+  return { group: g, av, mat: av.mat, label, bubble, shield: 0, invis: false, id: info.id, name: info.name, color, team: info.team, bot: !!info.bot, hp: 100, flash: 0,
+    x: 0, z: 0, yaw: 0, pitch: 0, buf: [], peaks: [], want: 60, interp: 0, cx: 0, cz: 0, cy: 0, cyaw: 0, cpitch: 0, safe: false, mv: 0, far: false };
 }
 
 function disposeGroup(g) {
   g.traverse((o) => {
-    if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose();
+    if (o.geometry && !o.isSprite && !o.geometry.userData.shared) o.geometry.dispose(); // (이름표 Sprite의 모양은 three가 모두 같이 쓰는 것)
     if (o.material) for (const mt of [].concat(o.material)) if (!mt.userData.shared) { if (mt.map) mt.map.dispose(); mt.dispose(); }
   });
   scene.remove(g);
@@ -1342,7 +1492,6 @@ function layout() {
   root.classList.toggle('short', !PC && gh - safe.t - safe.b < 370);
   if (renderer) {
     applyQuality();
-    renderer.setSize(gw, gh, false);
     camera.aspect = gw / gh;
     camera.updateProjectionMatrix();
   }
@@ -1359,8 +1508,12 @@ function measureSafe() {
 }
 function restStick() { placeStick(96 + safe.l, gh - 96 - safe.b, 0, 0); }
 
-// 화면 크기에 맞는 최대 배율 × 자동 조절 값(quality, 0.5~1)
-let quality = 1, frameAvg = 16, qualityAt = 0, fpsShown = 0, frames = 0, fpsAt = 0, pingMs = null;
+// 화면 크기에 맞는 최대 배율 × 자동 조절 값(quality, 0.3~1)
+let quality = 1, fpsShown = 0, frames = 0, fpsAt = 0, pingMs = null;
+let bufW = 0, bufH = 0; // 지금 그리는 판의 크기 (게임 화면 px)
+// 자동 조절 상태. n·sum: 재는 중인 1초, skip: 이때까지는 재지 않음, slow·ok: 느림 / 여유가 이어진 횟수(초), wait: 올려 보기까지 기다릴 초,
+// probe: 올려 보는 중(back = 되돌아갈 값), from: 낮추기 시작했을 때의 값과 속도, hold: 이때까지는 낮추지 않음
+const qt = { n: 0, sum: 0, skip: 0, slow: 0, ok: 0, wait: Q_UP_WAIT, probe: null, from: null, hold: 0, holdSec: Q_HOLD };
 let pingBuf = [], pingTimer = 0, gapMax = 0; // 통신 지연 표본(최근 4개), 지연 재는 타이머, 최근 1초에서 화면이 가장 길게 멈춘 시간
 // 와이파이 끊김: 서버 소식이 '가장 빨리 올 때'보다 얼마나 늦게 왔는지의 최근 최댓값 (평균 지연이 짧아도 가끔 크게 늦으면 여기 잡힘)
 let lateMax = 0, spikePrev = 0, spikeNow = 0, netBadRun = 0, netTold = false, netSentAt = 0;
@@ -1368,13 +1521,44 @@ function applyQuality() {
   const dpr = window.devicePixelRatio || 1;
   const cap = Math.sqrt(MAX_PIXELS / Math.max(1, gw * gh));
   const ratio = Math.max(0.35, Math.min(dpr, 2, cap) * quality);
-  if (Math.abs(renderer.getPixelRatio() - ratio) > 0.01) { renderer.setPixelRatio(ratio); renderer.setSize(gw, gh, false); }
+  if (bufW === gw && bufH === gh && Math.abs(renderer.getPixelRatio() - ratio) <= 0.01) return;
+  bufW = gw; bufH = gh;
+  renderer.setDrawingBufferSize(gw, gh, ratio); // 크기와 배율을 한 번에 바꿈 (예전엔 따로 바꿔서 그리는 판을 두 번 다시 만들었음)
 }
+// 매 화면 불림. 최근 약 1초의 평균 간격으로 판단함.
+// 예전 방식의 문제: '평균 15ms보다 빠르면 올림'이었는데 60Hz 폰은 아무리 여유가 있어도 16.7ms라서 한번 내려간 선명도가 다시는 안 올라갔고,
+// 시작할 때나 맵을 만들 때 한두 장 멈춘 것만으로도 내려갔음(판을 거듭할수록 흐려짐). 절전 모드처럼 화면이 초당 30장에 묶인 폰은 얻는 것 없이 바닥까지 흐려졌음.
 function tuneQuality(frameMs, t) {
-  frameAvg += (Math.min(frameMs, 100) - frameAvg) * 0.05;
-  if (t - qualityAt < 1500) return; // 너무 자주 바꾸지 않게
-  if (frameAvg > SLOW_FRAME_MS && quality > QUALITY_MIN) { quality = Math.max(QUALITY_MIN, quality - 0.15); qualityAt = t; applyQuality(); }
-  else if (frameAvg < FAST_FRAME_MS && quality < 1 && t - qualityAt > 5000) { quality = Math.min(1, quality + 0.1); qualityAt = t; applyQuality(); }
+  // 한 장이 크게 멈춘 것(맵 만들기 · 다른 앱에 갔다 옴)은 선명도와 상관없으니 세지 않고, 그 직후 잠깐도 건너뜀
+  if (frameMs > 250) { qt.n = 0; qt.sum = 0; qt.skip = t + 500; return; }
+  if (t < qt.skip) return;
+  qt.n++; qt.sum += frameMs;
+  if (qt.sum < 1000) return;
+  const ms = qt.sum / qt.n; qt.n = 0; qt.sum = 0;
+  const slow = ms > Q_SLOW_MS, ok = ms < Q_OK_MS;
+  const set = (q) => { quality = q; applyQuality(); qt.skip = t + 400; qt.slow = 0; qt.ok = 0; }; // 바꾼 직후 잠깐은 재지 않음
+  if (qt.probe) { // 한 칸 올려 보는 중: 3초 안에 느려지면 이 폰은 못 버티는 것 → 되돌리고 다음엔 더 오래 기다렸다가 해 봄
+    if (slow) { const back = qt.probe.back; qt.probe = null; qt.wait = Math.min(Q_UP_WAIT_MAX, qt.wait * 2); set(back); }
+    else if (--qt.probe.left <= 0) { qt.probe = null; qt.wait = Q_UP_WAIT; }
+    return;
+  }
+  if (slow) {
+    qt.ok = 0;
+    if (++qt.slow < 2 || t < qt.hold) return;
+    if (quality > QUALITY_MIN) {
+      if (!qt.from) qt.from = { q: quality, ms }; // 낮추기 시작한 자리 (나중에 효과가 있었는지 견줌)
+      set(Math.max(QUALITY_MIN, quality - (ms > 25 ? Q_DOWN * 2 : Q_DOWN))); // 초당 40장도 안 되면 두 칸씩
+    } else if (qt.from) {
+      // 바닥까지 낮췄는데도 빨라지지 않았으면 선명도 탓이 아님 (폰 계산이 느리거나, 절전 모드로 화면이 초당 30장에 묶인 것)
+      // → 흐리기만 하고 얻는 게 없으니 처음 선명도로 되돌리고 한동안 그대로 둠
+      const from = qt.from; qt.from = null;
+      if (ms > from.ms * 0.92) { qt.hold = t + qt.holdSec * 1000; qt.holdSec = Math.min(Q_HOLD_MAX, qt.holdSec * 2); set(from.q); }
+    }
+    return;
+  }
+  qt.slow = 0; qt.from = null;
+  if (!ok) { qt.ok = 0; return; }
+  if (++qt.ok >= qt.wait && quality < 1) { qt.probe = { back: quality, left: 3 }; set(Math.min(1, quality + Q_UP)); }
 }
 
 function toGame(e) {
@@ -1865,23 +2049,31 @@ function makeSplatLayer() {
   const im = new THREE.InstancedMesh(splatGeo, mat, MAX_SPLATS);
   im.count = 0; im.frustumCulled = false;
   im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  im.setColorAt(0, _sc.set('#ffffff'));
+  im.setColorAt(0, _sc.set('#ffffff')); im.instanceColor.setUsage(THREE.DynamicDrawUsage);
   im.userData.keep = true;
+  splatsDirty = true;
   return im;
 }
+// 자국이 새로 생기거나 사라졌을 때(splatsDirty), 가장 오래된 자국이 줄어드는 중일 때만 다시 적어서 올림 (예전엔 자국이 없어도 매 화면 올렸음)
+let splatsDirty = true;
 function drawSplats() {
   if (!splatIM) return;
-  for (let i = 0; i < splats.length; i++) {
+  const n = splats.length;
+  if (!splatsDirty && !(n && splats[0].life < 0.4)) return; // (오래된 것이 앞에 있음)
+  splatsDirty = false;
+  let colors = false;
+  for (let i = 0; i < n; i++) {
     const s = splats[i];
     const k = s.life < 0.4 ? s.life / 0.4 : 1;
     _ss.setScalar(s.size * k);
     _sm.compose(s.pos, s.quat, _ss);
     splatIM.setMatrixAt(i, _sm);
-    if (s.dirty) { splatIM.setColorAt(i, s.color); s.dirty = false; }
+    if (s.dirty) { splatIM.setColorAt(i, s.color); s.dirty = false; colors = true; }
   }
-  splatIM.count = splats.length;
-  splatIM.instanceMatrix.needsUpdate = true;
-  if (splatIM.instanceColor) splatIM.instanceColor.needsUpdate = true;
+  splatIM.count = n;
+  if (!n) return;
+  splatIM.instanceMatrix.clearUpdateRanges(); splatIM.instanceMatrix.addUpdateRange(0, n * 16); splatIM.instanceMatrix.needsUpdate = true;
+  if (colors) { splatIM.instanceColor.clearUpdateRanges(); splatIM.instanceColor.addUpdateRange(0, n * 3); splatIM.instanceColor.needsUpdate = true; }
 }
 function addSplat(pos, n, color, big) {
   _sn.set(n[0], n[1], n[2]);
@@ -1890,8 +2082,8 @@ function addSplat(pos, n, color, big) {
   const s = { pos: new THREE.Vector3(pos[0] + n[0] * 0.012, pos[1] + n[1] * 0.012, pos[2] + n[2] * 0.012), quat,
     size: (0.2 + Math.random() * 0.16) * (big || 1), life: SPLAT_SEC, color: new THREE.Color(color), dirty: true };
   splats.push(s);
-  if (splats.length > MAX_SPLATS) splats.shift();
-  for (const q of splats) q.dirty = true; // 자리가 당겨졌으니 색을 다시 씀
+  splatsDirty = true;
+  if (splats.length > MAX_SPLATS) { splats.shift(); for (const q of splats) q.dirty = true; } // 자리가 당겨졌으니 색을 다시 씀
 }
 function spawnBall(from, to, color, normal, pid, speed, size) {
   const mesh = new THREE.Mesh(ballGeo, splatMat(color));
@@ -1924,16 +2116,19 @@ function updateTracers(dt) {
 // 로켓·폭발 모양은 한 번만 만들어 돌려 씀
 const FX = {};
 function fxGeo(name, make) { let g = FX[name]; if (!g) { g = FX[name] = make(); g.userData.shared = true; } return g; }
+// 로켓: 몸통 + 쏜 사람 색 탄두 + 불꽃을 한 덩어리로 (색마다 모양을 한 번만 만들어 둠. 예전엔 로켓마다 조각 셋 · 재질 셋을 새로 만들었음)
 function rocketMesh(color) {
-  const mesh = new THREE.Group();
-  const body = new THREE.Mesh(fxGeo('rbody', () => new THREE.CylinderGeometry(0.06, 0.06, 0.5, 10)), new THREE.MeshLambertMaterial({ color: '#5d6b3a' }));
-  body.rotation.x = Math.PI / 2;
-  const tip = new THREE.Mesh(fxGeo('rtip', () => new THREE.ConeGeometry(0.08, 0.22, 10)), new THREE.MeshLambertMaterial({ color: color }));
-  tip.rotation.x = -Math.PI / 2; tip.position.z = -0.35;
-  const flame = new THREE.Mesh(fxGeo('rflame', () => new THREE.SphereGeometry(0.1, 8, 6)), new THREE.MeshBasicMaterial({ color: '#ffb02e' }));
-  flame.position.z = 0.3;
-  mesh.add(body, tip, flame);
-  return mesh;
+  return new THREE.Mesh(fxGeo('rocket' + color, () => {
+    const src = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.5, 10), new THREE.MeshLambertMaterial({ color: '#5d6b3a' }));
+    body.rotation.x = Math.PI / 2;
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.22, 10), new THREE.MeshLambertMaterial({ color: color }));
+    tip.rotation.x = -Math.PI / 2; tip.position.z = -0.35;
+    const flame = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), new THREE.MeshBasicMaterial({ color: '#ffb02e' }));
+    flame.position.z = 0.3;
+    src.add(body, tip, flame);
+    return bake(src);
+  }), bakeMat());
 }
 
 // 다른 사람이 쏜 로켓 그림. 폭발은 서버 소식이 올 때 그림.
@@ -2007,12 +2202,12 @@ function updateBalls(dt) {
   // 물감 자국은 3초 뒤 사라짐 (마지막 0.4초 동안 줄어들며 없어짐)
   let gone = 0;
   for (const s of splats) { s.life -= dt; if (s.life <= 0) gone++; }
-  if (gone) { splats.splice(0, gone); for (const q of splats) q.dirty = true; } // 오래된 것부터 사라짐
+  if (gone) { splats.splice(0, gone); splatsDirty = true; for (const q of splats) q.dirty = true; } // 오래된 것부터 사라짐
   drawSplats();
 }
 
 function clearPaint() {
-  splats.length = 0;
+  splats.length = 0; splatsDirty = true;
   drawSplats();
   for (const b of balls) { world.remove(b.mesh); if (b.rocket) disposeMesh(b.mesh); }
   for (const b of shots) { world.remove(b.mesh); if (b.kind === 'rpg') disposeMesh(b.mesh); }
@@ -2119,7 +2314,7 @@ function step(dt, now) {
 
   // 아이템: 빙글빙글 돌면서 둥실둥실
   const tt = now / 1000;
-  for (const m of itemMeshes.values()) { if (m.position.distanceToSquared(camera.position) > (brMode ? 1225 : 3600)) { m.visible = false; continue; } m.visible = true; m.userData.spin.rotation.y = tt * 2; m.userData.spin.position.y = 0.55 + Math.sin(tt * 3) * 0.08; }
+  drawItems(tt);
   if (rpgItem) { rpgItem.userData.spin.rotation.y = tt * 1.4; rpgItem.userData.spin.position.y = 0.9 + Math.sin(tt * 2.4) * 0.1; }
   updateBooms(dt);
   if (brMode) { updateZone(); drawMini(now); updateSupplies(now); updateSwap(); }
@@ -2136,6 +2331,7 @@ function step(dt, now) {
   const srvNow = performance.now() - clockOff;
   let interpSum = 0, interpN = 0;
   const corrK = Math.exp(-dt / CORR_SEC);
+  shadows.begin();
   for (const o of others.values()) {
     if (o.buf.length) {
       // 과거 보정 폭: 그 사람의 소식이 '평소' 얼마나 묵어서 오는지(o.want, 소식이 올 때마다 다시 셈)에 맞춤. 늘릴 때는 빨리, 줄일 때는 천천히
@@ -2164,17 +2360,21 @@ function step(dt, now) {
     o.lx = o.x; o.lz = o.z;
     o.group.position.set(o.x, o.y || 0, o.z);
     o.group.rotation.y = o.yaw;
-    o.arm.rotation.x = o.pitch;
     const ally = teamMode && o.team === myTeam;
     // 투명: 적에게는 안 보임, 아군에게는 반투명한 보호막 없이 이름만 보임
     o.group.visible = o.hp > 0 && (!o.invis || ally || carriers.has(o.id)); // 깃발을 든 사람은 투명해도 보임
-    if (o.group.visible) o.av.animate(dt, o.mv);
+    if (o.group.visible) {
+      // 멀리 있으면 면이 적은 모양으로 (조준경으로 당겨 보면 그만큼 가까운 것으로 침)
+      const dist = Math.hypot(o.x - camera.position.x, o.z - camera.position.z) * (fov / 60);
+      if (o.far ? dist < LOD_NEAR : dist > LOD_FAR) o.far = !o.far;
+      // 걷기 · 위아래로 겨눈 팔과 고개 · 든 무기(RPG면 어깨에 멘 발사기)
+      o.av.animate(dt, o.mv, o.pitch, brMode ? o.gunCode === 4 : rpgHolder === o.id || weaponMode === 'rpg', o.far);
+      if (!lite) shadows.add(o.x, o.y || 0, o.z);
+    }
     // 보호막(파랑) 또는 부활 직후 무적(흰색)일 때 둘레에 막을 보여 줌 → 무적인 상대를 쏴도 왜 안 맞는지 보임
     const guard = o.safe && o.hp > 0;
     o.bubble.visible = (o.shield > 0 || guard) && !o.invis;
-    if (o.bubble.visible && o.bubbleSafe !== guard) { o.bubbleSafe = guard; o.bubble.material.color.set(guard ? '#ffffff' : '#46a0ff'); o.bubble.material.opacity = guard ? 0.32 : 0.18; }
-    const tubeOn = brMode ? o.gunCode === 4 : rpgHolder === o.id || weaponMode === 'rpg';
-    o.tube.visible = tubeOn; o.gun.visible = !tubeOn;
+    if (o.bubble.visible) o.bubble.material = guard ? BUBBLE.safe : BUBBLE.shield;
     // 부시에 숨은 적은 닉네임도 숨김 (아군은 계속 보임)
     o.label.visible = !ally && !(inBush(o.x, o.z)) && !(killcam === o.id && !me.alive);
     // 아군만: 화살표 + 닉네임 (팀 색)
@@ -2191,6 +2391,7 @@ function step(dt, now) {
     } else if (o.marker) o.marker.visible = false;
     if (o.flash > 0) { o.flash -= dt; o.mat.emissive.setScalar(o.flash > 0 ? 0.7 : 0); }
   }
+  shadows.end();
   interpMs = interpN ? interpSum / interpN : 0;
   updateBalls(dt);
   const hidden = me.alive && !ended && inBush(me.x, me.z);
@@ -2231,6 +2432,7 @@ function sampleAt(o, rt, out) {
   } else { out.x = a.x; out.z = a.z; out.y = a.y || 0; out.yaw = a.yaw; out.pitch = a.pitch; }
 }
 const SA = { x: 0, z: 0, y: 0, yaw: 0, pitch: 0 }, SB = { x: 0, z: 0, y: 0, yaw: 0, pitch: 0 };
+const _pk = new Float64Array(PEAK_N);
 // 새 위치를 넣음. 그 순간 이어 그리던 자리(넣기 전)와 새로 계산되는 자리(넣은 뒤)가 다르면 그 차이를 기억해 뒀다가 서서히 줄임
 function pushSample(o, smp, arr) {
   const b = o.buf, last = b[b.length - 1];
@@ -2239,8 +2441,10 @@ function pushSample(o, smp, arr) {
     const peak = arr - last.t;
     if (peak >= 0 && peak < 2000) {
       o.peaks.push(peak); if (o.peaks.length > PEAK_N) o.peaks.shift();
-      const sorted = o.peaks.slice().sort((p, q) => p - q);
-      o.want = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * PEAK_Q))];
+      // 작은 것부터 줄 세웠을 때 PEAK_Q 자리의 값 (소식이 올 때마다 하는 일이라 새 배열을 만들지 않고 미리 둔 칸에 끼워 넣으며 정렬)
+      const n = o.peaks.length;
+      for (let i = 0; i < n; i++) { const v = o.peaks[i]; let j = i - 1; while (j >= 0 && _pk[j] > v) { _pk[j + 1] = _pk[j]; j--; } _pk[j + 1] = v; }
+      o.want = _pk[Math.min(n - 1, Math.floor(n * PEAK_Q))];
     }
   }
   const rt = arr - o.interp;
@@ -2364,17 +2568,17 @@ function useItem(k) {
 function updateSwap() {
   let best = null, bd = 1.8;
   if (brMode && me.alive && !ended && brGun !== 'pistol') {
-    for (const [id, m] of itemMeshes) {
-      const k = ITEM_KINDS[m.userData.kind];
+    for (const [id, it] of items) {
+      const k = ITEM_KINDS[it.kind];
       if (!WEAPON_ITEMS[k] || (WEAPON_ITEMS[k] === brGun && brGun !== 'sniper' && brGun !== 'rpg')) continue; // 같은 총은 바꿀 필요 없음
-      const d = Math.hypot(m.position.x - me.x, m.position.z - me.z);
-      if (d < bd && Math.abs(m.position.y - me.y) < 1.3) { bd = d; best = id; }
+      const d = Math.hypot(it.x - me.x, it.z - me.z);
+      if (d < bd && Math.abs(it.y - me.y) < 1.3) { bd = d; best = id; }
     }
   }
   if (best !== swapId) {
     swapId = best;
     els.swap.classList.toggle('show', best !== null);
-    if (best !== null) els.swap.textContent = BR_LABEL[WEAPON_ITEMS[ITEM_KINDS[itemMeshes.get(best).userData.kind]]] + '(으)로 교체' + (PC ? ' [F]' : '');
+    if (best !== null) els.swap.textContent = BR_LABEL[WEAPON_ITEMS[ITEM_KINDS[items.get(best).kind]]] + '(으)로 교체' + (PC ? ' [F]' : '');
   }
 }
 
@@ -2386,10 +2590,11 @@ function setupBr() {
   for (const s of supMarks.splice(0)) world.remove(s.g);
   miniBg = null;
   if (!brMode) return;
-  const wallMat = new THREE.MeshBasicMaterial({ color: '#7a5cff', transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false, fog: false });
+  // (forceSinglePass: 벽은 색이 한 가지이고 깊이를 안 써서, 뒷면 · 앞면을 한 번에 그려도 결과가 같음. 두 번에 나눠 그리던 것을 한 번으로)
+  const wallMat = new THREE.MeshBasicMaterial({ color: '#7a5cff', transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false, fog: false, forceSinglePass: true });
   zoneWall = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 60, 96, 1, true), wallMat);
   zoneWall.position.y = 30; zoneWall.renderOrder = 5;
-  const ringMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false, fog: false });
+  const ringMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false, fog: false, forceSinglePass: true });
   zoneNext = new THREE.Mesh(new THREE.RingGeometry(0.985, 1, 96), ringMat);
   zoneNext.rotation.x = -Math.PI / 2; zoneNext.position.y = 0.06;
   world.add(zoneWall, zoneNext);
@@ -2445,7 +2650,7 @@ function renderBrInfo() {
   const h = lines.join('<br>');
   if (els.brinfo.innerHTML !== h) els.brinfo.innerHTML = h;
 }
-function supplyMark(x, z, ms) {
+function supplyParts() {
   const g = new THREE.Group();
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 80, 10, 1, true), new THREE.MeshBasicMaterial({ color: '#ffd23a', transparent: true, opacity: 0.35, depthWrite: false, fog: false }));
   beam.position.y = 40;
@@ -2456,6 +2661,10 @@ function supplyMark(x, z, ms) {
   chute.position.y = 4.2;
   crate.add(box, band, chute);
   g.add(beam, crate);
+  return { g, crate };
+}
+function supplyMark(x, z, ms) {
+  const { g, crate } = supplyParts();
   g.position.set(x, 0, z);
   world.add(g);
   supMarks.push({ g, crate, x, z, landAt: performance.now() + ms, fallMs: ms, gone: 0 });
@@ -2705,33 +2914,16 @@ function revive() {
 
 // ---------- 서버 메시지 ----------
 
-// 아이템 모양은 종류마다 한 번만 만들고 복사해서 씀 (모양·색을 함께 써서 가벼움 — 배틀로얄은 아이템이 100개 가까이 깔림)
-const itemTpl = {};
-function itemCopy(kind) {
-  let t = itemTpl[kind];
-  if (!t) {
-    t = itemTpl[kind] = makeItem(kind);
-    delete t.userData.spin;
-    t.traverse((o) => { if (o.geometry) o.geometry.userData.shared = true; if (o.material) o.material.userData.shared = true; });
-  }
-  const m = t.clone();
-  m.userData.spin = m.children[0];
-  return m;
-}
+// 아이템은 자리만 기억해 두고, 그림은 drawItems가 종류마다 한 번에 그림 (배틀로얄은 아이템이 100개 가까이 깔림)
+const ITEM_INVIS = ITEM_KINDS.indexOf('invis');
 function syncItems(list, rg) {
   if (list) { // 아이템 목록은 바뀌었을 때만 옴
     const seen = new Set();
     for (const [id, kind, x, z, y] of list) {
       seen.add(id);
-      if (!itemMeshes.has(id)) {
-        const m = itemCopy(ITEM_KINDS[kind] || 'invis');
-        m.position.set(x, y || 0, z);
-        m.userData.kind = kind; m.userData.y = y || 0;
-        world.add(m);
-        itemMeshes.set(id, m);
-      }
+      if (!items.has(id)) items.set(id, { kind, k: ITEM_KINDS[kind] ? kind : ITEM_INVIS, x, y: y || 0, z });
     }
-    for (const [id, m] of itemMeshes) if (!seen.has(id)) { world.remove(m); disposeMesh(m); itemMeshes.delete(id); }
+    for (const id of items.keys()) if (!seen.has(id)) items.delete(id);
   }
   if (brMode) return; // 배틀로얄 RPG는 내 무기 칸으로 따로 셈
 
@@ -2940,17 +3132,86 @@ export function onMessage(m) {
   }
 }
 
+// ---------- 셰이더 미리 준비 ----------
+// 폰은 어떤 재질을 '처음 그리는 순간' 그 재질의 셰이더를 만드느라 잠깐(수십 ms) 멈춤. 예전에는 그게 경기 중에 일어났음:
+// 첫 상대가 화면에 들어올 때, 처음 맞을 때(테두리 번쩍임), 첫 탄환 · 폭발 · 로켓 · 저격 궤적 · 아이템 · 보급품이 보일 때, 뒤돌아 처음 보는 벽 …
+// 이제 경기 중에 나올 것을 모두 미리 한 번씩(화면 구석 2픽셀에) 그려 둬서, 경기 중에는 새로 만들 일이 없음.
+// 맵과 상관없는 것(캐릭터 · 물감 · 로켓 · 아이템 …)은 대기실에서 기다리는 동안(prepare), 맵에 딸린 것은 판을 시작할 때(warmUp) 함.
+// 견본(warm)은 계속 들고 있음 → 폭발 · 궤적처럼 생겼다 없어지는 것이 다 사라져도 셰이더가 지워지지 않음 (예전엔 지워졌다가 다음에 또 만들었음)
+let warm = null;
+const warmHas = {};
+function warmSamples(all) {
+  if (!warm) { warm = new THREE.Group(); warm.visible = false; scene.add(warm); }
+  const add = (key, make) => { if (!warmHas[key]) { warmHas[key] = true; warm.add(make()); } };
+  add('char', () => makeCharacter({ name: '견본' }, '#ffffff', { lite }).group);
+  add('label', () => nameSprite('견본'));
+  add('bubble', () => { const B = bubbleParts(); return new THREE.Mesh(B.geo, B.shield); }); // (폭발도 같은 셰이더)
+  add('ball', () => new THREE.Mesh(ballGeo, splatMat('#ffffff')));
+  add('tracer', () => new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 1, 0)]), new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.95 })));
+  add('rocket', () => rocketMesh('#ffffff'));
+  add('rpg', () => makeRpgItem());
+  if (all || teamMode) add('ally', () => allyMarker('견본', 'blue'));
+  if (all || brMode) add('supply', () => supplyParts().g);
+}
+function warmDraw() {
+  // 숨겨 둔 것 · 화면 밖에 있는 것 · 아직 0개인 것까지 이번 한 장만 모두 그림
+  const undo = [];
+  scene.traverse((o) => {
+    if (o.userData.tile) return; // 큰 맵의 땅 조각은 지금 선 자리에서 보이는 것만 (먼 조각까지 다 올리면 시작이 길어짐. 셰이더는 같은 것을 씀)
+    if (!o.visible) { undo.push(o, 'visible', false); o.visible = true; }
+    if (o.frustumCulled) { undo.push(o, 'frustumCulled', true); o.frustumCulled = false; }
+    if (o.isInstancedMesh && !o.count) { undo.push(o, 'count', 0); o.count = 1; }
+  });
+  for (const it of vig.list) it.mesh.visible = true;
+  renderer.compile(scene, camera); // 먼저 셰이더를 모두 주문해 두면(폰이 여러 개를 동시에 만듦) 아래에서 하나씩 기다리는 것보다 빨리 끝남
+  renderer.setViewport(0, 0, 2, 2); renderer.setScissor(0, 0, 2, 2); renderer.setScissorTest(true);
+  renderer.render(scene, camera);
+  renderer.autoClear = false; renderer.render(vig.scene, vig.cam); renderer.autoClear = true;
+  renderer.setScissorTest(false); renderer.setViewport(0, 0, gw, gh);
+  for (let i = 0; i < undo.length; i += 3) undo[i][undo[i + 1]] = undo[i + 2];
+  for (const it of vig.list) it.mesh.visible = false;
+}
+function warmUp() {
+  warmSamples(false);
+  // 시작하는 자리 · 방향으로 그려야 첫 화면에 보일 땅 조각의 모양 · 무늬가 여기서 올라감 (첫 화면에서 올리면 그때 멈칫함)
+  if (me.spawned) { camera.position.set(me.x, map.eye, me.z); camera.rotation.set(me.pitch, me.yaw, 0); }
+  cullN = 0; cullChunks();
+  warmDraw();
+}
+
 // ---------- 시작 / 종료 ----------
 
-export async function start(a) {
-  api = a;
-  if (!built) {
+// 화면 틀 만들기 (한 번만). 대기실의 prepare()와 시작의 start()가 겹쳐 불려도 한 번만 함
+let initing = null;
+function init() {
+  if (!initing) initing = (async () => {
     maps = await (await fetch(new URL('./maps.json', import.meta.url))).json(); // (상대 주소: 게임 서버에서도, 웹의 혼자 연습에서도 같은 폴더)
     buildDom();
     initRenderer();
     bindInput();
     built = true;
-  }
+  })().catch((e) => { initing = null; throw e; }); // 실패하면 다음에 다시 해 봄
+  return initing;
+}
+
+// 대기실에서 기다리는 동안 미리 해 두기: 화면 틀을 만들고, 맵과 상관없는 것(캐릭터 · 물감 · 로켓 · 아이템 …)의 셰이더를 만들어 둠.
+// 이렇게 안 하면 '시작'을 누른 뒤에 한꺼번에 만드느라 그만큼 늦게 뜸. 판이 이미 시작됐으면 아무것도 안 함 (start가 같은 일을 함)
+let prepared = false;
+export async function prepare() {
+  await init();
+  if (running || prepared) return;
+  prepared = true;
+  layout();
+  if (!scene.fog) scene.fog = new THREE.Fog(0x000000, 10, 100); // 안개가 있어야 경기 때와 같은 셰이더가 만들어짐 (색 · 거리는 맵을 만들 때 다시 정함)
+  warmSamples(true);
+  // 주문만 해 두면 폰이 뒤에서 만들고(그동안 대기실 화면은 안 멈춤), 다 되면 한 번 그려서 모양 · 무늬까지 올림
+  try { await renderer.compileAsync(scene, camera); } catch (e) { /* 아래에서 그리면서 만들어짐 */ }
+  if (!running) warmDraw();
+}
+
+export async function start(a) {
+  api = a;
+  await init();
   const snap = api.snap();
   ctfMode = snap.mode === 'ctf';
   teamMode = snap.mode === 'team' || ctfMode; // 팀이 나뉘는 모드 (아군 표시, 팀 색)
@@ -3008,6 +3269,11 @@ export async function start(a) {
   const iv = api.inv && api.inv();
   if (iv && snap.phase === 'game') onMessage(iv); // 화면이 켜지기 전에 받은 소지품·총
   renderLock();
+  // 다른 사람들의 캐릭터를 지금 만들어 둠 (예전엔 첫 소식이 올 때 만들어서 경기 첫 화면이 멈칫했음). 첫 소식이 오기 전까지는 안 보임(hp 0)
+  if (snap.phase === 'game') for (const p of snap.players) if (p.id !== my.id && !others.has(p.id)) { const o = makeAvatar(p); o.hp = 0; o.group.visible = false; others.set(p.id, o); }
+  warmUp();
+  // 선명도 자동 조절: 새 판은 처음부터 다시 잼 (시작하고 2.5초는 건너뜀. 선명도 값 자체는 지난 판에서 찾은 것을 이어 씀)
+  qt.n = qt.sum = qt.slow = qt.ok = 0; qt.probe = null; qt.from = null; qt.skip = performance.now() + 2500;
   lastT = performance.now();
   cancelAnimationFrame(raf);
   raf = requestAnimationFrame(frame);
@@ -3028,4 +3294,4 @@ export function stop() {
 }
 
 // 테스트용
-export function debug() { return { me, api, renderer, scene, shots: stats.shots, interp: Math.round(interpMs), quality, others: others.size, view: [...others.values()].map((o) => [o.id, o.x, o.z, o.yaw, Math.round(o.interp || 0)]), gw, gh, rotated, running, ended, splats: splats.length, balls: balls.length, items: [...itemMeshes.values()].map((m) => [m.userData.kind, m.position.x, m.position.z]), rpgItem: !!rpgItem, rpgHolder, booms: booms.length, site: siteGroup ? siteGroup.visible : null }; }
+export function debug() { return { me, api, renderer, scene, camera, avatars: others, shots: stats.shots, interp: Math.round(interpMs), quality, others: others.size, view: [...others.values()].map((o) => [o.id, o.x, o.z, o.yaw, Math.round(o.interp || 0)]), gw, gh, rotated, running, ended, splats: splats.length, balls: balls.length, items: [...items.values()].map((it) => [it.kind, it.x, it.z]), rpgItem: !!rpgItem, rpgHolder, booms: booms.length, site: siteGroup ? siteGroup.visible : null }; }
