@@ -1,20 +1,26 @@
 // 다른 플레이어 캐릭터 모양 — 귀여운 페인트볼 선수
-//  makeCharacter(info, color, { lite }) → { group, arm, mat, gunAt, tubeAt, animate(dt, moved) }
+//  makeCharacter(info, color, { lite }) → { group, mat, look, lite, animate(dt, moved, pitch, tube, far) }
 //   group : 발끝이 0인 캐릭터 전체 (앞 = -z, 오른쪽 = +x)
-//   arm   : 총을 든 두 팔. 위아래 시점(pitch)만큼 rotation.x를 돌리면 어깨를 축으로 총과 같이 기울어짐
-//           총·RPG는 game.js가 gunAt / tubeAt 자리에 붙임
 //   mat   : 맞았을 때 번쩍이는 재질 (emissive). 캐릭터 한 명에 재질 하나
-//   animate(dt, moved) : 매 프레임. moved = 이번 프레임에 움직인 거리(m) → 걸을 때 다리가 움직이고 몸이 살짝 통통 튐
+//   animate(dt, moved, pitch, tube, far) : 매 프레임.
+//       moved = 이번 프레임에 움직인 거리(m) → 걸을 때 다리가 움직이고 몸이 살짝 통통 튐
+//       pitch = 위아래 시점 → 총을 든 두 팔이 어깨를 축으로 기울고 고개도 조금 따라감
+//       tube  = RPG를 들었는지 (총 대신 어깨에 멘 발사기를 보여 줌)
+//       far   = 멀리 있는지 → 둥근 면을 덜 촘촘하게 만든 모양으로 바꿔 그림 (부품은 그대로라 멀리서는 차이가 안 보임)
+//  makeShadows(max) → 발밑 그림자 모두를 한 번에 그리는 판 { mesh, begin(), add(x, y, z), end() }
 //
 //  옷(유니폼)은 플레이어 색(팀전은 팀 색)이고, 머리 모양 · 머리색 · 피부색은 이름으로 정해짐
 //  → 같은 이름이면 어느 폰에서 봐도, 다음 판에도 같은 모습.
 //
 //  맞는 범위는 그대로 (game.js HIT_R 0.5625 · HIT_H 1.75 · 머리 HEAD_Y 1.2 위) — 몸은 폭 0.6m 안, 머리는 1.2m 위에 그림.
-//  그리기 부담: 몸 · 머리 · 다리 둘 · 팔 = 5덩어리 + 발밑 그림자. 모양은 머리 모양마다 한 번만 만들어 모두가 같이 씀.
+//
+//  그리기 부담: 캐릭터 한 명 = 그리기 한 번. 몸 · 머리 · 다리 둘 · 팔 · 총 · RPG를 모양 하나로 합치고, 꼭짓점마다 '어느 부품인지'를 적어 둠.
+//  부품이 움직이는 것(다리 흔들기, 팔 기울이기, 고개)은 셰이더가 부품마다 다른 자세 행렬(uPart)을 곱해서 그림.
+//  (예전에는 부품마다 따로 그려서 한 명에 몸 5번 + 총 2번이었음.) 모양은 머리 모양마다 한 번만 만들어 모두가 같이 씀.
 //
 //  가벼운 디자인(lite, 큰 화면 설정 '가벼운 그래픽'): 같은 옷색 · 머리 모양이지만 면을 줄이고 잔장식(귀 · 눈 반짝이 작은 것 · 앞머리 ·
-//  소매 끝 · 무릎 보호대 · 탄 통 · 가슴 무늬 · 버클 · 팔꿈치)을 빼고, 몸 · 머리 · 다리를 한 덩어리로 합침 → 몸 1 + 팔 1 덩어리.
-//  걷는 동작 · 발밑 그림자도 없음 (매 화면 계산 없음).
+//  소매 끝 · 무릎 보호대 · 탄 통 · 가슴 무늬 · 버클 · 팔꿈치)을 뺌. 걷는 동작 · 발밑 그림자도 없음.
+//  보통 디자인에서 멀리 있는 캐릭터(far)는 잔장식은 그대로 두고 둥근 면만 덜 촘촘한 모양으로 그림 (약 6천 → 2천몇백 삼각형, 걷는 동작은 그대로).
 import * as THREE from './vendor/three.module.min.js';
 
 // ----- 고치기 쉬운 숫자 -----
@@ -46,16 +52,18 @@ export function lookOf(info) {
 // ----- 부품을 모아 한 덩어리로 -----
 // 색 섞기 mix = [옷색, 머리색, 피부색] 비율. 바탕색(c)에 곱해짐 → 흰색 + 옷색 1 = 옷색, 회색 + 옷색 1 = 진한 옷색, 흰색 + 옷색 0.4 = 연한 옷색
 const T = [1, 0, 0], HR = [0, 1, 0], SK = [0, 0, 1], NO = [0, 0, 0];
+// 부품 번호: 꼭짓점마다 적어 두고, 셰이더가 번호에 맞는 자세 행렬을 곱함. 총 · RPG는 팔과 같이 움직이고, 안 든 쪽은 크기 0으로 숨김
+const P_BODY = 0, P_HEAD = 1, P_LEG_L = 2, P_LEG_R = 3, P_ARM = 4, P_GUN = 5, P_TUBE = 6, PARTS = 7;
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color();
 const UP = new THREE.Vector3(0, 1, 0), FWD = new THREE.Vector3(0, 0, 1);
 class Kit {
-  constructor(lite = false) { this.parts = []; this.off = [0, 0, 0]; this.lite = lite; }
+  constructor(lite = false, low = lite) { this.parts = []; this.part = 0; this.lite = lite; this.low = low; } // part: 지금 넣는 부품 번호 (P_BODY …), lite: 잔장식 뺌, low: 면을 덜 촘촘하게
   add(geo, { p = [0, 0, 0], r = null, q = null, s = 1, c = '#ffffff', m = NO } = {}) {
     if (q) _q.copy(q); else _q.setFromEuler(_e.set(...(r || [0, 0, 0])));
     _s.set(...(typeof s === 'number' ? [s, s, s] : s));
-    geo.applyMatrix4(_m.compose(_v.set(p[0] + this.off[0], p[1] + this.off[1], p[2] + this.off[2]), _q, _s)); // off: 부품 묶음을 통째로 옮김 (가벼운 디자인에서 한 덩어리로 합칠 때)
+    geo.applyMatrix4(_m.compose(_v.set(...p), _q, _s));
     if (!geo.index) geo.setIndex([...Array(geo.attributes.position.count).keys()]);
-    this.parts.push({ geo, c: _c.set(c).toArray(), m });
+    this.parts.push({ geo, c: _c.set(c).toArray(), m, part: this.part });
     return this;
   }
   // a → b 로 이어진 둥근 막대
@@ -67,14 +75,14 @@ class Kit {
   build() {
     let nv = 0, ni = 0;
     for (const { geo } of this.parts) { nv += geo.attributes.position.count; ni += geo.index.count; }
-    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Float32Array(nv * 3), mix = new Float32Array(nv * 3);
+    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Float32Array(nv * 3), mix = new Float32Array(nv * 4);
     const idx = new (nv > 65535 ? Uint32Array : Uint16Array)(ni);
     let ov = 0, oi = 0;
-    for (const { geo, c, m } of this.parts) {
+    for (const { geo, c, m, part } of this.parts) {
       const n = geo.attributes.position.count;
       pos.set(geo.attributes.position.array, ov * 3);
       nor.set(geo.attributes.normal.array, ov * 3);
-      for (let i = 0; i < n; i++) { col.set(c, (ov + i) * 3); mix.set(m, (ov + i) * 3); }
+      for (let i = 0; i < n; i++) { col.set(c, (ov + i) * 3); mix.set(m, (ov + i) * 4); mix[(ov + i) * 4 + 3] = part; }
       const ix = geo.index.array;
       for (let i = 0; i < ix.length; i++) idx[oi + i] = ix[i] + ov;
       ov += n; oi += ix.length;
@@ -84,7 +92,7 @@ class Kit {
     out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
     out.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    out.setAttribute('aMix', new THREE.BufferAttribute(mix, 3));
+    out.setAttribute('aMix', new THREE.BufferAttribute(mix, 4)); // 색 섞기 셋 + 부품 번호
     out.setIndex(new THREE.BufferAttribute(idx, 1));
     out.computeBoundingSphere();
     out.userData.shared = true; // 여러 캐릭터가 같이 씀 → 캐릭터가 사라져도 지우지 않음
@@ -168,6 +176,25 @@ function armParts(k) {
     if (!k.lite) k.add(cyl(0.064, 0.064, 0.03, 14), { p: cuff.toArray(), q: new THREE.Quaternion().setFromUnitVectors(UP, d), m: [0.35, 0, 0] }); // 연한 옷색 소매 끝
     k.add(sphere(0.062, 12, 10), { p: h, m: SK });
   }
+}
+
+// ----- 총 · RPG (팔 기준. 팔과 같이 기울어짐) -----
+// 기본 총: 까만 몸통 · 총열 · 손잡이 + 플레이어 색 탄 통 (스킨은 내 화면에서만 보임 → 다른 사람 총은 언제나 이 모양)
+function gunParts(k) {
+  const g = (x, y, z) => [GUN_AT[0] + x, GUN_AT[1] + y, GUN_AT[2] + z], lo = k.low;
+  k.add(new THREE.BoxGeometry(0.09, 0.12, 0.42), { p: g(0, 0, 0), c: '#23252f' });
+  k.add(new THREE.CylinderGeometry(0.022, 0.022, 0.34, lo ? 6 : 10), { p: g(0, 0.02, -0.36), r: [Math.PI / 2, 0, 0], c: '#23252f' });
+  k.add(new THREE.BoxGeometry(0.07, 0.17, 0.08), { p: g(0, -0.13, 0.1), r: [0.25, 0, 0], c: '#23252f' });
+  k.add(new THREE.SphereGeometry(0.1, lo ? 8 : 14, lo ? 6 : 10), { p: g(0, 0.14, 0.02), s: [1, 0.85, 1.35], m: T });
+}
+// 어깨에 멘 RPG 발사기 (game.js makeLauncher와 같은 모양)
+function tubeParts(k) {
+  const g = (x, y, z) => [TUBE_AT[0] + x, TUBE_AT[1] + y, TUBE_AT[2] + z], n = k.low ? 8 : 14, dark = '#23252f';
+  k.add(new THREE.CylinderGeometry(0.075, 0.075, 0.95, n), { p: g(0, 0, -0.15), r: [Math.PI / 2, 0, 0], c: '#5d6b3a' });
+  k.add(new THREE.CylinderGeometry(0.1, 0.08, 0.14, n), { p: g(0, 0, -0.66), r: [Math.PI / 2, 0, 0], c: dark });
+  k.add(new THREE.CylinderGeometry(0.08, 0.08, 0.06, n), { p: g(0, 0, -0.45), r: [Math.PI / 2, 0, 0], c: '#ffc21a' });
+  k.add(new THREE.BoxGeometry(0.06, 0.16, 0.08), { p: g(0, -0.11, 0), r: [0.2, 0, 0], c: dark });
+  k.add(new THREE.BoxGeometry(0.04, 0.07, 0.1), { p: g(0, 0.1, -0.05), c: dark });
 }
 
 // ----- 머리 (머리 가운데 기준) -----
@@ -291,81 +318,109 @@ function shared() {
   if (SH) return SH;
   const shadowGeo = new THREE.PlaneGeometry(0.95, 0.95).rotateX(-Math.PI / 2); shadowGeo.userData.shared = true;
   const shadowMat = new THREE.MeshBasicMaterial({ map: shadowTex(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }); shadowMat.userData.shared = true;
-  const one = (fn, lite = false) => withDetail(lite ? DETAIL_LITE : DETAIL, () => { const k = new Kit(lite); fn(k); return k.build(); });
-  SH = { body: one(bodyParts), leg: one(legParts), arm: one(armParts), heads: {}, lite: {}, liteArm: one(armParts, true), one, shadowGeo, shadowMat };
+  SH = { chars: {}, shadowGeo, shadowMat };
   return SH;
 }
-function headFor(style) { const S = shared(); return S.heads[style] || (S.heads[style] = S.one((k) => headParts(k, style))); }
-// 가벼운 디자인: 몸 + 곧게 선 두 다리 + 머리를 한 덩어리로 (머리 모양마다 하나)
-function liteFor(style) {
-  const S = shared();
-  return S.lite[style] || (S.lite[style] = S.one((k) => {
-    bodyParts(k);
-    for (const sx of [-1, 1]) { k.off = [sx * HIP_X, HIP_Y, 0]; legParts(k); }
-    k.off = [0, HEAD_Y, 0]; headParts(k, style);
-  }, true));
+// 캐릭터 한 명의 모양 (머리 모양마다 · 종류마다 하나씩, 처음 쓸 때 만듦). 부품은 저마다 제 축(엉덩이 · 어깨 · 머리 가운데)을 원점으로 둔 채 합침
+//  kind: 'full' 가까이서 보는 모양 / 'far' 멀리서 보는 모양(부품은 같고 면만 덜 촘촘) / 'lite' 가벼운 그래픽(잔장식도 뺌)
+function charGeo(style, kind) {
+  const S = shared(), key = style + '|' + kind;
+  if (S.chars[key]) return S.chars[key];
+  const geo = withDetail(kind === 'full' ? DETAIL : DETAIL_LITE, () => {
+    const k = new Kit(kind === 'lite', kind !== 'full');
+    k.part = P_BODY; bodyParts(k);
+    k.part = P_HEAD; headParts(k, style);
+    k.part = P_LEG_L; legParts(k);
+    k.part = P_LEG_R; legParts(k);
+    k.part = P_ARM; armParts(k);
+    k.part = P_GUN; gunParts(k);
+    k.part = P_TUBE; tubeParts(k);
+    return k.build();
+  });
+  geo.boundingSphere.set(new THREE.Vector3(0, 0.95, 0), 1.35); // 부품을 제자리에 놓았을 때의 크기 (총을 든 팔 · 모자 끝까지 넉넉하게)
+  return (S.chars[key] = geo);
 }
 
 // 캐릭터마다 재질 하나: 바탕색 × (옷색 · 머리색 · 피부색을 부품마다 섞음) + 가장자리를 살짝 밝게 (배경에서 잘 보이게)
+// + 부품마다 자세 행렬(uPart)을 곱해 다리 · 팔 · 고개를 움직임. 총 · RPG(부품 5 · 6)는 가장자리 밝게 · 맞을 때 번쩍임에서 뺌 (예전과 같은 모습)
 function makeMat(color, look) {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const u = mat.userData.u = { uTint: { value: new THREE.Color(color) }, uHair: { value: new THREE.Color(look.hair) }, uSkin: { value: new THREE.Color(look.skin) } };
+  const pose = Array.from({ length: PARTS }, () => new THREE.Matrix4());
+  const u = mat.userData.u = { uTint: { value: new THREE.Color(color) }, uHair: { value: new THREE.Color(look.hair) }, uSkin: { value: new THREE.Color(look.skin) }, uPart: { value: pose } };
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 aMix;\nvarying vec3 vMix;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMix = aMix;');
+      .replace('#include <common>', '#include <common>\nattribute vec4 aMix;\nuniform mat4 uPart[' + PARTS + '];\nvarying vec4 vMix;')
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nmat4 partM = uPart[int(aMix.w + 0.5)];\nobjectNormal = mat3(partM) * objectNormal;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = (partM * vec4(transformed, 1.0)).xyz;\nvMix = vec4(aMix.xyz, aMix.w < 4.5 ? 1.0 : 0.0);');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uTint;\nuniform vec3 uHair;\nuniform vec3 uSkin;\nvarying vec3 vMix;')
+      .replace('#include <common>', '#include <common>\nuniform vec3 uTint;\nuniform vec3 uHair;\nuniform vec3 uSkin;\nvarying vec4 vMix;')
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(vec3(1.0), uTint, vMix.x) * mix(vec3(1.0), uHair, vMix.y) * mix(vec3(1.0), uSkin, vMix.z);')
-      .replace('#include <opaque_fragment>', 'outgoingLight += diffuseColor.rgb * 0.55 * pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 2.5);\n#include <opaque_fragment>');
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vMix.w;')
+      .replace('#include <opaque_fragment>', 'outgoingLight += diffuseColor.rgb * (0.55 * vMix.w) * pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 2.5);\n#include <opaque_fragment>');
   };
-  mat.customProgramCacheKey = () => 'pp-avatar-1'; // 모든 캐릭터가 같은 셰이더를 같이 씀 (보통 재질과는 섞이지 않게 이름을 따로)
+  mat.customProgramCacheKey = () => 'pp-avatar-2'; // 모든 캐릭터가 같은 셰이더를 같이 씀 (보통 재질과는 섞이지 않게 이름을 따로)
   return mat;
 }
 
+const _pe = new THREE.Euler();
+// 축 자리(x, y, z)로 옮기고 x축으로 a만큼 돌리는 행렬
+function pivotX(m, x, y, z, a) { return m.makeRotationX(a).setPosition(x, y, z); }
+
 export function makeCharacter(info, color, opt = {}) {
-  const S = shared();
-  const look = lookOf(info);
+  const look = lookOf(info), lite = !!opt.lite;
   const mat = makeMat(color, look);
-  if (opt.lite) {
-    const group = new THREE.Group();
-    const arm = new THREE.Group();
-    arm.position.set(0, SHOULDER_Y, 0);
-    arm.add(new THREE.Mesh(S.liteArm, mat));
-    group.add(new THREE.Mesh(liteFor(look.style), mat), arm);
-    return { group, arm, mat, head: null, look, gunAt: GUN_AT, tubeAt: TUBE_AT, lite: true, animate() {} };
-  }
+  const pose = mat.userData.u.uPart.value;
+  const near = charGeo(look.style, lite ? 'lite' : 'full');
+  const farGeo = lite ? null : charGeo(look.style, 'far'); // 지금 같이 만들어 둠 (경기 중 처음 멀어질 때 만들면 그 화면이 멈칫함. 머리 모양마다 한 번만 만들고 같이 씀)
   const group = new THREE.Group();
-  const root = new THREE.Group(); // 걸을 때 통통 튀는 부분 (그림자는 바닥에 그대로)
-  const body = new THREE.Mesh(S.body, mat);
-  const head = new THREE.Mesh(headFor(look.style), mat);
-  head.position.y = HEAD_Y;
-  const legs = [-1, 1].map((sx) => { const l = new THREE.Mesh(S.leg, mat); l.position.set(sx * HIP_X, HIP_Y, 0); return l; });
-  const arm = new THREE.Group();
-  arm.position.set(0, SHOULDER_Y, 0);
-  arm.add(new THREE.Mesh(S.arm, mat));
-  root.add(body, head, arm, ...legs);
-  const shadow = new THREE.Mesh(S.shadowGeo, S.shadowMat);
-  shadow.position.y = 0.02;
-  shadow.renderOrder = -1;
-  group.add(root, shadow);
-  let phase = 0, walk = 0, t = Math.random() * 10;
-  return {
-    group, arm, mat, head, look, gunAt: GUN_AT, tubeAt: TUBE_AT,
-    animate(dt, moved) {
-      t += dt;
-      const sp = dt > 0 && moved < 1 ? moved / dt : 0; // 1m 넘게 한 번에 옮겨진 것(부활 · 순간 보정)은 걸음으로 치지 않음
-      walk += ((sp > 0.6 ? 1 : 0) - walk) * Math.min(1, dt * 10);
-      if (sp > 0.6) phase += moved * STRIDE;
-      else phase += (Math.round(phase / Math.PI) * Math.PI - phase) * Math.min(1, dt * 8); // 멈추면 다리를 모음
-      const s = Math.sin(phase) * SWING * walk;
-      legs[0].rotation.x = s; legs[1].rotation.x = -s;
-      root.position.y = Math.abs(Math.cos(phase)) * BOB * walk;
-      root.rotation.x = -LEAN * walk;
-      head.rotation.z = Math.sin(phase) * 0.05 * walk + Math.sin(t * 1.7) * 0.015;
-      head.rotation.x = arm.rotation.x * 0.45; // 위아래로 겨눌 때 고개도 같이
-      body.scale.y = 1 + Math.sin(t * 2.4) * 0.008 * (1 - walk); // 서 있을 때 숨쉬기
+  const mesh = new THREE.Mesh(near, mat); // 걸을 때 통통 튀고 앞으로 숙이는 것은 이 덩어리를 통째로 움직임
+  group.add(mesh);
+  let phase = 0, walk = 0, t = Math.random() * 10, isFar = false;
+  const av = {
+    group, mat, mesh, look, lite,
+    animate(dt, moved, pitch = 0, tube = false, far = false) {
+      if (!lite && far !== isFar) { isFar = far; mesh.geometry = far ? farGeo : near; } // 멀면 면이 적은 모양
+      let s = 0, hz = 0, by = 1;
+      if (!lite) {
+        t += dt;
+        const sp = dt > 0 && moved < 1 ? moved / dt : 0; // 1m 넘게 한 번에 옮겨진 것(부활 · 순간 보정)은 걸음으로 치지 않음
+        walk += ((sp > 0.6 ? 1 : 0) - walk) * Math.min(1, dt * 10);
+        if (sp > 0.6) phase += moved * STRIDE;
+        else phase += (Math.round(phase / Math.PI) * Math.PI - phase) * Math.min(1, dt * 8); // 멈추면 다리를 모음
+        s = Math.sin(phase) * SWING * walk;
+        mesh.position.y = Math.abs(Math.cos(phase)) * BOB * walk;
+        mesh.rotation.x = -LEAN * walk;
+        hz = Math.sin(phase) * 0.05 * walk + Math.sin(t * 1.7) * 0.015;
+        by = 1 + Math.sin(t * 2.4) * 0.008 * (1 - walk); // 서 있을 때 숨쉬기
+      }
+      pose[P_BODY].makeScale(1, by, 1);
+      pose[P_HEAD].makeRotationFromEuler(_pe.set(lite ? 0 : pitch * 0.45, 0, hz)).setPosition(0, HEAD_Y, 0); // 위아래로 겨눌 때 고개도 같이
+      pivotX(pose[P_LEG_L], -HIP_X, HIP_Y, 0, s);
+      pivotX(pose[P_LEG_R], HIP_X, HIP_Y, 0, -s);
+      pivotX(pose[P_ARM], 0, SHOULDER_Y, 0, pitch);
+      if (tube) { pose[P_TUBE].copy(pose[P_ARM]); pose[P_GUN].makeScale(0, 0, 0); }
+      else { pose[P_GUN].copy(pose[P_ARM]); pose[P_TUBE].makeScale(0, 0, 0); }
     },
+  };
+  av.animate(0, 0);
+  return av;
+}
+
+// 발밑 그림자: 캐릭터마다 따로 그리지 않고 한 판(InstancedMesh)에 모아 한 번에 그림
+//  매 프레임 begin() → 보이는 캐릭터마다 add(x, 발 높이, z) → end()
+const _sm = new THREE.Matrix4();
+export function makeShadows(max = 16) {
+  const S = shared();
+  const mesh = new THREE.InstancedMesh(S.shadowGeo, S.shadowMat, max);
+  mesh.count = 0; mesh.frustumCulled = false; mesh.renderOrder = -1;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.userData.keep = true;
+  let n = 0;
+  return {
+    mesh,
+    begin() { n = 0; },
+    add(x, y, z) { if (n < max) mesh.setMatrixAt(n++, _sm.makeTranslation(x, y + 0.02, z)); },
+    end() { if (n || mesh.count) { mesh.count = n; mesh.instanceMatrix.needsUpdate = true; } },
   };
 }

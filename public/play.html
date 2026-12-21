@@ -247,6 +247,13 @@
     }
     return gameLoading;
   }
+  // 대기실에서 기다리는 동안 게임 화면을 미리 준비해 둠 (셰이더 만들기 등) → '시작' 뒤에 덜 기다림. 안 돼도 게임에는 지장 없음
+  function prepGame() {
+    loadGame().then(function (mod) {
+      if (!mod.prepare) return;
+      setTimeout(function () { if (!gameOn) mod.prepare().catch(function () {}); }, 600);
+    }).catch(function () {});
+  }
   function syncGame() {
     var want = !!me && !editing && !stopped && snap.phase !== 'lobby';
     if (want && !gameOn) {
@@ -422,7 +429,7 @@
       if (m.t === 'you') {
         if (!m.id) { hubGotYou = true; setTimeout(hubAutoJoin, 0); }
         if (m.id) {
-          me = m; editing = false; notice = ''; codeMode = false; $('code').value = ''; loadGame();
+          me = m; editing = false; notice = ''; codeMode = false; $('code').value = ''; prepGame();
           if (m.rec && m.rec.code) store.set(CODE_NAME, m.rec.code);
         }
         else {

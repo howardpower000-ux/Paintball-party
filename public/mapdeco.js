@@ -651,10 +651,12 @@ export function build(world, map, camera) {
   }
 
   // 하늘: 위는 맑은 파랑, 아래는 봄 안개 분홍 (안개 색과 이어짐), 해 쪽은 밝게. 카메라를 따라다님.
+  // 가장 먼 깊이(z = w)에 두고 다른 것을 다 그린 뒤에 그림 → 건물 · 나무 · 땅에 가려진 곳은 하늘 색을 계산하지 않음
+  // (예전엔 맨 먼저 화면 전체에 그리고 그 위를 다시 덮어 그려서, 화면의 대부분을 두 번 칠했음)
   {
     const sm = new THREE.ShaderMaterial({
       uniforms: { uTop: { value: new THREE.Color('#78b4ee') }, uMid: { value: new THREE.Color('#b9daf3') }, uHor: { value: new THREE.Color(map.skyHorizon || '#f7e4ea') }, uSun: { value: new THREE.Vector3(12, 24, 7).normalize() } },
-      vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = (projectionMatrix * modelViewMatrix * vec4(position, 1.0)).xyww; }',
       fragmentShader: 'uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uHor; uniform vec3 uSun; varying vec3 vD;\n' +
         'void main(){ float h = clamp(vD.y, 0.0, 1.0); vec3 c = mix(uHor, uMid, smoothstep(0.0, 0.22, h)); c = mix(c, uTop, smoothstep(0.2, 0.75, h));\n' +
         ' float s = max(dot(normalize(vD), uSun), 0.0); c += vec3(1.0, 0.92, 0.8) * (pow(s, 40.0) * 0.5 + pow(s, 6.0) * 0.12);\n' +
@@ -662,7 +664,7 @@ export function build(world, map, camera) {
       side: THREE.BackSide, depthWrite: false, fog: false,
     });
     const sky = new THREE.Mesh(new THREE.SphereGeometry(230, 24, 14), sm);
-    sky.userData.keep = true; sky.renderOrder = -10; sky.frustumCulled = false;
+    sky.userData.keep = true; sky.renderOrder = 10; sky.frustumCulled = false;
     world.add(sky); dyn.sky = sky;
   }
 
