@@ -219,7 +219,7 @@ let items = [];      // { id, kind: 'shield' | 'invis', x, z }
 let nextItemAt = 0, nextItemId = 1;
 // 대기실 설정 (노트북에서 켜고 끔)
 // site: 팀전 거점 (끄면 거점이 없고 킬로만 점수를 내는 순수 팀 대결)
-const settings = { site: true, rpg: true, ff: false, shield: true, invis: true };
+const settings = { site: true, rpg: true, ff: false, shield: true, invis: true, lite: false }; // lite: 가벼운 그래픽 (폰이 캐릭터·맵 장식을 단순하게 그림, 게임 규칙은 같음)
 const siteOn = () => mode === 'team' && settings.site; // 이번 팀전에 거점이 있는지
 function teamTarget() { return settings.site ? TEAM_TARGET : TEAM_KILL_TARGET; }
 function teamRpgAt() { return settings.site ? RPG_AT : Math.round(TEAM_KILL_TARGET / 2 / KILL_POINTS) * KILL_POINTS; }
@@ -1442,6 +1442,7 @@ function onSolo(p, m) {
   mode = m.mode; botLevel = m.level; weapon = m.weapon;
   if (typeof m.map === 'string' && MAPS[m.map] && supports(m.map, mode)) mapSel[mode] = m.map;
   if (mode === 'team' && typeof m.site === 'boolean') settings.site = m.site; // 폰에서 고른 거점 켜기·끄기
+  if (typeof m.lite === 'boolean') settings.lite = m.lite; // 폰에서 고른 가벼운 그래픽
   if (mode !== 'ffa') { p.team = 'blue'; }
   for (let i = 0; i < n; i++) addAiBot(mode === 'ffa' || mode === 'br' ? 'blue' : smallerTeam());
   solo = true;

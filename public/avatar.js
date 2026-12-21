@@ -1,5 +1,5 @@
 // 다른 플레이어 캐릭터 모양 — 귀여운 페인트볼 선수
-//  makeCharacter(info, color) → { group, arm, mat, gunAt, tubeAt, animate(dt, moved) }
+//  makeCharacter(info, color, { lite }) → { group, arm, mat, gunAt, tubeAt, animate(dt, moved) }
 //   group : 발끝이 0인 캐릭터 전체 (앞 = -z, 오른쪽 = +x)
 //   arm   : 총을 든 두 팔. 위아래 시점(pitch)만큼 rotation.x를 돌리면 어깨를 축으로 총과 같이 기울어짐
 //           총·RPG는 game.js가 gunAt / tubeAt 자리에 붙임
@@ -11,6 +11,10 @@
 //
 //  맞는 범위는 그대로 (game.js HIT_R 0.5625 · HIT_H 1.75 · 머리 HEAD_Y 1.2 위) — 몸은 폭 0.6m 안, 머리는 1.2m 위에 그림.
 //  그리기 부담: 몸 · 머리 · 다리 둘 · 팔 = 5덩어리 + 발밑 그림자. 모양은 머리 모양마다 한 번만 만들어 모두가 같이 씀.
+//
+//  가벼운 디자인(lite, 큰 화면 설정 '가벼운 그래픽'): 같은 옷색 · 머리 모양이지만 면을 줄이고 잔장식(귀 · 눈 반짝이 작은 것 · 앞머리 ·
+//  소매 끝 · 무릎 보호대 · 탄 통 · 가슴 무늬 · 버클 · 팔꿈치)을 빼고, 몸 · 머리 · 다리를 한 덩어리로 합침 → 몸 1 + 팔 1 덩어리.
+//  걷는 동작 · 발밑 그림자도 없음 (매 화면 계산 없음).
 import * as THREE from './vendor/three.module.min.js';
 
 // ----- 고치기 쉬운 숫자 -----
@@ -45,11 +49,11 @@ const T = [1, 0, 0], HR = [0, 1, 0], SK = [0, 0, 1], NO = [0, 0, 0];
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color();
 const UP = new THREE.Vector3(0, 1, 0), FWD = new THREE.Vector3(0, 0, 1);
 class Kit {
-  constructor() { this.parts = []; }
+  constructor(lite = false) { this.parts = []; this.off = [0, 0, 0]; this.lite = lite; }
   add(geo, { p = [0, 0, 0], r = null, q = null, s = 1, c = '#ffffff', m = NO } = {}) {
     if (q) _q.copy(q); else _q.setFromEuler(_e.set(...(r || [0, 0, 0])));
     _s.set(...(typeof s === 'number' ? [s, s, s] : s));
-    geo.applyMatrix4(_m.compose(_v.set(...p), _q, _s));
+    geo.applyMatrix4(_m.compose(_v.set(p[0] + this.off[0], p[1] + this.off[1], p[2] + this.off[2]), _q, _s)); // off: 부품 묶음을 통째로 옮김 (가벼운 디자인에서 한 덩어리로 합칠 때)
     if (!geo.index) geo.setIndex([...Array(geo.attributes.position.count).keys()]);
     this.parts.push({ geo, c: _c.set(c).toArray(), m });
     return this;
@@ -87,9 +91,11 @@ class Kit {
     return out;
   }
 }
-// 둥근 부품의 면 개수 (DETAIL). 1이면 매끈하지만 무거움. 0.7 → 캐릭터 하나 약 6천 삼각형 (예전 원통 캐릭터는 약 7백)
-const DETAIL = 0.7;
-const seg = (n) => Math.max(4, Math.round(n * DETAIL));
+// 둥근 부품의 면 개수. 1이면 매끈하지만 무거움. 0.7 → 캐릭터 하나 약 6천 삼각형 (예전 원통 캐릭터는 약 7백)
+const DETAIL = 0.7, DETAIL_LITE = 0.45; // 가벼운 디자인은 면을 더 줄임
+let detail = DETAIL;
+const seg = (n) => Math.max(4, Math.round(n * detail));
+function withDetail(d, fn) { const old = detail; detail = d; try { return fn(); } finally { detail = old; } }
 const sphere = (r, w = 18, h = 12, ...a) => new THREE.SphereGeometry(r, seg(w), seg(h), ...a);
 const cyl = (rt, rb, h, n = 18, open = false) => new THREE.CylinderGeometry(rt, rb, h, seg(n), 1, open);
 const torus = (r, tube, rs, ts, arc) => new THREE.TorusGeometry(r, tube, Math.max(4, seg(rs)), seg(ts), arc);
@@ -103,8 +109,7 @@ function onHead(dx, dy, rad = HEAD_R, lift = 0) {
 }
 
 // ----- 몸통 (모든 캐릭터 같음) -----
-function bodyGeo() {
-  const k = new Kit();
+function bodyParts(k) {
   // 유니폼 몸통: 아래가 살짝 좁고 가슴이 둥근 모양, 앞뒤로 조금 납작
   const prof = [[0.2, 0.6], [0.245, 0.66], [0.275, 0.8], [0.29, 0.94], [0.282, 1.05], [0.245, 1.13], [0.16, 1.185], [0.07, 1.205], [0.001, 1.21]].map(([r, y]) => new THREE.Vector2(r, y));
   k.add(new THREE.LatheGeometry(prof, seg(22)), { s: [1, 1, 0.82], m: T });
@@ -113,42 +118,41 @@ function bodyGeo() {
   // 목둘레 (흰 칼라)
   k.add(torus(0.105, 0.028, 8, 20), { p: [0, 1.175, 0], r: [Math.PI / 2, 0, 0], s: [1, 0.85, 1] });
   // 가슴 무늬: 흰 동그라미 안에 옷색 물감 방울
-  k.add(sphere(0.06, 14, 8), { p: [-0.11, 1.0, -0.222], s: [1, 1, 0.25] });
-  k.add(sphere(0.032, 12, 8), { p: [-0.11, 0.995, -0.236], s: [1, 1.15, 0.3], m: T, c: '#d8d8d8' });
+  if (!k.lite) {
+    k.add(sphere(0.06, 14, 8), { p: [-0.11, 1.0, -0.222], s: [1, 1, 0.25] });
+    k.add(sphere(0.032, 12, 8), { p: [-0.11, 0.995, -0.236], s: [1, 1.15, 0.3], m: T, c: '#d8d8d8' });
+  }
   // 목
   k.add(cyl(0.085, 0.09, 0.12, 12), { p: [0, 1.22, 0], m: SK });
   // 어깨 (둥글게)
   for (const sx of [-1, 1]) k.add(sphere(0.085, 14, 10), { p: [sx * SHOULDER_X, SHOULDER_Y - 0.01, 0], s: [1, 0.85, 1], m: T });
   // 허리띠 + 버클
   k.add(cyl(0.252, 0.252, 0.07, 22), { p: [0, 0.645, 0], s: [1, 1, 0.86], c: DARK });
-  k.add(new THREE.BoxGeometry(0.09, 0.06, 0.03), { p: [0, 0.645, -0.218], c: '#f2c14e' });
+  if (!k.lite) k.add(new THREE.BoxGeometry(0.09, 0.06, 0.03), { p: [0, 0.645, -0.218], c: '#f2c14e' });
   // 엉덩이 (바지)
   k.add(cyl(0.225, 0.2, 0.16, 18), { p: [0, 0.55, 0], s: [1, 1, 0.86], c: PANTS });
   k.add(sphere(0.2, 18, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), { p: [0, 0.48, 0], s: [1.1, 0.5, 0.95], c: PANTS });
   // 등: 페인트볼 탄 통(팟) 세 개를 꽂은 허리 가방
+  if (k.lite) return;
   k.add(new THREE.BoxGeometry(0.36, 0.13, 0.1), { p: [0, 0.7, 0.24], c: DARK });
   for (const px of [-0.11, 0, 0.11]) {
     k.add(cyl(0.045, 0.045, 0.24, 12), { p: [px, 0.83, 0.275], r: [0.12, 0, 0], c: '#d9dfec' });
     k.add(cyl(0.049, 0.049, 0.04, 12), { p: [px, 0.955, 0.29], r: [0.12, 0, 0], m: T });
   }
-  return k.build();
 }
 
 // ----- 다리 (엉덩이 축 기준, 한쪽) -----
-function legGeo() {
-  const k = new Kit();
+function legParts(k) {
   k.limb([0, 0, 0], [0, -0.46, 0], 0.088, { c: PANTS });
-  k.add(sphere(0.064, 12, 8), { p: [0, -0.3, -0.068], s: [1.05, 1.1, 0.5], m: T, c: '#d6d6d6' }); // 무릎 보호대 (옷색)
+  if (!k.lite) k.add(sphere(0.064, 12, 8), { p: [0, -0.3, -0.068], s: [1.05, 1.1, 0.5], m: T, c: '#d6d6d6' }); // 무릎 보호대 (옷색)
   k.add(sphere(0.1, 16, 10), { p: [0, -0.535, -0.045], s: [0.95, 0.62, 1.42], c: SHOE }); // 운동화
   k.add(new THREE.BoxGeometry(0.17, 0.032, 0.27), { p: [0, -0.585, -0.045], m: T, c: '#c8c8c8' }); // 옷색 밑창
-  return k.build();
 }
 
 // ----- 팔 (어깨 축 기준, 두 팔 한 덩어리) -----
 const GUN_AT = [0.09, -0.09, -0.38];   // 총 자리 (팔 기준)
 const TUBE_AT = [0.31, 0.15, -0.06];   // RPG 자리 (오른쪽 어깨에 멤, 얼굴에 안 겹치게 바깥쪽)
-function armGeo() {
-  const k = new Kit();
+function armParts(k) {
   const g = (x, y, z) => [GUN_AT[0] + x, GUN_AT[1] + y, GUN_AT[2] + z];
   const LOWER = { m: T, c: '#e2e2e2' }; // 아래팔은 조금 진한 옷색 (긴소매)
   // 오른팔: 어깨 → 팔꿈치(조금 바깥 · 뒤) → 손잡이
@@ -157,27 +161,27 @@ function armGeo() {
   const ls = [-SHOULDER_X, 0, 0], le = [-0.2, -0.24, -0.2], lh = g(-0.01, -0.08, -0.15);
   for (const [s, e, h] of [[rs, re, rh], [ls, le, lh]]) {
     k.limb(s, e, 0.066, { m: T });
-    k.add(sphere(0.066, 12, 10), { p: e, m: T });
+    if (!k.lite) k.add(sphere(0.066, 12, 10), { p: e, m: T });
     k.limb(e, h, 0.058, LOWER);
     const d = new THREE.Vector3(...h).sub(new THREE.Vector3(...e)).normalize();
     const cuff = new THREE.Vector3(...h).addScaledVector(d, -0.06);
-    k.add(cyl(0.064, 0.064, 0.03, 14), { p: cuff.toArray(), q: new THREE.Quaternion().setFromUnitVectors(UP, d), m: [0.35, 0, 0] }); // 연한 옷색 소매 끝
+    if (!k.lite) k.add(cyl(0.064, 0.064, 0.03, 14), { p: cuff.toArray(), q: new THREE.Quaternion().setFromUnitVectors(UP, d), m: [0.35, 0, 0] }); // 연한 옷색 소매 끝
     k.add(sphere(0.062, 12, 10), { p: h, m: SK });
   }
-  return k.build();
 }
 
 // ----- 머리 (머리 가운데 기준) -----
 function face(k) {
   k.add(sphere(HEAD_R, 24, 18), { m: SK });
   // 귀
-  for (const sx of [-1, 1]) k.add(sphere(0.058, 10, 8), { p: [sx * 0.262, -0.035, 0.01], s: [0.55, 1, 0.8], m: SK, c: '#f0f0f0' });
+  if (!k.lite) for (const sx of [-1, 1]) k.add(sphere(0.058, 10, 8), { p: [sx * 0.262, -0.035, 0.01], s: [0.55, 1, 0.8], m: SK, c: '#f0f0f0' });
   // 눈 (까만 타원 + 반짝이)
   for (const sx of [-1, 1]) {
     const e = onHead(sx * 0.098, -0.02);
     k.add(sphere(0.05, 14, 10), { p: e.p, q: e.q, s: [0.8, 1.12, 0.32], c: '#1e2030' });
     const h1 = onHead(sx * 0.098 - 0.016, 0.006, HEAD_R, 0.012);
     k.add(sphere(0.016, 8, 6), { p: h1.p, q: h1.q, s: [1, 1, 0.5] });
+    if (k.lite) continue;
     const h2 = onHead(sx * 0.098 + 0.014, -0.04, HEAD_R, 0.01);
     k.add(sphere(0.008, 6, 4), { p: h2.p, q: h2.q, s: [1, 1, 0.5] });
   }
@@ -193,7 +197,7 @@ function face(k) {
 function hair(k, { top = true, back = 0.78, fringe = true, r = HEAD_R * 1.055 } = {}) {
   if (top) k.add(sphere(r, 24, 8, 0, Math.PI * 2, 0, Math.PI * 0.36), { m: HR, p: [0, 0.004, 0] });
   k.add(sphere(r, 24, 10, -0.32, Math.PI + 0.64, Math.PI * 0.3, Math.PI * (back - 0.3)), { m: HR, p: [0, 0.004, 0] });
-  if (fringe) {
+  if (fringe && !k.lite) {
     for (const [dx, dy, sc, rz] of [[-0.15, 0.115, 1.05, 0.5], [-0.07, 0.135, 1.15, 0.2], [0.02, 0.14, 1.2, -0.1], [0.1, 0.13, 1.1, -0.35], [0.17, 0.1, 0.95, -0.6]]) {
       const f = onHead(dx, dy, r, -0.006);
       const q = f.q.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, rz)));
@@ -212,8 +216,7 @@ function goggles(k, rad, dy = 0.15, strapTilt = 0.42) {
   const sh = onHead(-0.07, dy + 0.018, rad, 0.066);
   k.add(sphere(0.014, 8, 6), { p: sh.p, q: sh.q, s: [1.6, 1, 0.5] });
 }
-function headGeo(style) {
-  const k = new Kit();
+function headParts(k, style) {
   face(k);
   const R = HEAD_R;
   if (style === 'cap') {
@@ -272,7 +275,6 @@ function headGeo(style) {
     k.add(sphere(0.085, 12, 10), { p: [0, -0.1, 0.38], s: [1, 1.2, 1], m: HR });
     k.add(torus(0.06, 0.022, 6, 16), { p: [0, 0.15, 0.26], r: [0.9, 0, 0], m: T });
   }
-  return k.build();
 }
 
 // 발밑 동그란 그림자
@@ -289,10 +291,20 @@ function shared() {
   if (SH) return SH;
   const shadowGeo = new THREE.PlaneGeometry(0.95, 0.95).rotateX(-Math.PI / 2); shadowGeo.userData.shared = true;
   const shadowMat = new THREE.MeshBasicMaterial({ map: shadowTex(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }); shadowMat.userData.shared = true;
-  SH = { body: bodyGeo(), leg: legGeo(), arm: armGeo(), heads: {}, shadowGeo, shadowMat };
+  const one = (fn, lite = false) => withDetail(lite ? DETAIL_LITE : DETAIL, () => { const k = new Kit(lite); fn(k); return k.build(); });
+  SH = { body: one(bodyParts), leg: one(legParts), arm: one(armParts), heads: {}, lite: {}, liteArm: one(armParts, true), one, shadowGeo, shadowMat };
   return SH;
 }
-function headFor(style) { const S = shared(); return S.heads[style] || (S.heads[style] = headGeo(style)); }
+function headFor(style) { const S = shared(); return S.heads[style] || (S.heads[style] = S.one((k) => headParts(k, style))); }
+// 가벼운 디자인: 몸 + 곧게 선 두 다리 + 머리를 한 덩어리로 (머리 모양마다 하나)
+function liteFor(style) {
+  const S = shared();
+  return S.lite[style] || (S.lite[style] = S.one((k) => {
+    bodyParts(k);
+    for (const sx of [-1, 1]) { k.off = [sx * HIP_X, HIP_Y, 0]; legParts(k); }
+    k.off = [0, HEAD_Y, 0]; headParts(k, style);
+  }, true));
+}
 
 // 캐릭터마다 재질 하나: 바탕색 × (옷색 · 머리색 · 피부색을 부품마다 섞음) + 가장자리를 살짝 밝게 (배경에서 잘 보이게)
 function makeMat(color, look) {
@@ -312,10 +324,18 @@ function makeMat(color, look) {
   return mat;
 }
 
-export function makeCharacter(info, color) {
+export function makeCharacter(info, color, opt = {}) {
   const S = shared();
   const look = lookOf(info);
   const mat = makeMat(color, look);
+  if (opt.lite) {
+    const group = new THREE.Group();
+    const arm = new THREE.Group();
+    arm.position.set(0, SHOULDER_Y, 0);
+    arm.add(new THREE.Mesh(S.liteArm, mat));
+    group.add(new THREE.Mesh(liteFor(look.style), mat), arm);
+    return { group, arm, mat, head: null, look, gunAt: GUN_AT, tubeAt: TUBE_AT, lite: true, animate() {} };
+  }
   const group = new THREE.Group();
   const root = new THREE.Group(); // 걸을 때 통통 튀는 부분 (그림자는 바닥에 그대로)
   const body = new THREE.Mesh(S.body, mat);
