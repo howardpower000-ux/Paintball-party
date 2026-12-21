@@ -177,9 +177,9 @@ function ctfTick(now) {
       const h = findPlayer(f.holder);
       if (!h || !h.connected || h.hp <= 0) { if (h) dropFlagOf(h); else { returnFlag(f); flagEvent('return', t, null); } continue; }
       f.x = h.x; f.z = h.z;
-      // 우리 기지에 찍기: 우리 깃발이 기지에 있어야 득점
+      // 우리 기지에 찍기: 우리 깃발을 뺏겼거나 떨어져 있어도 득점 (양쪽이 동시에 들고 있으면 먼저 찍는 팀이 점수)
       const home = ctf.flags[h.team];
-      if (home.state === 'base' && Math.hypot(h.x - home.bx, h.z - home.bz) < FLAG_R) {
+      if (Math.hypot(h.x - home.bx, h.z - home.bz) < FLAG_R) {
         ctf.score[h.team]++; h.score += CTF_CAP_POINTS;
         returnFlag(f);
         flagEvent('cap', h.team, h);
@@ -1239,15 +1239,7 @@ function botGoal(p, L, now, foe) {
   // 2) 깃발 뺏기
   if (ctf) {
     const mine = ctf.flags[p.team], theirs = ctf.flags[other(p.team)];
-    if (theirs.holder === p.id) { // 들고 있으면 집으로. 우리 깃발도 뺏겼는데 도와줄 팀원이 없으면 직접 쫓아감
-      if (mine.state === 'dropped') return [mine.x, mine.z];
-      if (mine.state === 'carried') {
-        const helpers = [...players.values()].filter((q) => q !== p && q.team === p.team && q.hp > 0 && !q.benched && !dummy(q));
-        const h = findPlayer(mine.holder);
-        if (!helpers.length && h) return [h.x, h.z];
-      }
-      return [mine.bx, mine.bz];
-    }
+    if (theirs.holder === p.id) return [mine.bx, mine.bz]; // 들고 있으면 곧장 우리 기지로 (우리 깃발이 없어도 찍으면 득점)
     if (mine.state === 'carried') { const h = findPlayer(mine.holder); if (h) return [h.x, h.z]; } // 우리 깃발 쫓기 (깃발 든 사람은 모두에게 보임)
     if (mine.state === 'dropped') return [mine.x, mine.z];                     // 떨어진 우리 깃발 되찾기
     if (b.role === 'def') { if (!b.goal || Math.hypot(b.goal[0] - mine.bx, b.goal[1] - mine.bz) > 9 || Math.random() < 0.05) return randomWalkPoint(mine.bx, mine.bz, 7); return b.goal; }
