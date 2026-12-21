@@ -4,6 +4,7 @@ import * as THREE from './vendor/three.module.min.js';
 import { makeSkinGun } from './gunskins.js';
 import { makeCharacter } from './avatar.js';
 import * as Deco from './mapdeco.js'; // 꾸민 맵(벚꽃 정원)의 그림
+import * as Roof from './roofdeco.js'; // 꾸민 맵(루프탑 라운지)의 그림
 
 // ----- 조작감 / 밸런스 숫자 -----
 const SPEED = 7.0;          // 이동 속도 (m/s)
@@ -351,8 +352,13 @@ const THEMES = {
   canyon:  { sky: '#ffdcb0', fog: [70, 180], light: [1.5, 1.7], outer: '#a07a52', kinds: { rock: '#8a6f55', low: '#c98f4e' } },
   // 벚꽃 정원: 하늘·안개가 봄 안개 분홍으로 이어지고, 해는 따뜻한 색. 정자·석등·연못 등은 mapdeco.js가 그림
   blossom: { sky: '#f7e4ea', fog: [60, 210], light: [1.35, 1.75], outer: '#f1e6cf', kinds: { trunk: '#6b4637' }, bush: ['#4e9a4c', '#5aa356'],
-    sun: '#fff1dc', hemi: ['#fff6fa', '#c2a7a2'], deco: true },
+    sun: '#fff1dc', hemi: ['#fff6fa', '#c2a7a2'], deco: Deco },
+  // 루프탑 라운지: 해 질 녘. 안개는 지평선 복숭아빛, 해는 남남서에서 낮고 따뜻하게. 유리 난간·풀·도시는 roofdeco.js가 그림
+  rooftop: { sky: '#eeaa92', fog: [70, 330], light: [1.25, 1.9], outer: '#d6d0c6', kinds: {}, bush: ['#97a55e', '#899852'],
+    sun: '#ffc58f', hemi: ['#ffd8c8', '#5b5470'], sunPos: [-9, 14, 22], bushSmooth: true, deco: Roof },
 };
+// 꾸민 맵이면 그 맵의 그림 모듈 (THEMES의 deco). buildWorld가 정하고 step이 매 화면 tick을 부름
+let DECO = null;
 const theme = () => THEMES[map.theme] || THEMES.arena;
 const pitDepth = () => map.pitDepth || (map.river && map.river.depth) || (map.canyon && map.canyon.depth) || 3;
 let bridgeOpen = true, bridgeLeft = 0, lastBeep = -1;
@@ -523,8 +529,8 @@ function groundPiece(x0, x1) {
       g.strokeRect((st.x0 - x0) * S, (st.z0 + map.d / 2) * S, (st.x1 - st.x0) * S, (st.z1 - st.z0) * S);
       g.setLineDash([]);
     }
-  } else if (th === 'blossom') {
-    Deco.paintGround(g, map, x0, x1, S); // 잔디 · 돌길 · 섬 · 그림자 · 꽃잎
+  } else if (THEMES[th] && THEMES[th].deco) {
+    THEMES[th].deco.paintGround(g, map, x0, x1, S); // 꾸민 맵: 벚꽃 정원(잔디·돌길·섬·꽃잎) · 루프탑(타일·데크·그림자·번진 빛)
   } else {
     g.fillStyle = '#d6d1c2'; g.fillRect(0, 0, c.width, c.height);
     g.strokeStyle = 'rgba(60,60,80,.13)'; g.lineWidth = 2;
@@ -580,7 +586,10 @@ function buildWorld() {
   scene.fog = new THREE.Fog(TH.sky, TH.fog[0], TH.fog[1]);
   hemi.intensity = TH.light[0]; sun.intensity = TH.light[1];
   sun.color.set(TH.sun || '#ffffff'); hemi.color.set(TH.hemi ? TH.hemi[0] : '#ffffff'); hemi.groundColor.set(TH.hemi ? TH.hemi[1] : '#8d93a6');
-  Deco.begin({ lite }); worldLite = lite;
+  sun.position.set(...(TH.sunPos || [12, 24, 7]));
+  DECO = TH.deco || null;
+  if (DECO) DECO.begin({ lite, map });
+  worldLite = lite;
   const lam = (color, flat) => new THREE.MeshLambertMaterial({ color, flatShading: !!flat });
   movingDecks.length = 0;
   bridgeOpen = true; bridgeLeft = 0; lastBeep = -1;
@@ -668,7 +677,7 @@ function buildWorld() {
   const outer = lam(TH.outer);
   const addSolid = (x, z, sx, sz, y0, h) => solids.push({ x0: x - sx / 2, x1: x + sx / 2, y0, y1: y0 + h, z0: z - sz / 2, z1: z + sz / 2 });
   for (const b of map.boxes) {
-    let m = Deco.box(b); // 정자 기둥 · 석등 · 둘레돌 · 난간 · 돌담 · 화분 · 정원석 (그 밖의 종류는 null)
+    let m = DECO ? DECO.box(b) : null; // 꾸민 맵의 상자 모양 (그 맵이 모르는 종류는 null → 아래 기본 모양)
     if (m) { /* 위에서 만듦 */ } else if (b.kind === 'trunk') m = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.38, b.h, 10), mats.trunk);
     else if (b.kind === 'container') m = makeContainer(b);
     else if (b.kind === 'fountain') m = makeFountain(b, mats.fountain);
@@ -680,8 +689,10 @@ function buildWorld() {
   }
   const H = map.wallH, T = 0.6;
   const wallAt = (x, z, sx, sz) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(sx, H, sz), outer);
-    m.position.set(x, H / 2, z); world.add(m);
+    if (!(DECO && DECO.ownWalls)) { // 루프탑은 유리 난간을 roofdeco.js가 그림 (막히는 건 그대로)
+      const m = new THREE.Mesh(new THREE.BoxGeometry(sx, H, sz), outer);
+      m.position.set(x, H / 2, z); world.add(m);
+    }
     addSolid(x, z, sx, sz, 0, H);
   };
   wallAt(0, -map.d / 2 - T / 2, map.w + T * 2, T);
@@ -691,8 +702,8 @@ function buildWorld() {
 
   // 나무: 줄기는 막히고, 잎은 머리 위 장식
   const leaf = lam('#2f8f4e', true), leaf2 = lam('#3da35a', true);
-  map.trees.forEach((t, ti) => { if (TH.deco) world.add(Deco.tree(t, ti)); }); // 벚나무 · 소나무
-  for (const t of TH.deco ? [] : map.trees) {
+  map.trees.forEach((t, ti) => { if (DECO) world.add(DECO.tree(t, ti)); }); // 꾸민 맵의 나무 (벚나무·소나무, 단풍·올리브)
+  for (const t of DECO ? [] : map.trees) {
     const c1 = new THREE.Mesh(new THREE.ConeGeometry(2.1, 3.2, 8), leaf);
     c1.position.set(t.x, 2.6 + 1.3, t.z);
     const c2 = new THREE.Mesh(new THREE.ConeGeometry(1.5, 2.6, 8), leaf2);
@@ -709,7 +720,7 @@ function buildWorld() {
   // 부시: 밖에서는 안이 안 보이고, 안에서는 밖이 보임. 총알은 통과.
   // 겉면이 한 겹뿐인 울퉁불퉁한 덩어리라서, 안에 들어가면 면이 뒤집혀 보이지 않게 됨.
   const bc = TH.bush || ['#58b85c', '#4aa653'];
-  const bm = [lam(bc[0], true), lam(bc[1], true)];
+  const bm = [lam(bc[0], !TH.bushSmooth), lam(bc[1], !TH.bushSmooth)]; // 루프탑 그라스 화단은 매끈하게 (각지면 바위처럼 보임)
   map.bushes.forEach((b, bi) => {
     const geo = new THREE.IcosahedronGeometry(1, 2);
     const pos = geo.attributes.position;
@@ -724,9 +735,9 @@ function buildWorld() {
     m.scale.set(b.r, b.r * 0.95, b.r);
     m.position.set(b.x, 1.1, b.z);
     world.add(m);
-    if (TH.deco) Deco.bushFlowers(world, b, bi); // 철쭉 꽃
+    if (DECO) DECO.bushFlowers(world, b, bi); // 철쭉 꽃 · 그라스 잎과 이삭
   });
-  if (TH.deco) Deco.build(world, map, camera); // 연못 · 다리 · 팔각정 · 문 · 담 기와 · 담 너머 풍경 · 하늘 · 꽃잎
+  if (DECO) DECO.build(world, map, camera); // 벚꽃: 연못·다리·팔각정·문·담 너머 풍경·하늘·꽃잎 / 루프탑: 풀·퍼걸러·카바나·유리 난간·도시·하늘
   mergeStatic(world);
   world.add(splatIM = makeSplatLayer());
   buildBoxGrid();
@@ -908,7 +919,7 @@ function onGround(x, z) {
 }
 
 function fallText(short) {
-  if (map.pools && map.pools.length) return short ? '연못에 빠짐' : '연못에 빠졌어요';
+  if (map.pools && map.pools.length) { const w = map.waterName || '연못'; return short ? w + '에 빠짐' : w + '에 빠졌어요'; }
   if (map.holes && map.holes.length) return short ? '얼음에 빠짐' : '얼음 구멍에 빠졌어요';
   if (map.canyon) return short ? '협곡으로 추락' : '협곡으로 떨어졌어요';
   return short ? '강에 빠짐' : '강에 빠졌어요';
@@ -2113,7 +2124,7 @@ function step(dt, now) {
   updateBooms(dt);
   if (brMode) { updateZone(); drawMini(now); updateSupplies(now); updateSwap(); }
   updateBridges(dt);
-  Deco.tick(dt, camera); // 꾸민 맵: 물결 · 잉어 · 꽃잎 (다른 맵은 아무것도 안 함)
+  if (DECO) DECO.tick(dt, camera); // 꾸민 맵: 물결 · 잉어 · 꽃잎 · 불꽃 · 장애등
   updateFlags(dt, now);
   cullChunks();
   updateTracers(dt);

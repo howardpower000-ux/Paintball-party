@@ -802,7 +802,7 @@
     SFX.play('fall', 0.6);
     var d = document.createElement('div');
     var b = document.createElement('b'); b.textContent = v.name; b.style.color = colorOf(v);
-    d.appendChild(b); d.appendChild(document.createTextNode(MAP && MAP.pools && MAP.pools.length ? ' 연못에 빠짐' : MAP && MAP.holes && MAP.holes.length ? ' 얼음에 빠짐' : MAP && MAP.canyon ? ' 협곡으로 추락' : ' 강에 빠짐'));
+    d.appendChild(b); d.appendChild(document.createTextNode(MAP && MAP.pools && MAP.pools.length ? ' ' + (MAP.waterName || '연못') + '에 빠짐' : MAP && MAP.holes && MAP.holes.length ? ' 얼음에 빠짐' : MAP && MAP.canyon ? ' 협곡으로 추락' : ' 강에 빠짐'));
     var f = $('feed'); f.appendChild(d);
     while (f.children.length > 4) f.removeChild(f.firstChild);
   }
@@ -826,7 +826,7 @@
     if (!MAPS) return;
     MAP = MAPS[snap.map || (teamish() ? 'team' : 'ffa')];
     var TH = { field: ['#6f7460', '#9cc47a'], yard: ['#55585d', '#8b8d8f'], garden: ['#5d7a4a', '#a9cf87'], ice: ['#8fa3b3', '#cfe6f2'],
-      factory: ['#3a3d44', '#9d988f'], canyon: ['#8a6a48', '#d9b98a'], br: ['#4f6b3c', '#93bf6e'], blossom: ['#8c7a68', '#a6cf86'] }[MAP.theme] || ['#4a5173', '#d6d1c2'];
+      factory: ['#3a3d44', '#9d988f'], canyon: ['#8a6a48', '#d9b98a'], br: ['#4f6b3c', '#93bf6e'], blossom: ['#8c7a68', '#a6cf86'], rooftop: ['#3d3a4a', '#d3ccc2'] }[MAP.theme] || ['#4a5173', '#d6d1c2'];
     var field = MAP.theme === 'field', yard = MAP.theme === 'yard';
     var pad = Math.max(20, Math.min(cw, ch) * 0.05);
     var S = Math.min((cw - pad * 2) / MAP.w, (ch - pad * 2) / MAP.d);
@@ -869,6 +869,11 @@
       });
     }
     // 꾸민 맵(벚꽃 정원): 마당·돌길·섬 바닥, 연못 물, 다리, 팔각정
+    // 꾸민 맵(루프탑 라운지): 나무 데크·현무암·오크 바닥, 수영장, 퍼걸러·카바나·차양 테두리
+    (MAP.deco || []).forEach(function (p) {
+      if (p.t === 'floor') { g.fillStyle = p.s === 'deck' ? '#a5764f' : p.s === 'dark' ? '#5a5754' : '#c49c6e'; g.fillRect(X(p.x0), Y(p.z0), (p.x1 - p.x0) * S, (p.z1 - p.z0) * S); }
+      if (p.t === 'pool') { g.fillStyle = '#38b8cf'; g.fillRect(X(p.x0), Y(p.z0), (p.x1 - p.x0) * S, (p.z1 - p.z0) * S); }
+    });
     (MAP.deco || []).forEach(function (p) {
       if (p.t === 'path') { g.fillStyle = p.s === 'yard' ? '#eadfc4' : '#d9d2c2'; g.fillRect(X(p.x0), Y(p.z0), (p.x1 - p.x0) * S, (p.z1 - p.z0) * S); }
     });
@@ -879,6 +884,7 @@
     });
     (MAP.deco || []).forEach(function (p) {
       if (p.t === 'bridge') { g.fillStyle = p.s === 'wood' ? '#c08452' : '#d6d0c2'; g.fillRect(X(p.x0), Y(p.z0), (p.x1 - p.x0) * S, (p.z1 - p.z0) * S); }
+      if (p.t === 'pergola' || p.t === 'cabana' || p.t === 'canopy') { g.lineWidth = 1.5; g.strokeStyle = 'rgba(40,40,46,.55)'; g.strokeRect(X(p.x0), Y(p.z0), (p.x1 - p.x0) * S, (p.z1 - p.z0) * S); }
       if (p.t === 'pavilion') {
         g.beginPath();
         for (var k = 0; k <= 8; k++) { var a = Math.PI / 8 + k * Math.PI / 4, rr = p.r + 1.0; if (k) g.lineTo(X(p.x + Math.cos(a) * rr), Y(p.z + Math.sin(a) * rr)); else g.moveTo(X(p.x + Math.cos(a) * rr), Y(p.z + Math.sin(a) * rr)); }
@@ -908,7 +914,9 @@
     // 엄폐물, 창고 벽
     var KC = MAP.theme && MAP.theme !== 'arena' ? { tall: '#7d8494', low: '#c98f4e', wall: '#8f3f2f' } : { tall: '#343a58', low: '#f0a23c' };
     var KK = { hedge: '#2f7a3d', fountain: '#9ec7e6', rock: '#7d7f86', ice: '#8fc8e6', belt: '#4b4f57', pillar: '#2b2d33', crate: '#b98a4e', tank: '#6b7a5a', machine: '#5a5f6b',
-      post: '#a8382c', lantern: '#f3d98a', curb: '#b9b2a4', rail: '#a8382c', srail: '#b9b2a4', dam: '#8d8273', planter: '#d77aa6', stone: '#8f8b84' };
+      post: '#a8382c', lantern: '#f3d98a', curb: '#b9b2a4', rail: '#a8382c', srail: '#b9b2a4', dam: '#8d8273', planter: '#d77aa6', stone: '#8f8b84',
+      core: '#8d8a86', slat: '#6b4a34', cwall: '#5f8a52', bar: '#3d2f27', steel: '#1f2024', coping: '#e2dbcf', lounger: '#f0ece4', daybed: '#efe8dc',
+      sofa: '#c9bfb0', ctable: '#6b4a34', fire: '#e0763c', plinth: '#f2f0ec', rplanter: '#e6e2dc', tplanter: '#4a4b4e' };
     for (var kk in KK) KC[kk] = KK[kk];
     MAP.boxes.forEach(function (b) {
       if (b.kind === 'roof') { g.globalAlpha = 0.22; g.fillStyle = '#3d4350'; g.fillRect(X(b.x - b.sx / 2), Y(b.z - b.sz / 2), b.sx * S, b.sz * S); g.globalAlpha = 1; return; }
@@ -918,10 +926,10 @@
     });
     // 부시, 나무
     MAP.bushes.forEach(function (b) {
-      g.globalAlpha = 0.6; g.beginPath(); g.arc(X(b.x), Y(b.z), b.r * S, 0, Math.PI * 2); g.fillStyle = MAP.theme === 'ice' ? '#a3955a' : '#4aa653'; g.fill(); g.globalAlpha = 1;
+      g.globalAlpha = 0.6; g.beginPath(); g.arc(X(b.x), Y(b.z), b.r * S, 0, Math.PI * 2); g.fillStyle = MAP.theme === 'ice' ? '#a3955a' : MAP.theme === 'rooftop' ? '#97a55e' : '#4aa653'; g.fill(); g.globalAlpha = 1;
     });
     MAP.trees.forEach(function (t) {
-      g.globalAlpha = 0.55; g.beginPath(); g.arc(X(t.x), Y(t.z), 1.9 * S, 0, Math.PI * 2); g.fillStyle = MAP.theme === 'blossom' && t.k !== 'pine' ? '#f29bb8' : '#2f8f4e'; g.fill(); g.globalAlpha = 1;
+      g.globalAlpha = 0.55; g.beginPath(); g.arc(X(t.x), Y(t.z), 1.9 * S, 0, Math.PI * 2); g.fillStyle = t.k === 'maple' ? '#d0533a' : t.k === 'olive' ? '#8fa07c' : MAP.theme === 'blossom' && t.k !== 'pine' ? '#f29bb8' : '#2f8f4e'; g.fill(); g.globalAlpha = 1;
       g.beginPath(); g.arc(X(t.x), Y(t.z), 0.4 * S, 0, Math.PI * 2); g.fillStyle = '#7a5536'; g.fill();
     });
     }
