@@ -213,7 +213,7 @@
   .mapbox #map { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   /* 3D 중계 중에는 지도를 오른쪽 아래에 작게 (소리 단추 위). 다시 보기 중에는 숨김 */
   .mapbox.cast3d #map { z-index: 2; inset: auto 20px 68px auto; width: clamp(200px, 21%, 380px); height: clamp(120px, 24%, 270px); border-radius: 16px; background: rgba(20,21,28,.72); transition: opacity .2s; }
-  .mapbox.cast3d.replay #map { opacity: 0; }
+  .mapbox .cast.replay + #map { opacity: 0; }
   .mapbox .cast { display: none; }
   .mapbox.cast3d .cast { display: block; }
   .castbtns { position: absolute; right: 20px; top: 20px; z-index: 4; display: none; gap: 10px; }

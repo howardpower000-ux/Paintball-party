@@ -54,6 +54,7 @@ const CSS = `
 .cast .kill { position: absolute; left: 50%; bottom: 28px; transform: translate(-50%, 0); display: flex; flex-direction: column; align-items: center; gap: 8px; opacity: 0; }
 .cast .kill.on { opacity: 1; }
 .cast.replay .kill { bottom: calc(7.5% + 22px); }
+@media (max-width: 1250px) { .cast .kill, .cast.replay .kill { bottom: 128px; } }
 .cast .kill .l { display: flex; align-items: center; gap: 14px; padding: 9px 24px; border-radius: 16px; background: rgba(20,21,28,.84); font-size: clamp(26px, 2.6vw, 46px); font-weight: 900; font-style: italic; white-space: nowrap; }
 .cast .kill .l svg { width: 1.05em; height: 1.05em; flex: none; }
 .cast .kill .chips { display: flex; gap: 8px; }
@@ -425,7 +426,7 @@ function choose(tp, t, id, to, horizon, killT, types, avoid) {
 function cutTo(q) {
   if (!q) return;
   shot = q; lastType = q.type; occluded = 0; q.t0 = head;
-  if (place(q, cur, head, want)) { cam.pos.copy(want.pos); cam.look.copy(want.look); cam.at.copy(want.at); cam.fov = want.fov; }
+  if (place(q, cur, head, want)) { cam.pos.copy(want.pos); cam.look.copy(want.look); cam.at.copy(want.at); cam.fov = want.fov; put3d(); } // (이름표 크기가 카메라 자리를 보므로 바로 옮김)
   S.cut(); cuts++;
 }
 let cuts = 0;
@@ -435,6 +436,9 @@ function aim(dt) {
   const k = shot.type === 'ball' ? 1 : 1 - Math.exp(-dt * 9), kl = shot.type === 'ball' ? 1 : 1 - Math.exp(-dt * 7);
   cam.pos.add(want.at).sub(cam.at); cam.look.add(want.at).sub(cam.at); cam.at.copy(want.at); // 주인공이 움직인 만큼은 그대로 따라가고, 그 둘레에서 도는 것만 부드럽게
   cam.pos.lerp(want.pos, k); cam.look.lerp(want.look, kl); cam.fov += (want.fov - cam.fov) * kl;
+  put3d();
+}
+function put3d() {
   const C = S.camera;
   C.position.copy(cam.pos); C.lookAt(cam.look);
   if (Math.abs(C.fov - cam.fov) > 0.05) { C.fov = cam.fov; C.updateProjectionMatrix(); }
