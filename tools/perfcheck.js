@@ -5,7 +5,7 @@
 //  node tools/perfcheck.js blossom br         고른 맵만 (maps.json의 id)
 //  MODE=ffa|team|ctf|br  BOTS=5(안 주면 꽉 차게)  LVL=hard  WEAPON=normal|mg|sniper|rpg  SECS=12(재는 시간)
 //  SLOW=4       폰처럼 느린 CPU 흉내 (배수)
-//  LOBBY=4000   시작을 누르기 전에 대기실에서 기다리는 시간(ms)
+//  LOBBY=12000  시작을 누르기 전에 대기실에서 기다리는 시간(ms). 이동안 폰이 맵을 미리 지음 (짧게 주면 못 지은 만큼 시작할 때 멈춤)
 //  SERVER_DIR=다른 폴더  → 그 폴더의 판을 잼 (예전 판과 비교)
 //  LITE=1       큰 화면 설정의 '가벼운 그래픽'을 켜고 잼
 //  OUT=파일.json 결과를 파일로도
@@ -32,7 +32,7 @@ const WebSocket = require(path.join(__dirname, '..', 'node_modules', 'ws'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MODE = process.env.MODE || '';
 const BOTS = Number(process.env.BOTS || 0), LVL = process.env.LVL || 'hard', WEAPON = process.env.WEAPON || '';
-const SECS = Number(process.env.SECS || 12), SLOW = Number(process.env.SLOW || 1), LOBBY = Number(process.env.LOBBY || 4000);
+const SECS = Number(process.env.SECS || 12), SLOW = Number(process.env.SLOW || 1), LOBBY = Number(process.env.LOBBY || 12000);
 const DEFAULT = ['ffa', 'team', 'yard', 'maze', 'factory', 'ice', 'bridge', 'blossom', 'rooftop', 'school', 'kmla', 'br'];
 
 // 폰 화면 안에서 도는 계측기 (페이지가 뜨기 전에 넣음)
@@ -144,8 +144,8 @@ async function one(map, port) {
       let crowdN = 0, undo = () => {};
       if (g.avatars && P.cb) {
         // 지금 판: 게임이 기억하는 자리를 고쳐 놓고 한 장을 제대로 돌림 (가까운 모양 · 그림자 · 자세까지 실제 경기처럼)
-        const list = [...g.avatars.values()], me = g.me, was = { x: me.x, z: me.z, yaw: me.yaw, pitch: me.pitch }, bufs = list.map((o) => o.buf.slice());
-        me.x = 0; me.z = 0; me.yaw = 0; me.pitch = -0.04;
+        const list = [...g.avatars.values()], me = g.me, was = { x: me.x, z: me.z, yaw: me.yaw, pitch: me.pitch, alive: me.alive }, bufs = list.map((o) => o.buf.slice());
+        me.x = 0; me.z = 0; me.yaw = 0; me.pitch = -0.04; me.alive = true; // (쓰러져 있으면 카메라가 딴 데를 봐서 값이 작게 나옴)
         list.forEach((o, i) => { const [x, z] = spot(i, list.length); o.buf.length = 0; o.buf.push({ t: 0, x, z, y: 0, yaw: Math.PI, pitch: 0 }); o.cx = o.cz = o.cy = o.cyaw = o.cpitch = 0; o.hp = Math.max(o.hp, 1); o.invis = false; });
         const cb = P.cb; P.cb = null; cb(P.fake ? (P.fake += 1000 / 60) : performance.now());
         crowdN = list.length;

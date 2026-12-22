@@ -28,6 +28,8 @@
   h1 span { display: block; color: var(--pink); }
   .waiting { margin: 0; font-size: clamp(16px, 1.5vw, 22px); color: var(--dim); font-weight: 600; }
   .dots::after { content: ''; animation: dots 1.5s steps(4, end) infinite; }
+  body.playing .wrap { visibility: hidden; } /* 경기 화면에 가려진 대기실 */
+  body.playing .dots::after { animation: none; }
   @keyframes dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
 
   .qrcard { display: flex; gap: clamp(16px, 2vw, 28px); align-items: center; }
@@ -362,14 +364,17 @@
   function teamish() { return snap.mode === 'team' || snap.mode === 'ctf'; }
   function colorOf(p) { return teamish() && TEAM[p.team] ? TEAM[p.team] : p.color; }
 
+  var qrOf = ''; // 지금 보이는 QR의 주소 (바뀌었을 때만 새로 받음)
+  $('qr').onerror = function () { qrOf = ''; };
   function loadInfo() {
     fetch('/api/info').then(function (r) { return r.json(); }).then(function (info) {
       $('url').textContent = info.url.replace(/^http:\/\//, '').replace(/\/$/, '');
-      $('qr').src = '/qr.svg?u=' + encodeURIComponent(info.url);
+      if (qrOf !== info.url) { qrOf = info.url; $('qr').src = '/qr.svg?u=' + encodeURIComponent(info.url); }
     }).catch(function () {});
   }
 
-  function render() {
+  // 대기실 화면 (경기 중에는 가려져 있으니 안 그림. 대기실로 돌아오면 소식이 와서 새로 그림)
+  function renderLobby() {
     var box = $('slots');
     box.classList.toggle('many', snap.max > 6); // 배틀로얄 10자리는 두 줄로
     $('weapons').classList.toggle('hide', snap.mode === 'br'); // 배틀로얄은 무기를 주워서 씀
@@ -465,20 +470,25 @@
       : '꺼짐 · 거점 없이 킬로만 겨루는 팀 대결 · ' + Math.round((snap.target || 1500) / 100) + '킬 먼저 승리';
     $('rpg-desc').textContent = '어느 팀이든 ' + (snap.rpgAt || 1000) + '점이면 ' + (st.site !== false ? '거점' : '가운데') + '에 1개 등장 (5발, 직격 100 · 폭발 80)';
     renderGoal(st);
+    $('n').textContent = snap.players.length;
+    $('max').textContent = snap.max;
+    $('start').disabled = ready < 1;
+    $('start').textContent = ready < 1 ? '플레이어를 기다리는 중' : ready + '명으로 시작하기';
+  }
+
+  function render() {
+    document.body.classList.toggle('playing', snap.phase !== 'lobby');
+    if (snap.phase === 'lobby') renderLobby();
     $('cgoal').textContent = ((snap.ctf && snap.ctf.target) || 3) + '점 먼저 · ' + minText((snap.ctf && snap.ctf.sec) || 300) + ' 뒤엔 점수 → 킬 수 → 연장전';
     $('game').classList.toggle('team', snap.mode === 'team');
     $('game').classList.toggle('ctf', snap.mode === 'ctf');
     if (snap.mode === 'ctf' && snap.ctf && snap.ctf.score) { $('cs-b').textContent = snap.ctf.score.blue; $('cs-r').textContent = snap.ctf.score.red; }
     $('game').classList.toggle('train', snap.mode === 'train');
     if (snap.mode === 'train') $('timer').textContent = '훈련장';
-    $('n').textContent = snap.players.length;
-    $('max').textContent = snap.max;
-    $('start').disabled = ready < 1;
-    $('start').textContent = ready < 1 ? '플레이어를 기다리는 중' : ready + '명으로 시작하기';
     $('game').classList.toggle('on', snap.phase !== 'lobby');
     renderBoard();
     setGame(snap.phase !== 'lobby');
-    fit();
+    if (snap.phase !== 'game') fit();
   }
 
   // 창 높이에 맞추기: 자리 목록이 다 안 보이면 두 줄로, 결과 순위가 길면 두 줄로 (그래도 넘치면 그 부분만 스크롤)
@@ -607,10 +617,10 @@
 
   function showTeamScore(ts) {
     var target = snap.target || 2000;
-    $('ts-b').textContent = ts[0]; $('ts-r').textContent = ts[1];
-    $('tb-b').style.width = Math.min(100, ts[0] / target * 100) + '%';
-    $('tb-r').style.width = Math.min(100, ts[1] / target * 100) + '%';
-    $('goal').textContent = target + '점 먼저 달성하면 승리' + ((snap.settings || {}).site === false ? ' · 킬 1번 100점' : '');
+    setT('ts-b', ts[0]); setT('ts-r', ts[1]);
+    setS('tb-b', 'width', Math.min(100, ts[0] / target * 100) + '%');
+    setS('tb-r', 'width', Math.min(100, ts[1] / target * 100) + '%');
+    setT('goal', target + '점 먼저 달성하면 승리' + ((snap.settings || {}).site === false ? ' · 킬 1번 100점' : ''));
   }
 
   var TIER_COLOR = { '브론즈': '#d08b57', '실버': '#c9cfdb', '골드': '#ffc21a', '플래티넘': '#4fe0c8', '다이아': '#8fb4ff', '마스터': '#d29bff' };
@@ -726,17 +736,23 @@
     box.classList.toggle('on', !!box.firstChild);
   }
 
-  var zoneNow = null, aliveNow = 0, supNow = [], staticCv = null, staticKey = '';
+  var zoneNow = null, aliveNow = 0, supNow = [], layers = [], layerKey = '', paintN = -1, paintOf = null; // 작은 지도의 안 바뀌는 그림 (drawMap)
+  function redrawMap() { layerKey = ''; }
+  cv.addEventListener('contextrestored', redrawMap); // 그래픽 카드가 껐다 켜져 그림이 지워졌으면 다시 그림
   function setGame(on) {
     if (on === mapOn) return;
     mapOn = on;
-    if (on) { pos = {}; paint = []; items = []; rpgNow = null; booms = []; zoneNow = null; supNow = []; staticKey = ''; $('feed').textContent = ''; netq = {}; netRun = {}; $('nethint').classList.remove('on'); lastT = performance.now(); mapRaf = requestAnimationFrame(drawMap); }
+    if (on) { pos = {}; paint = []; items = []; rpgNow = null; booms = []; zoneNow = null; supNow = []; layerKey = ''; $('feed').textContent = ''; netq = {}; netRun = {}; $('nethint').classList.remove('on'); lastT = performance.now(); mapRaf = requestAnimationFrame(drawMap); }
     else cancelAnimationFrame(mapRaf);
   }
 
-  var lastW = null; // (배경음악이 남은 시간 · 점수를 봄)
+  // 값이 바뀌었을 때만 화면에 씀 (1초에 30번 오는 소식마다 같은 글자를 다시 쓰면 그때마다 화면을 다시 계산함)
+  function setT(id, v) { var e = $(id); v = String(v); if (e.textContent !== v) e.textContent = v; }
+  function setS(id, k, v) { var e = $(id), q = '_' + k; if (e[q] !== v) { e[q] = v; e.style[k] = v; } }
+
+  var lastW = null, lastWAt = 0; // (배경음악이 남은 시간 · 점수를 봄)
   function onWorld(m) {
-    lastW = m;
+    lastW = m; lastWAt = performance.now();
     var seen = {};
     m.p.forEach(function (a) {
       var o = pos[a[0]];
@@ -748,7 +764,7 @@
     Object.keys(pos).forEach(function (id) { if (!seen[id]) delete pos[id]; });
     if (m.nq) onNet(m.nq);
     if (m.it) items = m.it; rpgNow = m.rg || null;
-    if (m.zn) { zoneNow = m.zn; aliveNow = m.al; supNow = m.sp || []; var t = m.zn[6]; $('timer').textContent = m.al + '명 · ' + (m.zn[8] >= 5 ? '끝' : Math.floor(t / 60) + ':' + ('0' + (t % 60)).slice(-2)); $('timer').classList.toggle('end', !!m.zn[7]); }
+    if (m.zn) { zoneNow = m.zn; aliveNow = m.al; supNow = m.sp || []; var t = m.zn[6]; setT('timer', m.al + '명 · ' + (m.zn[8] >= 5 ? '끝' : Math.floor(t / 60) + ':' + ('0' + (t % 60)).slice(-2))); $('timer').classList.toggle('end', !!m.zn[7]); }
     if (m.br) brNow = m.br;
     if (m.ts) {
       showTeamScore(m.ts);
@@ -756,17 +772,17 @@
       if (noSite) ns = 0;
       if ((ns === 1 || ns === 2) && ns !== siteNow) SFX.play('capture');
       siteNow = ns;
-      $('sitest').textContent = (noSite ? '거점 없음 · 킬로만 점수' : SITE_TXT[siteNow]) + (m.br ? ' · 다리 ' + Math.ceil(m.br[1] / 1000) + '초 후 ' + (m.br[0] ? '접힘' : '펴짐') : ''); $('sitest').style.color = siteNow ? SITE_COL[siteNow] : '';
+      setT('sitest', (noSite ? '거점 없음 · 킬로만 점수' : SITE_TXT[siteNow]) + (m.br ? ' · 다리 ' + Math.ceil(m.br[1] / 1000) + '초 후 ' + (m.br[0] ? '접힘' : '펴짐') : '')); setS('sitest', 'color', siteNow ? SITE_COL[siteNow] : '');
     }
     if (m.cf) {
       flagsNow = m.cf;
-      $('cs-b').textContent = m.cs[0]; $('cs-r').textContent = m.cs[1];
+      setT('cs-b', m.cs[0]); setT('cs-r', m.cs[1]);
       var lab = function (f) { return f[0] === 0 ? '기지' : f[0] === 1 ? '뺏김' : '떨어짐 ' + f[4] + '초'; };
-      [['cf-b', '블루', m.cf[0]], ['cf-r', '레드', m.cf[1]]].forEach(function (x) { var el = $(x[0]); el.textContent = x[1] + ' 깃발 · ' + lab(x[2]); el.className = x[2][0] === 1 ? 'taken' : x[2][0] === 2 ? 'drop' : ''; });
+      [['cf-b', '블루', m.cf[0]], ['cf-r', '레드', m.cf[1]]].forEach(function (x) { var el = $(x[0]), k = x[2][0] === 1 ? 'taken' : x[2][0] === 2 ? 'drop' : ''; setT(x[0], x[1] + ' 깃발 · ' + lab(x[2])); if (el.className !== k) el.className = k; });
     }
     if (typeof m.left === 'number') {
       var s = Math.max(0, m.left);
-      $('timer').textContent = m.left === -1 ? '연장전' : Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2);
+      setT('timer', m.left === -1 ? '연장전' : Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2));
       $('timer').classList.toggle('end', m.left === -1 || s <= 10);
     }
   }
@@ -779,7 +795,7 @@
     // 벽이나 바닥에 맞은 물감을 맵에 남김
     if (m.kill) SFX.play(m.hs ? 'headshot' : 'kill');
     else if (m.dmg && m.hs) SFX.play('headshot', 0.5);
-    if (m.hit === null && m.n) { paint.push({ x: m.e[0], z: m.e[2], c: colorOf(shooter) }); if (paint.length > 600) paint.shift(); }
+    if (m.hit === null && m.n) { paint.push({ x: m.e[0], z: m.e[2], c: colorOf(shooter) }); if (paint.length > 640) { paint.splice(0, 40); paintN = -1; } }
     if (m.dmg) { var o = pos[m.hit]; if (o) o.flash = 0.25; }
     if (m.kill) {
       var v = byId(m.hit);
@@ -857,6 +873,9 @@
     var dt = Math.min(0.05, (t - lastT) / 1000 || 0); lastT = t;
     var dpr = window.devicePixelRatio || 1;
     var cw = cv.clientWidth, ch = cv.clientHeight;
+    var small = castOn && CAST && CAST.on;
+    if (small && $('cast').classList.contains('replay')) return; // 다시 보기 중에는 지도가 안 보임
+    if (snap.phase === 'result' && t - lastWAt > 2000 && layerKey && cv.width === Math.round(cw * dpr) && cv.height === Math.round(ch * dpr)) return; // 끝난 판: 더 움직일 것이 없음
     if (cv.width !== Math.round(cw * dpr) || cv.height !== Math.round(ch * dpr)) { cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr); }
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, cw, ch);
@@ -865,20 +884,49 @@
     var TH = { field: ['#6f7460', '#9cc47a'], yard: ['#55585d', '#8b8d8f'], garden: ['#5d7a4a', '#a9cf87'], ice: ['#8fa3b3', '#cfe6f2'],
       factory: ['#3a3d44', '#9d988f'], canyon: ['#8a6a48', '#d9b98a'], br: ['#4f6b3c', '#93bf6e'], blossom: ['#8c7a68', '#a6cf86'], rooftop: ['#3d3a4a', '#d3ccc2'], highrise: ['#6d5a44', '#cbb087'], school: ['#a9583f', '#dfbf92'], kmla: ['#8d8b82', '#a3ab66'] }[MAP.theme] || ['#4a5173', '#d6d1c2'];
     var field = MAP.theme === 'field', yard = MAP.theme === 'yard';
-    var small = castOn && CAST && CAST.on, seenOnly = small ? CAST.mod.shown() : null; // 3D 중계의 작은 지도: 지금 화면에 드러난 사람만 (숨은 사람 자리가 새지 않게)
+    var seenOnly = small ? CAST.mod.shown() : null; // 3D 중계의 작은 지도: 지금 화면에 드러난 사람만 (숨은 사람 자리가 새지 않게)
     var pad = small ? 12 : Math.max(20, Math.min(cw, ch) * 0.05);
     var S = Math.min((cw - pad * 2) / MAP.w, (ch - pad * 2) / MAP.d);
     var ox = cw / 2, oy = ch / 2;
     var X = function (x) { return ox + x * S; }, Y = function (z) { return oy + z * S; };
 
-    // 큰 맵(배틀로얄)은 바닥·건물·나무를 한 번만 그려 두고 복사 (메인 화면 컴퓨터 부담 줄이기)
-    var bigMap = !!MAP.br, realG = g, skipStatic = false;
-    if (bigMap) {
-      var sk = snap.map + ':' + cv.width + 'x' + cv.height;
-      if (staticKey === sk) skipStatic = true;
-      else { staticKey = sk; staticCv = staticCv || document.createElement('canvas'); staticCv.width = cv.width; staticCv.height = cv.height; g = staticCv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, cw, ch); }
+    // 안 바뀌는 것은 투명한 판 세 장에 한 번만 그려 두고 매번 복사만 함 (메인 화면 컴퓨터 부담 줄이기):
+    // 바닥 판 → (거점은 색이 바뀌니 매번) → 물감 판(새로 묻은 것만 더함) → 상자 · 나무 판. 새 그림을 더할 때도 이 순서에 맞는 곳에
+    var bigMap = !!MAP.br;
+    var moving = (MAP.decks || []).some(function (d) { return d.kind === 'moving'; }), blink = moving && brNow[1] <= 3000 && Math.floor(performance.now() / 250) % 2 === 0;
+    var key = [snap.map, cv.width, cv.height, pad, moving ? (brNow[0] ? 1 : 0) + ':' + blink : ''].join();
+    if (key !== layerKey) { layerKey = key; paintN = -1; drawOn(0, drawGround); drawOn(2, drawTop); }
+    function drawOn(i, f, more) { // i번 판에 그림 (more: 지우지 않고 덧그림)
+      var L = layers[i], was = g;
+      if (!L) { L = layers[i] = document.createElement('canvas'); L.addEventListener('contextrestored', redrawMap); }
+      if (!more) { L.width = cv.width; L.height = cv.height; }
+      g = L.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      try { f(); } finally { g = was; }
     }
-    if (!skipStatic) {
+    function copy(i) { g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(layers[i], 0, 0); g.setTransform(dpr, 0, 0, dpr, 0, 0); }
+    copy(0);
+    // 거점 (팀전에서만)
+    if (MAP.site && snap.mode === 'team' && (snap.settings || {}).site !== false) {
+      var st = MAP.site, sc = SITE_COL[siteNow] || SITE_COL[0];
+      g.globalAlpha = 0.3; g.fillStyle = sc; g.fillRect(X(st.x0), Y(st.z0), (st.x1 - st.x0) * S, (st.z1 - st.z0) * S); g.globalAlpha = 1;
+      g.lineWidth = 3; g.strokeStyle = sc; g.strokeRect(X(st.x0), Y(st.z0), (st.x1 - st.x0) * S, (st.z1 - st.z0) * S);
+    }
+    if (!bigMap) {
+      if (paintOf !== paint) { paintOf = paint; paintN = -1; }
+      if (paintN < 0 || paintN < paint.length) drawOn(1, drawPaint, paintN >= 0);
+      copy(1);
+    }
+    copy(2);
+    function drawPaint() { // 물감 자국
+      g.globalAlpha = 0.75;
+      for (paintN = Math.max(0, paintN); paintN < paint.length; paintN++) {
+        var q = paint[paintN];
+        if (Math.abs(q.x) > MAP.w / 2 || Math.abs(q.z) > MAP.d / 2) continue;
+        g.beginPath(); g.arc(X(q.x), Y(q.z), Math.max(2.5, 0.28 * S), 0, Math.PI * 2); g.fillStyle = q.c; g.fill();
+      }
+      g.globalAlpha = 1;
+    }
+    function drawGround() {
     // 바닥
     g.fillStyle = TH[0]; rrect(X(-MAP.w / 2) - 8, Y(-MAP.d / 2) - 8, MAP.w * S + 16, MAP.d * S + 16, 14); g.fill();
     g.fillStyle = TH[1]; rrect(X(-MAP.w / 2), Y(-MAP.d / 2), MAP.w * S, MAP.d * S, 6); g.fill();
@@ -900,7 +948,6 @@
       MAP.decks.forEach(function (d) {
         if (d.kind === 'moving') {
           if (!brNow[0]) return; // 접혀 있으면 안 그림
-          var blink = brNow[1] <= 3000 && Math.floor(performance.now() / 250) % 2 === 0;
           g.fillStyle = blink ? '#ff6a3d' : '#e0b36a';
         } else g.fillStyle = d.kind === 'bridge' ? '#b88a56' : d.kind === 'island' ? '#c9a46e' : '#cfcabc';
         g.fillRect(X(d.x0) - 1, Y(d.z0), (d.x1 - d.x0) * S + 2, (d.z1 - d.z0) * S);
@@ -935,22 +982,8 @@
       g.beginPath(); g.arc(X(h.x), Y(h.z), h.r * S, 0, Math.PI * 2); g.fillStyle = '#1f5f8f'; g.fill();
       g.lineWidth = 2; g.strokeStyle = '#ffffff'; g.stroke();
     });
-
-    // 거점 (팀전에서만)
-    if (MAP.site && snap.mode === 'team' && (snap.settings || {}).site !== false) {
-      var st = MAP.site, sc = SITE_COL[siteNow] || SITE_COL[0];
-      g.globalAlpha = 0.3; g.fillStyle = sc; g.fillRect(X(st.x0), Y(st.z0), (st.x1 - st.x0) * S, (st.z1 - st.z0) * S); g.globalAlpha = 1;
-      g.lineWidth = 3; g.strokeStyle = sc; g.strokeRect(X(st.x0), Y(st.z0), (st.x1 - st.x0) * S, (st.z1 - st.z0) * S);
     }
-
-    // 물감 자국
-    g.globalAlpha = 0.75;
-    if (!bigMap) paint.forEach(function (q) {
-      if (Math.abs(q.x) > MAP.w / 2 || Math.abs(q.z) > MAP.d / 2) return;
-      g.beginPath(); g.arc(X(q.x), Y(q.z), Math.max(2.5, 0.28 * S), 0, Math.PI * 2); g.fillStyle = q.c; g.fill();
-    });
-    g.globalAlpha = 1;
-
+    function drawTop() {
     // 엄폐물, 창고 벽
     var KC = MAP.theme && MAP.theme !== 'arena' ? { tall: '#7d8494', low: '#c98f4e', wall: '#8f3f2f' } : { tall: '#343a58', low: '#f0a23c' };
     var KK = { hedge: '#2f7a3d', fountain: '#9ec7e6', rock: '#7d7f86', ice: '#8fc8e6', belt: '#4b4f57', pillar: '#2b2d33', crate: '#b98a4e', tank: '#6b7a5a', machine: '#5a5f6b',
@@ -999,7 +1032,6 @@
       g.beginPath(); g.arc(X(t.x), Y(t.z), 0.4 * S, 0, Math.PI * 2); g.fillStyle = '#7a5536'; g.fill();
     });
     }
-    if (bigMap) { g = realG; g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(staticCv, 0, 0); g.setTransform(dpr, 0, 0, dpr, 0, 0); }
     // 배틀로얄: 자기장 (밖은 보라색), 다음 자기장 (흰 점선), 보급품
     if (bigMap && zoneNow) {
       var zc = zoneNow;
@@ -1107,7 +1139,7 @@
   // 받은 소식을 화면에 적용
   function handle(m) {
     if (m.t === 'state') {
-      if (m.phase === 'game' && lastPhase === 'result') { paint = []; $('feed').textContent = ''; }
+      if (m.phase === 'game' && lastPhase === 'result') { paint = []; layerKey = ''; $('feed').textContent = ''; }
       if (m.phase === 'game' && lastPhase !== 'game') SFX.play('start');
       var ended = m.phase === 'result' && lastPhase === 'game' && castOn;
       if (ended) reeling = true; // (결과판이 먼저 뜨지 않게)
@@ -1141,13 +1173,16 @@
         CAST.mod = mod; CAST.on = castWant; castShow(CAST.on);
         window.__cast = mod;
         if (livePhase === 'game' && CAST.on) castBegin(); // 준비되기 전에 이미 시작된 판
+        castPrep();
       });
     }).catch(function (e) { // 3D를 못 그리는 컴퓨터: 예전처럼 지도만
       console.warn('3D 중계를 켤 수 없어요:', e); CAST = { on: false, mod: null, bad: true };
       castShow(false); $('castbtns').classList.remove('on');
     });
   }
-  function castShow(on) { $('game').querySelector('.mapbox').classList.toggle('cast3d', on); $('castmode').textContent = on ? '지도로 보기' : '3D 중계 보기'; staticKey = ''; }
+  // 대기실에서 고른 맵을 미리 조금씩 지어 둠 → '시작'을 눌러도 큰 화면이 멈추거나 음악이 끊기지 않음
+  function castPrep() { if (CAST && CAST.mod && CAST.on && livePhase === 'lobby') CAST.mod.prepare(snap); }
+  function castShow(on) { $('game').querySelector('.mapbox').classList.toggle('cast3d', on); $('castmode').textContent = on ? '지도로 보기' : '3D 중계 보기'; layerKey = ''; }
   function castBegin() {
     try { castOn = true; reeling = false; CAST.mod.begin(snap, performance.now()); }
     catch (e) { console.error(e); castOn = false; CAST.on = false; castShow(false); }
@@ -1158,7 +1193,7 @@
     if (!why) { castWant = on; try { localStorage.setItem('pp_cast', on ? '3d' : 'map'); } catch (e) {} }
     $('castnote').textContent = why || ''; $('castnote').classList.toggle('on', !!why);
     if (why) setTimeout(function () { $('castnote').classList.remove('on'); }, 8000);
-    if (on) { if (livePhase === 'game') { flushLate(); castBegin(); } return; }
+    if (on) { if (livePhase === 'game') { flushLate(); castBegin(); } else castPrep(); return; }
     castOn = false; CAST.mod.stop(); flushLate(); reelEnd();
   }
   function flushLate() { var q = lateQ; lateQ = []; q.forEach(function (x) { handle(x[1]); }); }
@@ -1168,11 +1203,12 @@
     var now = performance.now();
     if (m.t === 'state') {
       var was = livePhase; livePhase = m.phase;
+      if (m.phase === 'lobby' && was !== 'lobby') loadInfo(); // (경기 중에는 주소를 안 물어봤으니 바로 한 번)
       if (m.phase === 'lobby' || (m.phase === 'game' && was !== 'game')) { // 대기실로 · 새 판 시작: 밀린 것은 버리고 바로
         lateQ = []; reeling = false; castOn = false; $('castbtns').classList.remove('ended');
         if (CAST && CAST.mod) CAST.mod.stop();
         if (m.phase === 'game' && lastPhase === 'game') { lastPhase = 'result'; setGame(false); } // (지난 판 끝이 아직 화면에 안 나왔을 때 새 판이 시작됨)
-        handle(m);
+        handle(m); castPrep();
         if (m.phase === 'game') { firstClock(); if (CAST && CAST.on) castBegin(); }
         return;
       }
@@ -1262,7 +1298,7 @@
     };
   });
   // 와이파이가 바뀌면 주소도 바뀌므로 주기적으로 다시 확인
-  setInterval(loadInfo, 15000);
+  setInterval(function () { if (snap.phase !== 'game') loadInfo(); }, 15000);
   setTimeout(castLoad, 600); // 첫 화면이 뜬 뒤에 3D 중계 준비
 
   window.__host = { snap: function () { return snap; }, pos: function () { return pos; }, send: function (m) { send(m); } }; // 테스트용

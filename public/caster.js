@@ -210,7 +210,7 @@ function seek(tp, t) { // 이 시각으로 건너뜀
   cur = tp; head = t; lastIt = null;
   evAt = tp.events.findIndex((e) => e.t >= t); if (evAt < 0) evAt = tp.events.length;
   S.clearFx(); drops.length = 0; tails.length = 0; hot.clear();
-  if (hero) { S.scene.remove(hero.mesh); hero = null; }
+  dropHero();
   for (const p of snap.players) { const o = S.avatar(p); o.killT = null; o.drop = null; o.lx = undefined; o.flash = 0; }
   for (const e of tp.events) if (e.t < t && e.t > t - HOT_MS) warm(e); // 막 싸우던 사람은 드러난 사람으로
   ui.kill.classList.remove('on'); ui.killUntil = 0;
@@ -640,7 +640,13 @@ function clipStep(dt) {
   }
 }
 function backLive() { closeClip(); mode = 'live'; seek(tape, clock_() - DELAY); shot = null; }
-function closeClip() { clip = null; el.classList.remove('replay'); ui.tagT.textContent = '중계'; if (hero) { S.scene.remove(hero.mesh); hero = null; } }
+function closeClip() { clip = null; el.classList.remove('replay'); ui.tagT.textContent = '중계'; dropHero(); }
+function dropHero() {
+  if (!hero) return;
+  S.scene.remove(hero.mesh);
+  if (!hero.mesh.geometry.userData.shared) { hero.mesh.geometry.dispose(); hero.mesh.material.dispose(); } // (로켓은 모양을 같이 쓰는 것이라 그대로 둠)
+  hero = null;
+}
 let nowMs = 0; const clock_ = () => nowMs;
 
 // 화면을 쓸고 지나가며 장면 바꾸기: 화면이 다 덮인 순간에 fn
@@ -707,6 +713,8 @@ function decorate(world, map) {
   occ = null;
 }
 
+// 대기실에서 미리: 고른 맵을 조금씩 지어 둠 (다 지었거나 짓는 중이면 아무것도 안 함)
+export function prepare(s) { if (mode === 'off') S.premap(s, (world, map) => { decorate(world, map); occ = new Occ(world, map); occMap = map; }); }
 // 새 판. now = performance.now()
 export function begin(s, now) {
   snap = s; nowMs = now;
@@ -815,18 +823,26 @@ function loop(t) {
   try { step(performance.now()); errs = 0; } catch (e) { console.error(e); if (++errs >= 5) { errs = 0; fail(false); } } // (여기서 멈춰 버리면 결과판이 안 나오므로 지도로)
 }
 // 이 컴퓨터가 버거우면 덜 선명하게, 그래도 안 되면 알림 (host.html이 지도로 바꿈)
+let raised = false, held = 0, upWait = 25, fQ = 0; // fQ: 19ms 안에 나온 장 수
 let baseMs = 0, stuck = false; // stuck: 선명도를 낮춰도 빨라지지 않는 화면 (초당 30장짜리 TV 등) → 흐리게만 되니 그대로 둠
 function tune(ms) {
-  if (ms > 250) { fN = fSum = 0; return; }
-  fN++; fSum += ms;
+  if (ms > 250) { fN = fSum = fQ = 0; return; }
+  fN++; fSum += ms; if (ms < 19) fQ++;
   if (fSum < 1000) return;
-  const avg = fSum / fN; fN = fSum = 0;
-  if (avg <= 24) { slowRun = 0; if (avg < 17.6 && quality < 1 && ++okRun > 25) { okRun = 0; quality = Math.min(1, quality + 0.17); resize(); } return; }
+  const avg = fSum / fN, own = avg <= 24 && fQ < fN / 2; fN = fSum = fQ = 0; // own: 원래 초당 42~50장으로 보이는 화면(50 · 90 · 100Hz)이라 더 빨라질 수 없음. 60Hz에서 버거운 컴퓨터는 빠른 장이 절반을 넘음
+  if (avg <= 19.4 || own) { // 초당 52장 넘게 나옴
+    slowRun = 0;
+    if (raised && ++held > 10) { raised = false; upWait = 25; } // 올린 채로 10초를 버팀
+    if (avg < 17.6 && quality < 1 && ++okRun > upWait) { okRun = 0; raised = true; held = 0; quality = Math.min(1, quality + 0.17); resize(); }
+    return;
+  }
   okRun = 0;
   if (++slowRun < 2) return;
+  if (raised) { raised = false; upWait = Math.min(600, upWait * 2); } // 올렸더니 다시 느려짐 → 다음에는 두 배 기다렸다가 올려 봄 (올렸다 내렸다 하지 않게)
   if (quality > 0.5 && !stuck) { slowRun = 0; if (quality === 1) baseMs = avg; quality = Math.max(0.5, quality - 0.17); return resize(); }
   if (avg > 55) { if (slowRun > 2) fail(true); return; }
   if (!stuck && avg > baseMs * 0.88) { stuck = true; quality = 1; resize(); }
+  slowRun = 0; // (늘 조금 느린 화면이 한 번 덜컥했다고 바로 지도로 바뀌지 않게)
 }
 // 더는 3D로 못 함: 멈추고 host.html에 알림 (slow = 느려서, 아니면 오류)
 function fail(slow) { slowRun = 0; if (onFail) onFail(slow); }

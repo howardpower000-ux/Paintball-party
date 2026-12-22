@@ -628,6 +628,7 @@ function onPlayerMessage(ws, m) {
     if (p) p.nq = [n(m.p, 9999), n(m.j, 9999), n(m.f, 240), Date.now()];
     return;
   }
+  if (m.t === 'prep') { if (typeof m.map === 'string') prepNav(m.map); return; } // 혼자 하기에서 고른 맵: 길 찾기 표를 미리 만들어 둠
   if (m.t === 'solo' || m.t === 'soloAgain' || m.t === 'soloLobby') return onSolo(ws.player, m);
   if (m.t === 'use') return useItem(ws.player, m.k);
   if (m.t === 'swap') return swapGun(ws.player, m.id);
@@ -722,7 +723,8 @@ function physGrid() {
       for (let i = Math.max(0, Math.floor((q.x0 - pad + MAP.w / 2) / C)); i <= Math.min(nx - 1, Math.floor((q.x1 + pad + MAP.w / 2) / C)); i++) cells[j * nx + i].push(q);
   }
   pgridOf = MAP;
-  return pgrid = { C, nx, nz, cells };
+  const n = [], cs = new Int32Array(cells.length + 1); cells.forEach((c, k) => { for (const q of c) n.push(q.x0, q.x1, q.z0, q.z1, q.y0, q.y1); cs[k + 1] = n.length; }); // 칸마다 상자들을 이어 붙인 숫자 배열 (floorY · bodyHit이 아주 자주 읽음)
+  return pgrid = { C, nx, nz, cells, cs, bx: Float64Array.from(n), hw: MAP.w / 2, hd: MAP.d / 2 };
 }
 const NONE = [];
 function physNear(x, z) {
@@ -731,14 +733,20 @@ function physNear(x, z) {
 }
 // 높이 y에 있는 사람의 발밑 (올라설 수 있는 윗면 중 가장 높은 곳, 없으면 땅 0)
 function floorY(x, z, y) {
-  let best = 0;
-  for (const b of physNear(x, z)) if (b.y1 > best && b.y1 <= y + STEP_S + 0.01 && x > b.x0 - FOOT_S && x < b.x1 + FOOT_S && z > b.z0 - FOOT_S && z < b.z1 + FOOT_S) best = b.y1;
+  const g = pgridOf === MAP ? pgrid : physGrid(), i = Math.floor((x + g.hw) / g.C), j = Math.floor((z + g.hd) / g.C);
+  if (!(i >= 0 && j >= 0 && i < g.nx && j < g.nz)) return 0;
+  const bx = g.bx, c = j * g.nx + i, top = y + STEP_S + 0.01; let best = 0;
+  for (let q = g.cs[c], e = g.cs[c + 1]; q < e; q += 6) { const y1 = bx[q + 5]; if (y1 > best && y1 <= top && x > bx[q] - FOOT_S && x < bx[q + 1] + FOOT_S && z > bx[q + 2] - FOOT_S && z < bx[q + 3] + FOOT_S) best = y1; }
   return best;
 }
 // 높이 y에 선 몸이 r 안에서 무언가에 막히는지
 function bodyHit(x, z, y, r) {
-  if (Math.abs(x) > MAP.w / 2 - r || Math.abs(z) > MAP.d / 2 - r) return true;
-  for (const b of physNear(x, z)) if (b.y0 < y + BODY_S && b.y1 > y + STEP_S + 0.001 && x > b.x0 - r && x < b.x1 + r && z > b.z0 - r && z < b.z1 + r) return true;
+  const g = pgridOf === MAP ? pgrid : physGrid();
+  if (Math.abs(x) > g.hw - r || Math.abs(z) > g.hd - r) return true;
+  const i = Math.floor((x + g.hw) / g.C), j = Math.floor((z + g.hd) / g.C);
+  if (!(i >= 0 && j >= 0 && i < g.nx && j < g.nz)) return false;
+  const bx = g.bx, c = j * g.nx + i, hi = y + BODY_S, lo = y + STEP_S + 0.001;
+  for (let q = g.cs[c], e = g.cs[c + 1]; q < e; q += 6) if (bx[q + 4] < hi && bx[q + 5] > lo && x > bx[q] - r && x < bx[q + 1] + r && z > bx[q + 2] - r && z < bx[q + 3] + r) return true;
   return false;
 }
 const floorUnder = (p) => (MAP.floors ? floorY(p.x, p.z, p.y || 0) : 0); // 공중에서 떨어뜨린 것은 그 아래 바닥에
@@ -887,18 +895,6 @@ function addAiBot(team, lvl) {
 function removeAiBots() { for (const p of aiBots()) players.delete(p.key); }
 
 // ---------- 맵 기하: 시야·탄환이 막히는지 ----------
-function segBox(o, d, len, b) { // 선분(o + d*t, 0<=t<=len) 과 상자의 첫 교차 t (없으면 Infinity)
-  const lo = [b.x - b.sx / 2, b.y0 || 0, b.z - b.sz / 2], hi = [b.x + b.sx / 2, (b.y0 || 0) + b.h, b.z + b.sz / 2];
-  let t0 = 0, t1 = len;
-  for (let i = 0; i < 3; i++) {
-    if (Math.abs(d[i]) < 1e-9) { if (o[i] < lo[i] || o[i] > hi[i]) return Infinity; continue; }
-    let a = (lo[i] - o[i]) / d[i], c = (hi[i] - o[i]) / d[i];
-    if (a > c) [a, c] = [c, a];
-    t0 = Math.max(t0, a); t1 = Math.min(t1, c);
-    if (t0 > t1) return Infinity;
-  }
-  return t0;
-}
 function segCircle(o, d, len, cx, cz, r, yTop) { // 나무 기둥 같은 세로 원기둥
   const fx = o[0] - cx, fz = o[2] - cz, a = d[0] * d[0] + d[2] * d[2];
   if (a < 1e-9) return Infinity;
@@ -920,7 +916,14 @@ function buildWorldGrid() {
   for (const b of MAP.boxes) if (!b.bars) put(cells, b, b.x - b.sx / 2, b.x + b.sx / 2, b.z - b.sz / 2, b.z + b.sz / 2); // bars(파이프 난간)는 몸만 막음: 시야와 탄환은 사이로 지나감
   for (const tr of MAP.trees || []) { const b = { x: tr.x, z: tr.z, sx: 0.9, sz: 0.9, h: 4.5, y0: 0, tree: true }; put(cells, b, tr.x - 0.45, tr.x + 0.45, tr.z - 0.45, tr.z + 0.45); }
   for (const bu of MAP.bushes || []) put(bcells, bu, bu.x - bu.r, bu.x + bu.r, bu.z - bu.r, bu.z + bu.r);
-  wgrid = { C, nx, nz, cells, bcells };
+  // 상자들을 숫자 배열로도 (rayWorld가 1초에 수천 번 물어보므로 객체를 뒤지지 않게): bb = 상자마다 x0 x1 y0 y1 z0 z1, tr = 나무, cs · ci = 칸마다 상자 번호
+  const ids = new Map(), all = [];
+  for (const c of cells) for (const b of c) if (!ids.has(b)) { ids.set(b, all.length); all.push(b); }
+  const bb = new Float64Array(all.length * 6), tr = new Uint8Array(all.length), st = new Int32Array(all.length);
+  all.forEach((b, k) => { bb[k * 6] = b.x - b.sx / 2; bb[k * 6 + 1] = b.x + b.sx / 2; bb[k * 6 + 2] = b.y0 || 0; bb[k * 6 + 3] = (b.y0 || 0) + b.h; bb[k * 6 + 4] = b.z - b.sz / 2; bb[k * 6 + 5] = b.z + b.sz / 2; tr[k] = b.tree ? 1 : 0; });
+  const cs = new Int32Array(cells.length + 1), ci = [];
+  cells.forEach((c, k) => { for (const b of c) ci.push(ids.get(b)); cs[k + 1] = ci.length; });
+  wgrid = { C, nx, nz, cells, bcells, bb, tr, st, stamp: 0, cs, ci: Int32Array.from(ci) };
 }
 function eachCell(x0, z0, x1, z1, fn) { // 선분이 지나가는 칸 (DDA)
   const { C, nx, nz } = wgrid, ox = x0 + MAP.w / 2, oz = z0 + MAP.d / 2, ex = x1 + MAP.w / 2, ez = z1 + MAP.d / 2;
@@ -935,17 +938,64 @@ function eachCell(x0, z0, x1, z1, fn) { // 선분이 지나가는 칸 (DDA)
   }
 }
 // 탄환이 처음 부딪히는 거리 (상자·나무·바깥 벽·바닥)
-function rayWorld(o, d, maxLen, noTree) {
-  let best = maxLen;
+let rayHit = -1; // 방금 가린 상자의 번호
+function boxT(k, ox, oy, oz, dx, dy, dz, len) { // 선분(o + d*t, 0<=t<=len)과 k번 상자의 첫 교차 t (없으면 Infinity)
+  const bb = wgrid.bb, q = k * 6;
+  let t0 = 0, t1 = len, a, c, u;
+  if (dy < 1e-9 && dy > -1e-9) { if (oy < bb[q + 2] || oy > bb[q + 3]) return Infinity; }
+  else { a = (bb[q + 2] - oy) / dy; c = (bb[q + 3] - oy) / dy; if (a > c) { u = a; a = c; c = u; } if (a > t0) t0 = a; if (c < t1) t1 = c; if (t0 > t1) return Infinity; }
+  if (dx < 1e-9 && dx > -1e-9) { if (ox < bb[q] || ox > bb[q + 1]) return Infinity; }
+  else { a = (bb[q] - ox) / dx; c = (bb[q + 1] - ox) / dx; if (a > c) { u = a; a = c; c = u; } if (a > t0) t0 = a; if (c < t1) t1 = c; if (t0 > t1) return Infinity; }
+  if (dz < 1e-9 && dz > -1e-9) { if (oz < bb[q + 4] || oz > bb[q + 5]) return Infinity; }
+  else { a = (bb[q + 4] - oz) / dz; c = (bb[q + 5] - oz) / dz; if (a > c) { u = a; a = c; c = u; } if (a > t0) t0 = a; if (c < t1) t1 = c; if (t0 > t1) return Infinity; }
+  return t0;
+}
+// stop < 0: 가장 가까운 거리를 정확히 (rayWorld). stop >= 0: stop보다 가까운 것이 하나라도 있으면 바로 끝냄 (가렸는지만 알면 될 때)
+function castWorld(ox, oy, oz, dx, dy, dz, maxLen, noTree, stop) {
+  let best = maxLen, t;
   if (!wgrid) buildWorldGrid();
-  const stamp = ++wstamp;
-  eachCell(o[0], o[2], o[0] + d[0] * maxLen, o[2] + d[2] * maxLen, (c) => {
-    for (const b of wgrid.cells[c]) { if (b._s === stamp || (noTree && b.tree)) continue; b._s = stamp; const t = segBox(o, d, best, b); if (t < best) best = t; }
-  });
-  const hw = MAP.w / 2, hd = MAP.d / 2;
-  for (const [i, lim] of [[0, hw], [0, -hw], [2, hd], [2, -hd]]) if (Math.abs(d[i]) > 1e-9) { const t = (lim - o[i]) / d[i]; if (t > 0 && t < best) best = t; }
-  if (d[1] < -1e-6) { const t = -o[1] / d[1]; if (t > 0 && t < best) best = t; }
+  const { C, nx, nz, cs, ci, bb, tr, st } = wgrid, hw = MAP.w / 2, hd = MAP.d / 2;
+  if (stop >= 0) { // 바깥 벽 · 바닥부터 (계산이 쌈)
+    if (dx > 1e-9 || dx < -1e-9) { t = (hw - ox) / dx; if (t > 0 && t < stop) return t; t = (-hw - ox) / dx; if (t > 0 && t < stop) return t; }
+    if (dz > 1e-9 || dz < -1e-9) { t = (hd - oz) / dz; if (t > 0 && t < stop) return t; t = (-hd - oz) / dz; if (t > 0 && t < stop) return t; }
+    if (dy < -1e-6) { t = -oy / dy; if (t > 0 && t < stop) return t; }
+  }
+  const stamp = ++wgrid.stamp;
+  const gx = ox + hw, gz = oz + hd, ex = ox + dx * maxLen + hw, ez = oz + dz * maxLen + hd;
+  let i = Math.floor(gx / C), j = Math.floor(gz / C);
+  const iE = Math.floor(ex / C), jE = Math.floor(ez / C), ddx = ex - gx, ddz = ez - gz, si = Math.sign(ddx), sj = Math.sign(ddz), adx = Math.abs(ddx), adz = Math.abs(ddz);
+  const tdx = ddx ? C / adx : Infinity, tdz = ddz ? C / adz : Infinity;
+  let tx = ddx ? (si > 0 ? (i + 1) * C - gx : gx - i * C) / adx : Infinity, tz = ddz ? (sj > 0 ? (j + 1) * C - gz : gz - j * C) / adz : Infinity;
+  const ey = oy + dy * maxLen, yLo = Math.min(oy, ey) - 1e-6, yHi = Math.max(oy, ey) + 1e-6;
+  for (let n = 0; n < 200; n++) {
+    if (i >= 0 && j >= 0 && i < nx && j < nz) {
+      const c = j * nx + i;
+      for (let e = cs[c], eE = cs[c + 1]; e < eE; e++) {
+        const k = ci[e];
+        if (st[k] === stamp) continue; st[k] = stamp;
+        if (bb[k * 6 + 2] > yHi || bb[k * 6 + 3] < yLo || (noTree && tr[k])) continue;
+        t = boxT(k, ox, oy, oz, dx, dy, dz, best);
+        if (t < best) { best = t; if (t < stop) { rayHit = k; return t; } }
+      }
+    }
+    if (i === iE && j === jE) break;
+    const tn = tx < tz ? tx : tz;
+    if (tn * maxLen > best + 1e-3) break; // 여기부터는 이미 찾은 것보다 멂
+    if (tx < tz) { tx += tdx; i += si; } else { tz += tdz; j += sj; }
+  }
+  if (stop >= 0) return best;
+  if (dx > 1e-9 || dx < -1e-9) { t = (hw - ox) / dx; if (t > 0 && t < best) best = t; t = (-hw - ox) / dx; if (t > 0 && t < best) best = t; }
+  if (dz > 1e-9 || dz < -1e-9) { t = (hd - oz) / dz; if (t > 0 && t < best) best = t; t = (-hd - oz) / dz; if (t > 0 && t < best) best = t; }
+  if (dy < -1e-6) { t = -oy / dy; if (t > 0 && t < best) best = t; }
   return best;
+}
+function rayWorld(o, d, maxLen, noTree) { return castWorld(o[0], o[1], o[2], d[0], d[1], d[2], maxLen, noTree, -1); }
+// 이 선 위에 stop보다 가까운 것이 있는지. hint = 지난번에 가렸던 상자 (또 가리는 일이 많아서 먼저 봄)
+function rayBlocked(ox, oy, oz, dx, dy, dz, len, noTree, stop, hint) {
+  if (!wgrid) buildWorldGrid();
+  if (hint >= 0 && hint < wgrid.tr.length && !(noTree && wgrid.tr[hint]) && boxT(hint, ox, oy, oz, dx, dy, dz, len) < stop) { rayHit = hint; return true; }
+  rayHit = -1;
+  return castWorld(ox, oy, oz, dx, dy, dz, len, noTree, Math.max(0, stop)) < stop;
 }
 // 눈으로 보이는지 (덤불도 시야를 가림)
 function canSee(ax, az, bx, bz, by, ay = 0) {
@@ -953,7 +1003,7 @@ function canSee(ax, az, bx, bz, by, ay = 0) {
   const len = Math.hypot(dx, dy, dz);
   if (len < 0.01) return true;
   const d = [dx / len, dy / len, dz / len];
-  if (rayWorld(o, d, len) < len - 0.3) return false;
+  if (rayBlocked(o[0], o[1], o[2], d[0], d[1], d[2], len, false, len - 0.3, -1)) return false;
   let hidden = false;
   const stamp = ++wstamp;
   eachCell(ax, az, bx, bz, (c) => {
@@ -1349,21 +1399,34 @@ function findPathFloors(ax, az, ay, bx, bz, by, spots, hug) {
   const s = nodeAt(ax, az, ay), g = nodeAt(bx, bz, by);
   if (!s || !g) return null;
   const { nodes, eS, eT, eC, pen, gs, from, closed, expo } = nav, N = nodes.length;
+  if (!nav.ax) { nav.ax = Float64Array.from(nodes, (n) => n.x); nav.az = Float64Array.from(nodes, (n) => n.z); nav.ay = Float64Array.from(nodes, (n) => n.y); nav.hc = new Float64Array(N); }
+  const NX = nav.ax, NZ = nav.az, NY = nav.ay, hc = nav.hc; hc.fill(-1);
   pathsThisTick++;
   gs.fill(Infinity); from.fill(-1); closed.fill(0);
   for (let k = 0; k < N; k++) pen[k] = hug ? expo[k] * hug : 0;
   for (const q of spots || []) for (let k = 0; k < N; k++) {
-    const n = nodes[k];
-    if (Math.abs(n.x - q.x) > q.r || Math.abs(n.z - q.z) > q.r || (q.y !== undefined && Math.abs(n.y - q.y) > 2.5)) continue; // (y가 없는 것은 모든 층에)
-    const u = 1 - Math.hypot(n.x - q.x, n.z - q.z) / q.r;
+    if (Math.abs(NX[k] - q.x) > q.r || Math.abs(NZ[k] - q.z) > q.r || (q.y !== undefined && Math.abs(NY[k] - q.y) > 2.5)) continue;
+    const u = 1 - Math.hypot(NX[k] - q.x, NZ[k] - q.z) / q.r;
     if (u > 0) pen[k] += q.w * Math.min(1, u * 1.5);
   }
-  const open = []; // [f, 자리] 힙
-  const push = (f, k) => { let c = open.length; open.push([f, k]); while (c > 0) { const q = (c - 1) >> 1; if (open[q][0] <= open[c][0]) break; const t = open[q]; open[q] = open[c]; open[c] = t; c = q; } };
-  const pop = () => { const top = open[0], last = open.pop(); if (open.length) { open[0] = last; let c = 0; for (;;) { const l = 2 * c + 1, r = l + 1; let m = c; if (l < open.length && open[l][0] < open[m][0]) m = l; if (r < open.length && open[r][0] < open[m][0]) m = r; if (m === c) break; const t = open[m]; open[m] = open[c]; open[c] = t; c = m; } } return top[1]; };
-  const h = (k) => Math.hypot(nodes[k].x - g.x, nodes[k].z - g.z);
+  let hn = 0, hf = heapF, hi = heapI;
+  const push = (f, idx) => {
+    if (hn === hf.length) { heapF = new Float64Array(hn * 2); heapI = new Int32Array(hn * 2); heapF.set(hf); heapI.set(hi); hf = heapF; hi = heapI; }
+    let c = hn++; hf[c] = f; hi[c] = idx;
+    while (c > 0) { const pr = (c - 1) >> 1; if (hf[pr] <= hf[c]) break; const tf = hf[pr], ti = hi[pr]; hf[pr] = hf[c]; hi[pr] = hi[c]; hf[c] = tf; hi[c] = ti; c = pr; }
+  };
+  const pop = () => {
+    const top = hi[0]; hn--;
+    if (hn > 0) {
+      hf[0] = hf[hn]; hi[0] = hi[hn];
+      let c = 0;
+      for (;;) { const l = 2 * c + 1, r = l + 1; let m = c; if (l < hn && hf[l] < hf[m]) m = l; if (r < hn && hf[r] < hf[m]) m = r; if (m === c) break; const tf = hf[m], ti = hi[m]; hf[m] = hf[c]; hi[m] = hi[c]; hf[c] = tf; hi[c] = ti; c = m; }
+    }
+    return top;
+  };
+  const h = (k) => { let v = hc[k]; if (v < 0) hc[k] = v = Math.hypot(NX[k] - g.x, NZ[k] - g.z); return v; };
   gs[s.k] = 0; push(h(s.k), s.k);
-  while (open.length) {
+  while (hn) {
     const cur = pop();
     if (closed[cur]) continue;
     if (cur === g.k) break;
@@ -1379,8 +1442,9 @@ function findPathFloors(ax, az, ay, bx, bz, by, spots, hug) {
   while (k < list.length) {
     let far = k;
     for (let m = Math.min(list.length - 1, k + 22); m > k; m--) {
+      if ((hug || (spots && spots.length)) && !(cost(list[m]) <= (gs[list[m].k] - (k ? gs[list[k - 1].k] : 0)) * 1.05 + 0.5)) continue; // 싼 검사 먼저
       const e = walkSim(x, z, y, list[m].x, list[m].z, false);
-      if (e !== null && Math.abs(e - list[m].y) < 0.05 && ((!hug && !(spots && spots.length)) || cost(list[m]) <= (gs[list[m].k] - (k ? gs[list[k - 1].k] : 0)) * 1.05 + 0.5)) { far = m; break; }
+      if (e !== null && Math.abs(e - list[m].y) < 0.05) { far = m; break; }
     }
     ({ x, z, y } = list[far]); out.push([x, z, y]); k = far + 1;
   }
@@ -1582,7 +1646,7 @@ function botShoot(p, t, L, now, aim) { // aim: 불가능 봇이 미리 정한 { 
   const speed = BULLET[kind], noTree = !!aim && !MAP.br;
   const { o, d } = aim || botAimDir(p, t, L, speed, Math.random() < L.head, kind);
   // 팀원이 앞을 막고 있으면 쏘지 않음
-  const firstHit = rayPlayers(p, o, d, rayWorld(o, d, 120, noTree));
+  const wall120 = rayWorld(o, d, 120, noTree), firstHit = rayPlayers(p, o, d, wall120);
   if (firstHit.who && !isEnemy(p, firstHit.who) && firstHit.who !== t) return false;
   if (kind === 'snipe') {
     if (now - p.lastShot < SNIPE_MIN_MS) return false;
@@ -1611,20 +1675,19 @@ function botShoot(p, t, L, now, aim) { // aim: 불가능 봇이 미리 정한 { 
     let gone = 0;
     const step = () => {
       if (phase !== 'game') return;
-      const wall = rayWorld(o, d, 120, noTree), to = Math.min(wall, (Date.now() - now) / 1000 * speed), hit = rayPlayers(p, o, d, to, null, gone);
-      if (hit.who || to >= wall) return land(hit, hit.who ? hit.t : wall);
+      const to = Math.min(wall120, (Date.now() - now) / 1000 * speed), hit = rayPlayers(p, o, d, to, null, gone);
+      if (hit.who || to >= wall120) return land(hit, hit.who ? hit.t : wall120);
       gone = to; setTimeout(step, FLY_MS);
     };
     setTimeout(step, FLY_MS);
     return true;
   }
-  const wall = rayWorld(o, d, 120);
-  const pre = rayPlayers(p, o, d, wall);
-  const flight = Math.min(wall, pre.who ? pre.t : wall) / speed * 1000;
+  const pre = rayPlayers(p, o, d, wall120);
+  const flight = Math.min(wall120, pre.who ? pre.t : wall120) / speed * 1000;
   setTimeout(() => { // 탄환이 날아가는 동안 상대가 피할 수 있음 (앞질러 쏜 탄환은 뒤쪽 벽에 닿을 때쯤의 자리로 따지므로 조금 덜 맞음. 신까지는 이 세기에 맞춰 둔 난이도라 그대로 둠)
     if (phase !== 'game') return;
-    const w2 = rayWorld(o, d, 120), hit = rayPlayers(p, o, d, w2);
-    land(hit, hit.who ? hit.t : w2);
+    const hit = rayPlayers(p, o, d, wall120);
+    land(hit, hit.who ? hit.t : wall120);
   }, Math.max(10, flight));
   return true;
 }
@@ -2211,25 +2274,29 @@ let aceOn = false;                  // 이번 판에 불가능 봇이 있는지
 const aceRay = (o, d, len) => rayWorld(o, d, len, !MAP.br); // 배틀로얄 말고는 나무가 폰에서 탄환을 안 막음(줄기는 상자로 따로 있음) → 봇도 똑같이
 
 // 상대 몸에서 내 눈에 보이는 곳. 안 보이면 null
-function acePoint(eye, t) {
-  const dx = t.x - eye[0], dz = t.z - eye[2], dh = Math.hypot(dx, dz) || 0.01, px = -dz / dh, pz = dx / dh, ty = t.y || 0;
-  for (const [s, h] of ACE_SPOTS) {
+function aceHints(b, id) { const H = b.hints || (b.hints = new Map()); let h = H.get(id); if (!h) H.set(id, h = new Int32Array(ACE_SPOTS.length).fill(-1)); return h; }
+function acePoint(eye, t, hints) { // hints: 이 상대의 자리마다 지난번에 가렸던 상자
+  const dx = t.x - eye[0], dz = t.z - eye[2], dh = Math.hypot(dx, dz) || 0.01, px = -dz / dh, pz = dx / dh, ty = t.y || 0, noTree = !MAP.br;
+  for (let q = 0; q < ACE_SPOTS.length; q++) {
+    const s = ACE_SPOTS[q][0], h = ACE_SPOTS[q][1];
     const x = t.x + px * s, y = ty + h, z = t.z + pz * s, vx = x - eye[0], vy = y - eye[1], vz = z - eye[2], l = Math.hypot(vx, vy, vz) || 0.01;
     const skin = s ? 0.28 : 0.5; // 몸 겉까지만 닿으면 맞은 것
-    if (l <= skin || aceRay(eye, [vx / l, vy / l, vz / l], l) >= l - skin) return { x, y, z, s, head: h > HEAD_Y_S };
+    if (l <= skin || !rayBlocked(eye[0], eye[1], eye[2], vx / l, vy / l, vz / l, l, noTree, l - skin, hints[q])) return { x, y, z, s, head: h > HEAD_Y_S };
+    hints[q] = rayHit;
   }
   return null;
 }
+let exHint = -1, hdHint = -1; // aceExposed · aceHidden에서 지난번에 가렸던 상자
 // (ex, ez)에 있는 상대가 (x, z)에 선 나를 볼 수 있는지 (머리와 몸만 빠르게)
 function aceExposed(t, x, z, y) {
   const e = [t.x, ACE_EYE + (t.y || 0), t.z];
-  for (const h of [1.45, 0.8]) { const vx = x - e[0], vy = y + h - e[1], vz = z - e[2], l = Math.hypot(vx, vy, vz) || 0.01; if (aceRay(e, [vx / l, vy / l, vz / l], l) >= l - 0.5) return true; }
+  for (const h of [1.45, 0.8]) { const vx = x - e[0], vy = y + h - e[1], vz = z - e[2], l = Math.hypot(vx, vy, vz) || 0.01; if (!rayBlocked(e[0], e[1], e[2], vx / l, vy / l, vz / l, l, !MAP.br, l - 0.5, exHint)) return true; exHint = rayHit; }
   return false;
 }
 // 여러 상대에게서 다 가려지는 가까운 자리 찾기 (머리 · 양 어깨까지 안 보여야 함). 없으면 덜 보이는 자리
 function aceHidden(q, x, z, y) {
   const e = [q.x, ACE_EYE + (q.y || 0), q.z], dx = x - e[0], dz = z - e[2], dh = Math.hypot(dx, dz) || 0.01, px = -dz / dh * 0.55, pz = dx / dh * 0.55;
-  for (const [s, h] of [[0, 1.5], [1, 1], [-1, 1]]) { const vx = dx + px * s, vy = y + h - e[1], vz = dz + pz * s, l = Math.hypot(vx, vy, vz) || 0.01; if (aceRay(e, [vx / l, vy / l, vz / l], l) >= l - 0.1) return false; }
+  for (const [s, h] of [[0, 1.5], [1, 1], [-1, 1]]) { const vx = dx + px * s, vy = y + h - e[1], vz = dz + pz * s, l = Math.hypot(vx, vy, vz) || 0.01; if (!rayBlocked(e[0], e[1], e[2], vx / l, vy / l, vz / l, l, !MAP.br, l - 0.1, hdHint)) return false; hdHint = rayHit; }
   return true;
 }
 function aceCover(p, th, R) {
@@ -2383,7 +2450,7 @@ function aceThink(p, now, dt, L) {
   const foes = [], seen = [];
   for (const t of players.values()) {
     if (t === p || !t.connected || t.hp <= 0 || t.benched || t.out || dummy(t) || !isEnemy(p, t)) continue;
-    const d = dist3(t.x - p.x, t.z - p.z, (t.y || 0) - py), f = { t, d, at: d < sight ? acePoint(eye, t) : null };
+    const d = dist3(t.x - p.x, t.z - p.z, (t.y || 0) - py), f = { t, d, at: d < sight ? acePoint(eye, t, aceHints(b, t.id)) : null };
     foes.push(f); if (f.at) seen.push(f);
     if (!isBr() || d < 60) b.known.set(t.id, { x: t.x, z: t.z, y: flY(t), t: now });
   }
@@ -2591,6 +2658,18 @@ function onSolo(p, m) {
 }
 
 let brSpawnOrder = null;
+// 고른 맵의 길 찾기 표를 대기실에서 미리 만들어 둠 (여러 층 맵은 0.2~0.4초 걸려서, 시작할 때 만들면 그만큼 다들 기다림)
+let navTimer = null;
+function prepNav(id, wait = 400) {
+  clearTimeout(navTimer);
+  navTimer = setTimeout(() => {
+    const m = Object.prototype.hasOwnProperty.call(MAPS, String(id)) ? MAPS[id] : null;
+    if (phase !== 'lobby' || !m || navCache.has(m)) return;
+    const was = [MAP, wgrid, nav, bridgeOpen];
+    MAP = m; wgrid = null; bridgeOpen = true;
+    try { buildNav(); } finally { [MAP, wgrid, nav, bridgeOpen] = was; }
+  }, wait);
+}
 function startGame() {
   removeBots();
   if (mode !== 'br') { zone = null; for (const p of players.values()) { p.out = false; p.gun = null; } }
@@ -3250,12 +3329,12 @@ function onHostMessage(ws, m) {
     else if (NUM_RANGE[m.k]) { const v = numValue(m.k, m.v); if (v !== null) { settings[m.k] = v; broadcast(); } } // 목표 점수 · 한 판 시간 (숫자)
     else if (typeof m.v === 'boolean') { settings[m.k] = m.v; broadcast(); } // 켜기·끄기
   } else if (m.t === 'map') {
-    if (phase === 'lobby' && typeof m.map === 'string' && supports(m.map, mode)) { mapSel[mode] = m.map; broadcast(); }
+    if (phase === 'lobby' && typeof m.map === 'string' && supports(m.map, mode)) { mapSel[mode] = m.map; broadcast(); prepNav(m.map); }
   } else if (m.t === 'mode') {
     if (phase === 'lobby' && ['ffa', 'team', 'ctf', 'train', 'br'].includes(m.mode)) {
       mode = m.mode;
       while (players.size > capacity() && aiBots().length) players.delete(aiBots().pop().key); // 배틀로얄이 아니면 6명까지
-      broadcast();
+      broadcast(); prepNav(mapKey());
     }
   } else if (m.t === 'bot') { // 대기실: 봇 추가·빼기·난이도
     if (phase !== 'lobby') return;
@@ -3292,19 +3371,29 @@ function onHostMessage(ws, m) {
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
-  '.json': 'application/json; charset=utf-8', '.ico': 'image/x-icon',
+  '.json': 'application/json; charset=utf-8', '.ico': 'image/x-icon', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json',
 };
 
-function sendFile(res, file) {
-  fs.readFile(file, (err, buf) => {
-    if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('Not found'); }
-    res.writeHead(200, {
-      'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream',
-      'Cache-Control': 'no-store',
-    });
-    res.end(buf);
+// 글자 파일은 gzip으로 줄여 보내고(폰 한 대가 받는 양 1.9MB → 0.5MB), 폰은 받은 것을 갖고 있다가 다음에 열 때 '그대로인지'만 물어봄(ETag).
+// no-cache = 늘 물어보고 쓰라는 뜻이라, 파일을 고치면 바로 새것이 나감
+const zipped = new Map(); // 파일 → { tag, gz: 줄인 것(Promise) }
+const ZIP = /^(text|application\/(json|manifest))|svg/;
+function sendFile(req, res, file) {
+  const no = () => { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Not found'); };
+  fs.stat(file, (e, st) => {
+    if (e || !st.isFile()) return no();
+    const type = TYPES[path.extname(file)] || 'application/octet-stream', tag = '"' + st.size.toString(36) + '-' + Math.round(st.mtimeMs).toString(36) + '"';
+    const head = { 'Content-Type': type, 'Cache-Control': 'no-cache', ETag: tag, Vary: 'Accept-Encoding' };
+    if (req.headers['if-none-match'] === tag) { res.writeHead(304, head); return res.end(); }
+    const plain = () => fs.readFile(file, (err, buf) => { if (err) return no(); res.writeHead(200, head); res.end(buf); });
+    if (!ZIP.test(type) || !/\bgzip\b/.test(req.headers['accept-encoding'] || '')) return plain();
+    let z = zipped.get(file);
+    if (!z && zipped.size >= 100) zipped.clear(); // (대소문자를 안 가리는 컴퓨터에서 이름을 이리저리 바꿔 불러도 끝없이 쌓이지 않게)
+    if (!z || z.tag !== tag) zipped.set(file, z = { tag, gz: new Promise((ok, bad) => fs.readFile(file, (err, buf) => (err ? bad(err) : require('zlib').gzip(buf, (er, gz) => (er ? bad(er) : ok(gz)))))) });
+    z.gz.then((gz) => { res.writeHead(200, Object.assign({ 'Content-Encoding': 'gzip' }, head)); res.end(gz); }, () => { zipped.delete(file); plain(); });
   });
 }
+let qrUrl = '', qrSvg = ''; // QR은 주소가 바뀔 때만 다시 만듦
 
 const server = http.createServer((req, res) => {
   let pathname;
@@ -3312,12 +3401,12 @@ const server = http.createServer((req, res) => {
   catch { res.writeHead(400); return res.end(); }
   if (pathname.includes('\0')) { res.writeHead(400); return res.end(); } // 파일 이름에 널 문자가 있으면 서버가 죽음
 
-  if (pathname === '/') return sendFile(res, path.join(PUBLIC_DIR, 'play.html'));
+  if (pathname === '/') return sendFile(req, res, path.join(PUBLIC_DIR, 'play.html'));
   if (pathname === '/host') {
     if (!isLocal(req.socket.remoteAddress)) {
       res.writeHead(302, { Location: '/' }); return res.end();
     }
-    return sendFile(res, path.join(PUBLIC_DIR, 'host.html'));
+    return sendFile(req, res, path.join(PUBLIC_DIR, 'host.html'));
   }
   if (pathname === '/favicon.ico') { res.writeHead(204); return res.end(); }
   if (pathname === '/hub.js') { // 허브 연결 스크립트 (허브 없이 켰으면 window.HUB = null)
@@ -3331,15 +3420,14 @@ const server = http.createServer((req, res) => {
     return res.end(JSON.stringify({ url: joinUrl(), addresses: lanAddresses() }));
   }
   if (pathname === '/qr.svg') {
-    const qr = qrcode(0, 'M');
-    qr.addData(joinUrl());
-    qr.make();
+    const url = joinUrl();
+    if (url !== qrUrl) { const qr = qrcode(0, 'M'); qr.addData(url); qr.make(); qrSvg = qr.createSvgTag({ cellSize: 8, margin: 0, scalable: true }); qrUrl = url; }
     res.writeHead(200, { 'Content-Type': TYPES['.svg'], 'Cache-Control': 'no-store' });
-    return res.end(qr.createSvgTag({ cellSize: 8, margin: 0, scalable: true }));
+    return res.end(qrSvg);
   }
   const file = path.normalize(path.join(PUBLIC_DIR, pathname));
   if (!file.startsWith(PUBLIC_DIR + path.sep)) { res.writeHead(403); return res.end(); }
-  sendFile(res, file);
+  sendFile(req, res, file);
 });
 
 // ---------- WebSocket ----------
@@ -3436,3 +3524,4 @@ server.on('listening', () => {
 });
 
 server.listen(port, '0.0.0.0');
+prepNav(mapKey(), 1500);

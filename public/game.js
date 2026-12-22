@@ -3,6 +3,7 @@
 import * as THREE from './vendor/three.module.min.js';
 import { makeSkinGun } from './gunskins.js';
 import { makeCharacter, makeShadows } from './avatar.js';
+import { poly } from './geocache.js'; // 나뭇잎 · 수풀에 쓰는 둥근 다면체
 import * as Deco from './mapdeco.js'; // 꾸민 맵(벚꽃 정원)의 그림
 import * as Roof from './roofdeco.js'; // 꾸민 맵(루프탑 라운지)의 그림
 import * as Site from './sitedeco.js'; // 꾸민 맵(고층 공사장)의 그림
@@ -106,7 +107,7 @@ const CSS = `
 #game .cross.hit { transform: rotate(45deg) scale(1.35); }
 #game .cross.hit::before, #game .cross.hit::after { background: #fff; }
 #game .stick { width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; border: 3px solid rgba(255,255,255,.55); background: rgba(20,21,28,.18); }
-#game .knob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; background: rgba(255,255,255,.75); box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+#game .knob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; background: rgba(255,255,255,.75); box-shadow: 0 2px 8px rgba(0,0,0,.25); will-change: transform; }
 #game .btn { position: absolute; display: grid; place-items: center; font-weight: 900; letter-spacing: .04em; border: 3px solid rgba(255,255,255,.6); background: rgba(20,21,28,.28); text-shadow: 0 1px 2px rgba(0,0,0,.5); border-radius: 50%; }
 #game .btn.on { background: rgba(255,61,139,.6); border-color: #fff; }
 #game .btn.dim { opacity: .45; }
@@ -444,7 +445,9 @@ function updateVignettes(dt) {
 function initRenderer() {
   // 촘촘한 폰 화면(배율 1.5 이상)은 계단 현상이 잘 안 보여서 안티에일리어싱을 끔 → 그리기 부담이 크게 줄어듦
   const aa = PC || (window.devicePixelRatio || 1) < 1.5;
-  renderer = new THREE.WebGLRenderer({ antialias: aa, powerPreference: 'high-performance' });
+  // 그림판을 '비치지 않는 것'으로 만듦(three는 늘 비치는 것으로 만듦) → 폰이 매 화면 뒤 배경과 섞는 일을 안 함. 게임 그림은 어차피 빈 곳이 없음
+  const canvas = document.createElement('canvas'), opt = { alpha: false, depth: true, stencil: false, antialias: aa, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' };
+  renderer = new THREE.WebGLRenderer({ canvas, context: canvas.getContext('webgl2', opt) || undefined, antialias: aa, powerPreference: 'high-performance' });
   renderer.setPixelRatio(1); // 실제 배율은 layout()의 applyQuality()에서 정함
   root.insertBefore(renderer.domElement, root.firstChild);
   scene = new THREE.Scene();
@@ -455,6 +458,7 @@ function initRenderer() {
   hemi = new THREE.HemisphereLight(0xffffff, 0x8d93a6, 1.5);
   scene.add(hemi);
   sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  hemi.layers.enable(WARM); sun.layers.enable(WARM); // 미리 그려 둘 때도 빛이 같아야 같은 셰이더가 됨 (warmOnly)
   sun.position.set(12, 24, 7);
   scene.add(sun);
 
@@ -582,9 +586,9 @@ function groundPiece(x0, x1) {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
-  // 뚫린 곳(얼음 구멍 · 연못 · 꾸민 맵의 다리 자리)이 있는 맵만 투명한 점을 버림. 다른 맵 바닥은 꽉 찬 그림이라 그 검사가 필요 없음
+  // 뚫린 곳(얼음 구멍 · 연못)이 있는 맵만 투명한 점을 버림. 다른 맵 바닥은 꽉 찬 그림이라 그 검사가 필요 없음
   // (폰 그래픽 칩은 '버릴 수도 있는 면'은 가려진 곳을 미리 걸러 내지 못해서 더 느리게 그림)
-  const cut = (map.holes && map.holes.length) || (map.pools && map.pools.length) || (THEMES[th] && THEMES[th].deco);
+  const cut = (map.holes && map.holes.length) || (map.pools && map.pools.length);
   const gm = new THREE.MeshLambertMaterial(cut ? { map: t, alphaTest: 0.5 } : { map: t });
   gm.userData.last = true; // 바닥은 화면의 절반을 덮지만 상자 · 벽 · 사람에 많이 가려짐 → 맨 나중에 그려서 가려진 곳은 색을 계산하지 않게 (mergeStatic)
   const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, map.d), gm);
@@ -611,8 +615,11 @@ function clearWorld() {
   siteMesh = null; siteGroup = null; siteShown = null;
 }
 
-// 맵 데이터로 경기장을 만듦 (개인전: 실내 경기장, 팀전: 강이 흐르는 야외)
-function buildWorld() {
+// 맵 데이터로 경기장을 만듦 (개인전: 실내 경기장, 팀전: 강이 흐르는 야외).
+// 큰 맵은 느린 폰에서 몇 초가 걸리므로 'yield'마다 쉬었다 갈 수 있게 나눔: 대기실에서는 premap이 조금씩 돌리고,
+// 다 못 지은 채로 판이 시작되면 buildWorld가 남은 것을 한 번에 끝냄. (새 그림을 더할 때: 오래 걸리는 반복문 안에 yield를 하나 넣으면 됨)
+function* worldSteps() {
+  worldMap = null;
   clearWorld();
   const TH = theme();
   scene.background = new THREE.Color(TH.sky);
@@ -620,18 +627,19 @@ function buildWorld() {
   hemi.intensity = TH.light[0]; sun.intensity = TH.light[1];
   sun.color.set(TH.sun || '#ffffff'); hemi.color.set(TH.hemi ? TH.hemi[0] : '#ffffff'); hemi.groundColor.set(TH.hemi ? TH.hemi[1] : '#8d93a6');
   sun.position.set(...(TH.sunPos || [12, 24, 7]));
-  if (DECO && DECO.end && DECO !== TH.deco) DECO.end();
+  if (DECO && DECO.end) DECO.end();
   DECO = TH.deco || null;
-  if (DECO) DECO.begin({ lite, map });
   worldLite = lite;
+  if (DECO) { if (DECO.preload) yield* DECO.preload(lite); DECO.begin({ lite, map }); yield; }
   const lam = (color, flat) => new THREE.MeshLambertMaterial({ color, flatShading: !!flat });
   movingDecks.length = 0;
   bridgeOpen = true; bridgeLeft = 0; lastBeep = -1;
 
   // 바닥 (강·협곡이 있으면 그 부분만 비움)
   const R = map.river || map.canyon, D = pitDepth();
-  if (R) { groundPiece(-map.w / 2, R.x0); groundPiece(R.x1, map.w / 2); }
+  if (R) { groundPiece(-map.w / 2, R.x0); yield; groundPiece(R.x1, map.w / 2); }
   else groundPiece(-map.w / 2, map.w / 2);
+  yield;
 
   // 얼음 구멍: 아래로 뚫린 원통 + 차가운 물
   for (const h of map.holes || []) {
@@ -721,6 +729,7 @@ function buildWorld() {
     m.position.set(b.x, b.y0 + b.h / 2, b.z);
     world.add(m);
     if (!b.bars) addSolid(b.x, b.z, b.sx, b.sz, b.y0, b.h); // bars: 파이프 난간 (몸만 막고 탄환은 사이로 지나감)
+    yield;
   }
   const H = map.wallH, T = 0.6;
   const wallAt = (x, z, sx, sz) => {
@@ -737,7 +746,7 @@ function buildWorld() {
 
   // 나무: 줄기는 막히고, 잎은 머리 위 장식
   const leaf = lam('#2f8f4e', true), leaf2 = lam('#3da35a', true);
-  map.trees.forEach((t, ti) => { if (DECO) world.add(DECO.tree(t, ti)); }); // 꾸민 맵의 나무 (벚나무·소나무, 단풍·올리브)
+  if (DECO) for (const [ti, t] of map.trees.entries()) { world.add(DECO.tree(t, ti)); yield; } // 꾸민 맵의 나무 (벚나무·소나무, 단풍·올리브)
   for (const t of DECO ? [] : map.trees) {
     const c1 = new THREE.Mesh(new THREE.ConeGeometry(2.1, 3.2, 8), leaf);
     c1.position.set(t.x, 2.6 + 1.3, t.z);
@@ -750,15 +759,17 @@ function buildWorld() {
       addSolid(t.x, t.z, 0.6, 0.6, 0, 2.7);
       extraBlocks.push({ x: t.x, z: t.z, sx: 0.6, sz: 0.6, h: 2.7, y0: 0 });
     }
+    yield;
   }
 
   // 부시: 밖에서는 안이 안 보이고, 안에서는 밖이 보임. 총알은 통과.
   // 겉면이 한 겹뿐인 울퉁불퉁한 덩어리라서, 안에 들어가면 면이 뒤집혀 보이지 않게 됨.
   const bc = TH.bush || ['#58b85c', '#4aa653'];
   const bm = [lam(bc[0], !TH.bushSmooth), lam(bc[1], !TH.bushSmooth)]; // 루프탑 그라스 화단은 매끈하게 (각지면 바위처럼 보임)
-  map.bushes.forEach((b, bi) => {
-    if (DECO && DECO.ownBush) { DECO.bushFlowers(world, b, bi); return; } // 덤불을 통째로 그리는 맵(민사고)
-    const geo = new THREE.IcosahedronGeometry(1, 2);
+  for (const [bi, b] of map.bushes.entries()) {
+    yield;
+    if (DECO && DECO.ownBush) { DECO.bushFlowers(world, b, bi); continue; } // 덤불을 통째로 그리는 맵(민사고)
+    const geo = TH.bushSmooth ? new THREE.IcosahedronGeometry(1, 2) : poly('i', 1, 2); // (각진 면은 법선을 그릴 때 계산하므로 가벼운 틀을 씀)
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
@@ -766,19 +777,30 @@ function buildWorld() {
       const k = 0.86 + (h - Math.floor(h)) * 0.3; // 같은 위치의 꼭짓점은 같은 값 → 틈이 생기지 않음
       pos.setXYZ(i, x * k, y * k, z * k);
     }
-    geo.computeVertexNormals();
+    if (TH.bushSmooth) geo.computeVertexNormals();
     const m = new THREE.Mesh(geo, bm[bi % 2]);
     m.scale.set(b.r, b.r * 0.95, b.r);
     m.position.set(b.x, 1.1, b.z);
     world.add(m);
     if (DECO) DECO.bushFlowers(world, b, bi); // 철쭉 꽃 · 그라스 잎과 이삭
-  });
-  if (DECO) DECO.build(world, map, camera); // 벚꽃: 연못·다리·팔각정·문·담 너머 풍경·하늘·꽃잎 / 루프탑: 풀·퍼걸러·카바나·유리 난간·도시·하늘
-  mergeStatic(world);
+  }
+  yield;
+  if (DECO) yield* DECO.build(world, map, camera); // 벚꽃: 연못·다리·팔각정·문·담 너머 풍경·하늘·꽃잎 / 루프탑: 풀·퍼걸러·카바나·유리 난간·도시·하늘
+  yield* mergeStatic(world);
   world.add(splatIM = makeSplatLayer());
   buildBoxGrid();
   buildBushGrid();
   camera.far = map.br ? TH.fog[1] + 5 : 260; camera.updateProjectionMatrix();
+  worldMap = map;
+}
+let worldMap = null; // 다 지은 맵 (짓는 중이면 null)
+// 지금 맵(map · lite)을 다 지어 놓음. 이미 지어 둔 것이면 false. 대기실에서 짓던 중이면 남은 것만 이어서 지음
+function buildWorld() {
+  if (job && job.map === map && job.lite === lite && worldMap !== map) { try { while (worldMap !== map && !job.it.next().done); } catch (e) { console.warn('짓던 맵을 버리고 다시 지음', e); } }
+  dropJob();
+  if (worldMap === map && worldLite === lite && world) return false;
+  for (const _ of worldSteps());
+  return true;
 }
 
 // ---------- 맵 합치기: 움직이지 않는 조각들을 재질별로 하나로 묶음 ----------
@@ -794,85 +816,116 @@ function cullChunks() { // 안개 너머 칸은 그리지 않음
   const far = theme().fog[1] + 10, cx = camera.position.x, cz = camera.position.z;
   for (const ch of chunks) { const d = Math.hypot(ch.c.x - cx, ch.c.z - cz) - ch.r; ch.mesh.visible = d < far; }
 }
-function mergeStatic(rootObj) {
+// (아래 세 함수는 수만 번 도는 반복문. 작은 함수로 떼어 둬야 폰이 빨리 다듬어서 빠르게 돌림)
+function putPoints(e, p, out, v, end, b) {
+  for (; v < end; v++, b += 3) {
+    const a = v * 3, x = p[a], y = p[a + 1], z = p[a + 2];
+    out[b] = e[0] * x + e[4] * y + e[8] * z + e[12]; out[b + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]; out[b + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+  }
+}
+function putNormals(f, n, out, v, end, b) {
+  for (; v < end; v++, b += 3) {
+    const a = v * 3, X = n[a], Y = n[a + 1], Z = n[a + 2];
+    const x = f[0] * X + f[3] * Y + f[6] * Z, y = f[1] * X + f[4] * Y + f[7] * Z, z = f[2] * X + f[5] * Y + f[8] * Z, k = 1 / (Math.sqrt(x * x + y * y + z * z) || 1);
+    out[b] = x * k; out[b + 1] = y * k; out[b + 2] = z * k;
+  }
+}
+function putIndex(ix, out, i, end, d, w) {
+  if (ix) for (; i < end; i++) out[w++] = ix[i] + d; else for (; i < end; i++) out[w++] = i + d;
+  return w;
+}
+// 조각의 꼭짓점을 바로 마지막 자리에 옮겨 적음 (조각마다 복사본을 만들지 않음). 꼭짓점을 나눠 쓰는 모양(상자 · 공 · 잎)은 그대로 나눠 쓰게 둬서, 폰이 같은 점을 여러 번 계산하지 않음
+function* mergeStatic(rootObj) {
   rootObj.updateMatrixWorld(true);
   const TILE = Math.max(map.w, map.d) > 150 ? 50 : 1e6;
-  const buckets = new Map(), olds = [];
-  const _bb = new THREE.Box3(), _c = new THREE.Vector3();
-  const keyOf = (mt) => [mt.type, mt.color ? mt.color.getHexString() : '', mt.emissive ? mt.emissive.getHexString() : '', mt.map ? mt.map.uuid : '',
-    mt.flatShading ? 1 : 0, mt.side, mt.transparent ? 1 : 0, mt.opacity, mt.depthWrite ? 1 : 0].join('|');
-  const add = (geo, mt, matrix) => {
-    let g = geo.index ? geo.toNonIndexed() : geo.clone();
-    g.applyMatrix4(matrix);
-    if (!g.attributes.normal) g.computeVertexNormals();
-    const n = g.attributes.position.count;
-    if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
-    g.computeBoundingBox(); g.boundingBox.getCenter(_c);
-    const tile = Math.floor((_c.x + map.w / 2) / TILE) + ',' + Math.floor((_c.z + map.d / 2) / TILE);
-    const plain = mt.isMeshLambertMaterial && !mt.map && !mt.transparent && !mt.vertexColors && !(mt.emissive && mt.emissive.getHex());
-    let k, rep = mt;
-    if (plain) { // 색을 꼭짓점에 넣음 → 색이 달라도 같은 덩어리
-      const col = new Float32Array(n * 3);
-      for (let i = 0; i < n; i++) { col[i * 3] = mt.color.r; col[i * 3 + 1] = mt.color.g; col[i * 3 + 2] = mt.color.b; }
-      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-      k = 'vc|' + (mt.flatShading ? 1 : 0) + '|' + mt.side + '|' + tile; rep = vcMat(!!mt.flatShading, mt.side);
-    } else k = keyOf(mt) + '|' + tile;
+  const buckets = new Map(), olds = [], info = new Map();
+  const bb = new THREE.Box3(), cc = new THREE.Vector3(), nm = new THREE.Matrix3();
+  const infoOf = (mt) => {
+    let q = info.get(mt);
+    if (q) return q;
+    const plain = mt.isMeshLambertMaterial && !mt.map && !mt.transparent && !mt.vertexColors && !(mt.emissive && mt.emissive.getHex()); // 색을 꼭짓점에 넣음 → 색이 달라도 같은 덩어리
+    const k = plain ? 'vc|' + (mt.flatShading ? 1 : 0) + '|' + mt.side : [mt.type, mt.color ? mt.color.getHexString() : '', mt.emissive ? mt.emissive.getHexString() : '', mt.map ? mt.map.uuid : '',
+      mt.flatShading ? 1 : 0, mt.side, mt.transparent ? 1 : 0, mt.opacity, mt.depthWrite ? 1 : 0].join('|');
+    info.set(mt, q = { k, plain, mt: plain ? vcMat(!!mt.flatShading, mt.side) : mt, c: plain ? mt.color : null });
+    return q;
+  };
+  // geo의 삼각형 중 start부터 count개(점 번호 기준)를 재질 mt로
+  const add = (geo, mt, m, start, count) => {
+    if (!geo.attributes.normal) { if (geo.index) geo = geo.toNonIndexed(); geo.computeVertexNormals(); }
+    const q = infoOf(mt), ix = geo.index;
+    let v0 = 0, nv = geo.attributes.position.count;
+    if (ix && count < ix.count) { // 상자의 한 면처럼 일부만 쓰면 그 점들만
+      let hi = 0; v0 = Infinity;
+      for (let i = start; i < start + count; i++) { const v = ix.getX(i); if (v < v0) v0 = v; if (v > hi) hi = v; }
+      nv = hi - v0 + 1;
+    }
+    let tile = '';
+    if (TILE < 1e5) { if (!geo.boundingBox) geo.computeBoundingBox(); bb.copy(geo.boundingBox).applyMatrix4(m).getCenter(cc); tile = Math.floor((cc.x + map.w / 2) / TILE) + ',' + Math.floor((cc.z + map.d / 2) / TILE); }
+    const k = q.k + '|' + tile;
     let bk = buckets.get(k);
-    if (!bk) { bk = { mt: rep, parts: [], n: 0, vc: plain }; buckets.set(k, bk); }
-    bk.parts.push(g); bk.n += n;
+    if (!bk) buckets.set(k, bk = { mt: q.mt, parts: [], nv: 0, ni: 0, vc: q.plain });
+    bk.parts.push({ geo, m, c: q.c, v0, nv, start, count }); bk.nv += nv; bk.ni += count;
   };
   const visit = (node) => {
-    for (const ch of node.children.slice()) {
+    for (const ch of node.children) {
       if (ch.userData.keep) continue;
       if (ch.isMesh && !ch.isInstancedMesh) {
-        const geo = ch.geometry, mats = [].concat(ch.material);
-        if (Array.isArray(ch.material) && geo.groups.length) {
-          for (const gr of geo.groups) {
-            const sub = new THREE.BufferGeometry();
-            for (const name of ['position', 'normal', 'uv']) if (geo.attributes[name]) sub.setAttribute(name, geo.attributes[name]);
-            sub.setIndex(Array.from(geo.index.array.slice(gr.start, gr.start + gr.count)));
-            add(sub, mats[gr.materialIndex], ch.matrixWorld);
-          }
-        } else add(geo, mats[0], ch.matrixWorld);
+        const geo = ch.geometry, all = geo.index ? geo.index.count : geo.attributes.position.count;
+        if (Array.isArray(ch.material) && geo.groups.length) for (const gr of geo.groups) add(geo, ch.material[gr.materialIndex], ch.matrixWorld, gr.start, gr.count);
+        else add(geo, [].concat(ch.material)[0], ch.matrixWorld, 0, all);
         olds.push(ch);
       }
       visit(ch);
     }
   };
   visit(rootObj);
-  for (const o of olds) { o.parent.remove(o); o.geometry.dispose(); }
-  // 조각을 다 내준 빈 묶음(나무 · 정자 · 꽃 한 송이마다 하나씩)은 치움. 남겨 두면 폰이 매 화면마다 그 자리를 다시 계산함
-  const prune = (node) => {
-    for (const ch of node.children.slice()) {
-      if (ch.userData.keep) continue;
-      prune(ch);
-      if (!ch.children.length && !ch.isMesh && !ch.isLine && !ch.isPoints && !ch.isSprite && !ch.isLight) node.remove(ch);
-    }
-  };
-  prune(rootObj);
+  yield;
+  const made = [];
+  let work = 0;
   for (const bk of buckets.values()) {
-    const pos = new Float32Array(bk.n * 3), nor = new Float32Array(bk.n * 3), uv = new Float32Array(bk.n * 2), col = bk.vc ? new Float32Array(bk.n * 3) : null;
-    let off = 0;
-    for (const g of bk.parts) {
-      const c = g.attributes.position.count;
-      pos.set(g.attributes.position.array, off * 3);
-      nor.set(g.attributes.normal.array, off * 3);
-      uv.set(g.attributes.uv.array, off * 2);
-      if (col) col.set(g.attributes.color.array, off * 3);
-      off += c; g.dispose();
+    const N = bk.nv, pos = new Float32Array(N * 3), nor = new Float32Array(N * 3), uv = bk.vc ? null : new Float32Array(N * 2), col = bk.vc ? new Float32Array(N * 3) : null;
+    const idx = N > 65535 ? new Uint32Array(bk.ni) : new Uint16Array(bk.ni);
+    let o = 0, w = 0;
+    for (const pt of bk.parts) {
+      const at = pt.geo.attributes, end = pt.v0 + pt.nv;
+      putPoints(pt.m.elements, at.position.array, pos, pt.v0, end, o * 3);
+      putNormals(nm.getNormalMatrix(pt.m).elements, at.normal.array, nor, pt.v0, end, o * 3);
+      if (uv && at.uv) uv.set(at.uv.array.subarray(pt.v0 * 2, end * 2), o * 2);
+      if (col) for (let b = o * 3, to = b + pt.nv * 3; b < to; b += 3) { col[b] = pt.c.r; col[b + 1] = pt.c.g; col[b + 2] = pt.c.b; }
+      w = putIndex(pt.geo.index ? pt.geo.index.array : null, idx, pt.start, pt.start + pt.count, o - pt.v0, w);
+      o += pt.nv;
+      if ((work += pt.nv) > 1500) { work = 0; yield; }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    if (uv) geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     if (col) geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
     geo.computeBoundingSphere();
     const mesh = new THREE.Mesh(geo, bk.mt);
     mesh.matrixAutoUpdate = false; // 움직이지 않음 → 매 화면 자리 계산을 건너뜀
     if (bk.mt.userData.last) mesh.renderOrder = 1; // 바닥은 다른 것 다음에
     if (TILE < 1e5) mesh.userData.tile = true; // 큰 맵의 조각 (멀리 있는 조각은 보일 때 올림. warmUp 참고)
+    made.push(mesh);
+    yield;
+  }
+  // 합친 조각과, 조각을 다 내준 빈 묶음(나무 · 정자 · 꽃 한 송이마다 하나씩)을 한 번에 치움. 남겨 두면 폰이 매 화면마다 그 자리를 다시 계산함
+  const gone = new Set(olds);
+  const prune = (node) => {
+    const left = [];
+    for (const ch of node.children) {
+      if (gone.has(ch)) { ch.parent = null; continue; }
+      if (!ch.userData.keep) { prune(ch); if (!ch.children.length && !(ch.isMesh || ch.isLine || ch.isPoints || ch.isSprite || ch.isLight)) { ch.parent = null; continue; } }
+      left.push(ch);
+    }
+    node.children = left;
+  };
+  prune(rootObj);
+  for (const m of olds) m.geometry.dispose();
+  for (const mesh of made) {
     rootObj.add(mesh);
-    if (TILE < 1e5) chunks.push({ mesh, c: geo.boundingSphere.center.clone(), r: geo.boundingSphere.radius });
+    if (TILE < 1e5) chunks.push({ mesh, c: mesh.geometry.boundingSphere.center.clone(), r: mesh.geometry.boundingSphere.radius });
   }
 }
 
@@ -1486,6 +1539,10 @@ function makeAvatar(info) {
     x: 0, z: 0, yaw: 0, pitch: 0, buf: [], peaks: [], want: 60, interp: 0, cx: 0, cz: 0, cy: 0, cyaw: 0, cpitch: 0, safe: false, mv: 0, far: false };
 }
 
+function markAlly(o) { // 아군 화살표 + 닉네임
+  if (o.marker) { o.group.remove(o.marker); o.marker.material.map.dispose(); o.marker.material.dispose(); }
+  o.marker = allyMarker(o.name, o.team); o.markerTeam = o.team; o.group.add(o.marker);
+}
 function disposeGroup(g) {
   g.traverse((o) => {
     if (o.geometry && !o.isSprite && !o.geometry.userData.shared) o.geometry.dispose(); // (이름표 Sprite의 모양은 three가 모두 같이 쓰는 것)
@@ -1778,29 +1835,32 @@ function buildBoxGrid() {
     const j0 = Math.floor((b.z - b.sz / 2 + map.d / 2) / C), j1 = Math.floor((b.z + b.sz / 2 + map.d / 2) / C);
     for (let j = Math.max(0, j0); j <= Math.min(nz - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(nx - 1, i1); i++) cells[j * nx + i].push(b);
   }
-  boxGrid = { C, nx, nz, cells };
+  boxGrid = { C, nx, nz, cells, near: new Map() };
 }
-const _near = [];
+// 그 자리 둘레 아홉 칸의 상자들 [{ x0, x1, z0, z1, y0, top }]. 칸마다 한 번 모아 두고 다시 씀 (여러 층 맵은 방 하나에 수백 개라, 매 화면 새로 모으면 느림)
 function nearBoxes(x, z) {
-  _near.length = 0;
-  if (!boxGrid) return map.boxes;
-  const { C, nx, nz, cells } = boxGrid;
-  const i = Math.floor((x + map.w / 2) / C), j = Math.floor((z + map.d / 2) / C);
+  const { C, nx, nz, cells, near } = boxGrid;
+  const i = Math.floor((x + map.w / 2) / C), j = Math.floor((z + map.d / 2) / C), key = j * 4096 + i;
+  let list = near.get(key);
+  if (list) return list;
+  const seen = new Set();
   for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
     const ii = i + di, jj = j + dj;
     if (ii < 0 || jj < 0 || ii >= nx || jj >= nz) continue;
-    for (const b of cells[jj * nx + ii]) if (!_near.includes(b)) _near.push(b);
+    for (const b of cells[jj * nx + ii]) seen.add(b);
   }
-  return _near;
+  list = Array.from(seen, (b) => ({ x0: b.x - b.sx / 2, x1: b.x + b.sx / 2, z0: b.z - b.sz / 2, z1: b.z + b.sz / 2, y0: b.y0, top: b.y0 + b.h }));
+  near.set(key, list);
+  return list;
 }
 // 발밑 높이: 땅(0) 또는 올라설 수 있는 상자 윗면 중 가장 높은 곳 (없으면 -Infinity: 강·구멍)
 function floorAt(x, z, y) {
   let best = onGround(x, z) ? 0 : -Infinity;
   const r = map.playerR * 0.6;
   for (const b of nearBoxes(x, z)) {
-    const top = b.y0 + b.h;
+    const top = b.top;
     if (top > y + STEP + 0.01 || top <= best) continue;
-    if (x < b.x - b.sx / 2 - r || x > b.x + b.sx / 2 + r || z < b.z - b.sz / 2 - r || z > b.z + b.sz / 2 + r) continue;
+    if (x < b.x0 - r || x > b.x1 + r || z < b.z0 - r || z > b.z1 + r) continue;
     best = top;
   }
   return best;
@@ -1811,13 +1871,15 @@ function collide(x, z, y = me.y || 0) {
   for (let it = 0; it < 3; it++) {
     x = Math.max(-hx, Math.min(hx, x));
     z = Math.max(-hz, Math.min(hz, z));
+    let hit = false;
     for (const b of nearBoxes(x, z)) {
-      if (b.y0 >= y + BODY_H || b.y0 + b.h <= y + STEP) continue; // 머리 위(지붕·2층 바닥)나 발밑(올라설 수 있는 높이)은 막지 않음
-      const x0 = b.x - b.sx / 2, x1 = b.x + b.sx / 2, z0 = b.z - b.sz / 2, z1 = b.z + b.sz / 2;
+      if (b.y0 >= y + BODY_H || b.top <= y + STEP) continue; // 머리 위(지붕·2층 바닥)나 발밑(올라설 수 있는 높이)은 막지 않음
+      const { x0, x1, z0, z1 } = b;
       const cx = Math.max(x0, Math.min(x1, x)), cz = Math.max(z0, Math.min(z1, z));
       const dx = x - cx, dz = z - cz;
       const d2 = dx * dx + dz * dz;
       if (d2 >= r * r) continue;
+      hit = true;
       if (d2 > 1e-9) {
         const d = Math.sqrt(d2);
         x = cx + (dx / d) * r; z = cz + (dz / d) * r;
@@ -1828,6 +1890,7 @@ function collide(x, z, y = me.y || 0) {
         if (m === l) x = x0 - r; else if (m === rt) x = x1 + r; else if (m === t) z = z0 - r; else z = z1 + r;
       }
     }
+    if (!hit) break; // 아무것도 안 밀었으면 다시 해도 똑같음
   }
   return [x, z];
 }
@@ -2431,10 +2494,7 @@ function step(dt, now) {
     o.label.visible = !ally && !(inBush(o.x, o.z, o.y)) && !(killcam === o.id && !me.alive);
     // 아군만: 화살표 + 닉네임 (팀 색)
     if (ally && o.hp > 0) {
-      if (!o.marker || o.markerTeam !== o.team) {
-        if (o.marker) { o.group.remove(o.marker); o.marker.material.map.dispose(); o.marker.material.dispose(); }
-        o.marker = allyMarker(o.name, o.team); o.markerTeam = o.team; o.group.add(o.marker);
-      }
+      if (!o.marker || o.markerTeam !== o.team) markAlly(o);
       o.marker.visible = true;
       // 거리에 따라 작아짐: 10m 이내는 최대 크기, 멀수록 작게 (글자가 읽히도록 최대의 60%는 유지)
       const md = Math.hypot(o.x - me.x, o.z - me.z);
@@ -2638,8 +2698,8 @@ function updateSwap() {
 let zoneWall = null, zoneNext = null, miniBg = null, miniAt = 0;
 const supMarks = [];
 function setupBr() {
-  if (zoneWall) { world.remove(zoneWall); world.remove(zoneNext); zoneWall = zoneNext = null; }
-  for (const s of supMarks.splice(0)) world.remove(s.g);
+  if (zoneWall) { for (const m of [zoneWall, zoneNext]) { world.remove(m); disposeMesh(m); } zoneWall = zoneNext = null; }
+  for (const s of supMarks.splice(0)) { world.remove(s.g); disposeMesh(s.g); }
   miniBg = null;
   if (!brMode) return;
   // (forceSinglePass: 벽은 색이 한 가지이고 깊이를 안 써서, 뒷면 · 앞면을 한 번에 그려도 결과가 같음. 두 번에 나눠 그리던 것을 한 번으로)
@@ -2823,28 +2883,16 @@ function renderTeams(ts, site) {
 
 function renderBoard() {
   if (!els.board) return;
-  const my = api.me();
   els.board.textContent = '';
-  if (trainMode) {
-    // 훈련장: 순위 대신 내 사격 기록
-    const acc = stats.shots ? Math.round((stats.hits / stats.shots) * 100) : 0;
-    const rows = [['명중률', acc + '%'], ['명중 / 발사', stats.hits + ' / ' + stats.shots], ['헤드샷', stats.hs], ['처치', stats.kills]];
-    for (const [k, v] of rows) {
-      const row = document.createElement('div'); row.className = 'row';
-      const nm = document.createElement('span'); nm.textContent = k;
-      const sc = document.createElement('b'); sc.textContent = String(v);
-      row.append(nm, sc);
-      els.board.appendChild(row);
-    }
-    return;
-  }
-  for (const p of sortedPlayers()) {
-    const row = document.createElement('div');
-    row.className = 'row' + (my && p.id === my.id ? ' me' : '');
-    const dot = document.createElement('i'); dot.style.background = dispColor(p);
-    const nm = document.createElement('span'); nm.textContent = p.name;
-    const sc = document.createElement('b'); sc.textContent = String(p.score || 0);
-    row.append(dot, nm, sc);
+  if (!trainMode) return; // 순위는 결과 화면에서만 보여 줌 (안 보이는 표를 처치마다 만들지 않음)
+  // 훈련장: 순위 대신 내 사격 기록
+  const acc = stats.shots ? Math.round((stats.hits / stats.shots) * 100) : 0;
+  const rows = [['명중률', acc + '%'], ['명중 / 발사', stats.hits + ' / ' + stats.shots], ['헤드샷', stats.hs], ['처치', stats.kills]];
+  for (const [k, v] of rows) {
+    const row = document.createElement('div'); row.className = 'row';
+    const nm = document.createElement('span'); nm.textContent = k;
+    const sc = document.createElement('b'); sc.textContent = String(v);
+    row.append(nm, sc);
     els.board.appendChild(row);
   }
 }
@@ -2944,7 +2992,8 @@ function renderKd() {
   const my = api.me();
   const p = my && playerInfo(my.id);
   if (!els.kd || !p) return;
-  els.kd.innerHTML = (p.kills || 0) + 'K <em>' + (p.deaths || 0) + 'D</em>';
+  const k = (p.kills || 0) + 'K <em>' + (p.deaths || 0) + 'D</em>';
+  if (els.kd._k !== k) els.kd.innerHTML = els.kd._k = k;
 }
 
 function feed(text, mine, ms) {
@@ -3217,7 +3266,7 @@ const warmHas = {};
 function warmSamples(all) {
   if (!warm) { warm = new THREE.Group(); warm.visible = false; scene.add(warm); }
   const add = (key, make) => { if (!warmHas[key]) { warmHas[key] = true; warm.add(make()); } };
-  add('char', () => makeCharacter({ name: '견본' }, '#ffffff', { lite }).group);
+  add(lite ? 'char-lite' : 'char', () => makeCharacter({ name: '견본' }, '#ffffff', { lite }).group);
   add('label', () => nameSprite('견본'));
   add('bubble', () => { const B = bubbleParts(); return new THREE.Mesh(B.geo, B.shield); }); // (폭발도 같은 셰이더)
   add('ball', () => new THREE.Mesh(ballGeo, splatMat('#ffffff')));
@@ -3250,6 +3299,12 @@ function warmUp() {
   // 시작하는 자리 · 방향으로 그려야 첫 화면에 보일 땅 조각의 모양 · 무늬가 여기서 올라감 (첫 화면에서 올리면 그때 멈칫함)
   if (me.spawned) { camera.position.set(me.x, map.eye + me.viewY, me.z); camera.rotation.set(me.pitch, me.yaw, 0); }
   cullN = 0; cullChunks();
+  if (!lite && others.size) { // 멀리 있을 때 쓰는 모양도 미리 올림 (다들 멀리서 시작함)
+    const L = [...others.values()];
+    for (const o of L) o.av.animate(0, 0, 0, false, true);
+    warmOnly(L.map((o) => o.av.mesh));
+    for (const o of L) o.av.animate(0, 0, 0, false, false);
+  }
   warmDraw();
 }
 
@@ -3270,7 +3325,7 @@ function init() {
 
 // 대기실에서 기다리는 동안 미리 해 두기: 화면 틀을 만들고, 맵과 상관없는 것(캐릭터 · 물감 · 로켓 · 아이템 …)의 셰이더를 만들어 둠.
 // 이렇게 안 하면 '시작'을 누른 뒤에 한꺼번에 만드느라 그만큼 늦게 뜸. 판이 이미 시작됐으면 아무것도 안 함 (start가 같은 일을 함)
-let prepared = false;
+let prepared = false, ready = false;
 export async function prepare() {
   await init();
   if (running || prepared) return;
@@ -3280,11 +3335,80 @@ export async function prepare() {
   warmSamples(true);
   // 주문만 해 두면 폰이 뒤에서 만들고(그동안 대기실 화면은 안 멈춤), 다 되면 한 번 그려서 모양 · 무늬까지 올림
   try { await renderer.compileAsync(scene, camera); } catch (e) { /* 아래에서 그리면서 만들어짐 */ }
-  if (!running) warmDraw();
+  if (running) return;
+  warmDraw();
+  ready = true;
+  if (want) premap(want.id, want.lite);
 }
 
-// 대기실에서 고른 맵의 그림을 미리 받아 둠 (민사고)
-export function premap(k, l) { const m = !running && prepared && maps && maps[k], d = m && THEMES[m.theme] && THEMES[m.theme].deco; if (d && d.preload) d.preload(l); }
+// ---------- 대기실에서 맵 미리 짓기 ----------
+// 고른 맵을 대기실에 있는 동안 조금씩(한 번에 7ms) 지어 두고, 셰이더와 무늬까지 그래픽 카드에 올려 둠 → '시작'을 눌러도 화면이 안 멈춤.
+// play.html이 맵 · '가벼운 그래픽'이 정해지거나 바뀔 때마다 부름. 이미 지었거나 짓는 중이면 아무것도 안 함
+const SLICE_MS = 7;
+let job = null, jobTimer = 0, want = null, wantTimer = 0, dressing = null; // dressing: 다 지은 맵에 더할 것 (큰 화면의 바깥 땅)
+export function premap(id, light) {
+  if (wantTimer && want.id === id && want.lite === !!light) return;
+  want = { id, lite: !!light };
+  clearTimeout(wantTimer); wantTimer = 0;
+  if (!ready || running) return; // prepare가 끝나면 그때 시작함
+  const m = maps[id];
+  if (!m || (job ? job.map === m && job.lite === want.lite : worldMap === m && worldLite === want.lite)) return;
+  dropJob();
+  wantTimer = setTimeout(() => { // 맵을 이것저것 눌러 보는 중이면 멈출 때까지 기다림
+    wantTimer = 0;
+    if (running) return;
+    dropJob();
+    job = { map: m, lite: want.lite, it: premapSteps(m, want.lite) }; jobTimer = setTimeout(pump, 0);
+  }, 700);
+}
+function* premapSteps(m, light) {
+  map = m; lite = light;
+  yield* worldSteps();
+  yield; dress();
+  yield; warmSamples(false); // ('가벼운 그래픽'을 켜고 끄면 캐릭터 셰이더도 다름)
+  yield* warmSteps();
+}
+function dress() { if (dressing && worldMap && !world.userData.dressed) { world.userData.dressed = true; dressing(world, map); } }
+function pump() {
+  if (!job || running) return;
+  const until = performance.now() + SLICE_MS;
+  let r;
+  try { do r = job.it.next(); while (!r.done && !r.value && performance.now() < until); } catch (e) { console.warn('미리 짓다가 멈춤 (시작할 때 다시 지음)', e); dropJob(); return; }
+  if (r.done) job = null; else jobTimer = setTimeout(pump, r.value || 6); // (yield 숫자 = 그만큼(ms) 쉬었다가)
+}
+function dropJob() { clearTimeout(jobTimer); clearTimeout(wantTimer); wantTimer = 0; if (job) { job.it.return(); job = null; } }
+// 지어 둔 맵을 몇 조각씩 아주 작게(2×2점) 그려 봄: 셰이더 만들기 · 그래픽 카드로 보내기가 여기서 끝남
+const WARM = 31; // 미리 그릴 것만 고르는 층(layers) 번호
+const warmCam = new THREE.PerspectiveCamera(60, 2, 0.05, 260);
+warmCam.layers.set(WARM);
+function* warmSteps() {
+  const list = [], seen = new Set();
+  world.updateMatrixWorld(true);
+  for (const top of [world, warm]) top.traverse((o) => { if (o.isMesh || o.isLine || o.isPoints || o.isSprite) list.push(o); });
+  list.sort((a, b) => a.renderOrder - b.renderOrder); // 그리는 차례대로 (민사고 맵은 맨 먼저 그림자를 찍어 두는 것이 있음)
+  for (const o of list) for (const mt of [].concat(o.material)) if (!seen.has(mt)) { seen.add(mt); renderer.compile(o, camera, scene); yield; }
+  yield 200; // 셰이더는 그래픽 카드가 따로 만드니 잠깐 기다림
+  for (let i = 0; i < 80 && DECO && DECO.pending && DECO.pending(); i++) yield 100; // 아직 받는 중인 그림도
+  for (const o of list) {
+    if (o.userData.tile) continue; // 큰 맵의 땅 조각은 시작하는 자리에서 보이는 것만 (warmUp)
+    warmOnly([o]);
+    yield;
+  }
+}
+// 고른 것만 구석 2×2점에 한 번 그림
+function warmOnly(list) {
+  const undo = [], show = (o) => { if (!o.visible) { o.visible = true; undo.push(() => { o.visible = false; }); } };
+  for (const o of list) {
+    for (let p = o; p && p !== scene; p = p.parent) show(p);
+    const cull = o.frustumCulled, n = o.count;
+    o.frustumCulled = false; o.layers.enable(WARM); if (o.isInstancedMesh && !n) o.count = 1;
+    undo.push(() => { o.frustumCulled = cull; o.layers.disable(WARM); if (o.isInstancedMesh) o.count = n; });
+  }
+  renderer.setViewport(0, 0, 2, 2); renderer.setScissor(0, 0, 2, 2); renderer.setScissorTest(true);
+  renderer.render(scene, warmCam);
+  renderer.setScissorTest(false); renderer.setViewport(0, 0, gw, gh);
+  for (const f of undo) f();
+}
 export async function start(a) {
   api = a;
   await init();
@@ -3309,7 +3433,8 @@ export async function start(a) {
   myTeam = mine ? mine.team : null;
   const next = maps[snap.map || (teamMode ? 'team' : 'ffa')];
   for (const [id, o] of others) { disposeGroup(o.group); others.delete(id); }
-  if (map !== next || !world || worldLite !== lite) { map = next; buildWorld(); } else clearPaint();
+  map = next;
+  if (!buildWorld()) clearPaint();
   setupBr();
   els.mini.classList.toggle('on', brMode); root.classList.toggle('br', brMode); els.brinfo.classList.toggle('on', brMode); els.zonev.classList.remove('on'); els.swap.classList.remove('show');
   renderInv();
@@ -3346,8 +3471,9 @@ export async function start(a) {
   if (iv && snap.phase === 'game') onMessage(iv); // 화면이 켜지기 전에 받은 소지품·총
   renderLock();
   // 다른 사람들의 캐릭터를 지금 만들어 둠 (예전엔 첫 소식이 올 때 만들어서 경기 첫 화면이 멈칫했음). 첫 소식이 오기 전까지는 안 보임(hp 0)
-  if (snap.phase === 'game') for (const p of snap.players) if (p.id !== my.id && !others.has(p.id)) { const o = makeAvatar(p); o.hp = 0; o.group.visible = false; others.set(p.id, o); }
+  if (snap.phase === 'game') for (const p of snap.players) if (p.id !== my.id && !others.has(p.id)) { const o = makeAvatar(p); o.hp = 0; o.group.visible = false; if (teamMode && o.team === myTeam) markAlly(o); others.set(p.id, o); }
   warmUp();
+  prepared = ready = true; // (준비가 끝나기 전에 시작했거나 경기 중에 새로고침한 폰도 다음 대기실에서는 맵을 미리 짓게)
   // 선명도 자동 조절: 새 판은 처음부터 다시 잼 (시작하고 2.5초는 건너뜀. 선명도 값 자체는 지난 판에서 찾은 것을 이어 씀)
   qt.n = qt.sum = qt.slow = qt.ok = 0; qt.probe = null; qt.from = null; qt.skip = performance.now() + 2500;
   lastT = performance.now();
@@ -3394,7 +3520,10 @@ export const stage = {
     warmSamples(true);
     try { await renderer.compileAsync(scene, camera); } catch (e) { /* 그리면서 만들어짐 */ }
     warmDraw();
+    ready = true;
   },
+  // 대기실에서 맵을 미리 조금씩 지음 (폰의 premap과 같음). 경기가 돌고 있지 않을 때만 부를 것
+  premap(s, decorate) { dressing = decorate; if (s.map) premap(s.map, false); },
   resize(w, h, ratio) {
     gw = Math.max(2, Math.round(w)); gh = Math.max(2, Math.round(h));
     renderer.setDrawingBufferSize(gw, gh, ratio);
@@ -3408,7 +3537,10 @@ export const stage = {
     weaponMode = snap.weapon || 'normal'; sniper = false; lite = false; myTeam = null; zn = null; siteShown = null;
     for (const [id, o] of others) { disposeGroup(o.group); others.delete(id); }
     const next = maps[snap.map || (teamMode ? 'team' : 'ffa')];
-    if (map !== next || !world || worldLite !== lite) { map = next; buildWorld(); if (decorate) decorate(world, map); } else this.clearFx();
+    map = next;
+    dressing = decorate;
+    if (!buildWorld()) this.clearFx();
+    dress();
     items.clear();
     setupBr(); setupFlags(snap);
     if (siteGroup) siteGroup.visible = snap.mode === 'team' && siteOn;
@@ -3464,4 +3596,4 @@ export const stage = {
 };
 
 // 테스트용
-export function debug() { return { me, api, renderer, scene, camera, avatars: others, shots: stats.shots, interp: Math.round(interpMs), quality, others: others.size, view: [...others.values()].map((o) => [o.id, o.x, o.z, o.yaw, Math.round(o.interp || 0)]), gw, gh, rotated, running, ended, splats: splats.length, balls: balls.length, items: [...items.values()].map((it) => [it.kind, it.x, it.z]), rpgItem: !!rpgItem, rpgHolder, booms: booms.length, site: siteGroup ? siteGroup.visible : null }; }
+export function debug() { return { map, lite, built: !job && !!map && worldMap === map, world, me, api, renderer, scene, camera, avatars: others, shots: stats.shots, interp: Math.round(interpMs), quality, others: others.size, view: [...others.values()].map((o) => [o.id, o.x, o.z, o.yaw, Math.round(o.interp || 0)]), gw, gh, rotated, running, ended, splats: splats.length, balls: balls.length, items: [...items.values()].map((it) => [it.kind, it.x, it.z]), rpgItem: !!rpgItem, rpgHolder, booms: booms.length, site: siteGroup ? siteGroup.visible : null }; }

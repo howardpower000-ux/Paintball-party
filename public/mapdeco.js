@@ -4,6 +4,7 @@
 //
 // game.js에서 부르는 곳: paintGround(바닥 그림), box(상자 모양), tree(나무), bushFlowers(덤불 꽃),
 // build(연못·정자·다리·문·담장·바깥 풍경·하늘·꽃잎), tick(매 화면 움직임).
+import { poly } from './geocache.js';
 import * as THREE from './vendor/three.module.min.js';
 
 let cache = new Map(); // 이번 맵에서 쓰는 재질·무늬 (맵을 바꾸면 game.js clearWorld가 정리하고 begin에서 새로 만듦)
@@ -269,7 +270,7 @@ export function box(b) {
   if (k === 'planter') { // 돌 화분 + 철쭉
     const g = new THREE.Group(), ph = Math.min(0.75, h - 0.25);
     g.add(mesh(worldBox(b.sx, ph, b.sz, 1, b.x, 0, b.z), texMat('gran', graniteTex, '#e9e4da'), 0, bot + ph / 2, 0));
-    const mound = mesh(new THREE.IcosahedronGeometry(1, 2), lam('#4f8f45', true), 0, bot + ph, 0);
+    const mound = mesh(poly('i', 1, 2), lam('#4f8f45', true), 0, bot + ph, 0);
     mound.scale.set(b.sx / 2 * 0.93, h - ph + 0.12, b.sz / 2 * 0.9);
     g.add(mound);
     addFlowers(g, 0, bot + ph, 0, b.sx / 2 * 0.93, h - ph + 0.12, b.sz / 2 * 0.9, Math.round(b.sx * b.sz * 11), b.x * 13 + b.z * 7, FLOWER, 1.2);
@@ -323,7 +324,7 @@ const PINK = ['#f7b8ca', '#f4a6bd', '#fbcfdc', '#f9c2d2', '#ffe1ea', '#ee97b2'];
 // 벚나무: 굵은 가지 몇 개 + 분홍 꽃구름. s: 크기 배율, trunk: 줄기도 그림(바깥 풍경용)
 function blossomTree(x, z, seed, s = 1, trunk = false, cheap = false) {
   const g = new THREE.Group(), r = rnd(seed), bark = lam('#6b4637');
-  const ball = (rad) => (cheap ? new THREE.DodecahedronGeometry(rad, 0) : new THREE.IcosahedronGeometry(rad, 1)); // 담 너머 나무는 조각을 줄임
+  const ball = (rad) => (cheap ? poly('d', rad, 0) : poly('i', rad, 1)); // 담 너머 나무는 조각을 줄임
   g.position.set(x, 0, z);
   if (trunk) g.add(mesh(new THREE.CylinderGeometry(0.3 * s, 0.4 * s, 2.6 * s, 8), bark, 0, 1.3 * s, 0));
   const blobs = cheap ? 5 + Math.floor(r() * 2) : 6 + Math.floor(r() * 3);
@@ -346,7 +347,7 @@ function blossomTree(x, z, seed, s = 1, trunk = false, cheap = false) {
   // 위쪽 밝은 꽃송이 몇 개 (볕 받는 쪽)
   for (let i = 0; i < (cheap ? 1 : 3); i++) {
     const a = r() * Math.PI * 2, d = r() * 1.2 * s;
-    g.add(mesh(new THREE.IcosahedronGeometry((0.55 + r() * 0.3) * s, 0), glow('#ffeef3', 0.2), Math.cos(a) * d, (4.6 + r() * 0.4) * s, Math.sin(a) * d));
+    g.add(mesh(poly('i', (0.55 + r() * 0.3) * s, 0), glow('#ffeef3', 0.2), Math.cos(a) * d, (4.6 + r() * 0.4) * s, Math.sin(a) * d));
   }
   return g;
 }
@@ -367,7 +368,7 @@ function pineTree(x, z, seed, s = 1, trunk = true) {
   const greens = ['#2f6b3a', '#3a7a45', '#2a5f35'];
   for (let i = 0; i < 6; i++) {
     const base = pts[2 + Math.min(2, Math.floor(i / 2))], a = r() * Math.PI * 2, d = (0.5 + r() * 1.3) * s;
-    const m = mesh(new THREE.IcosahedronGeometry((1.0 + r() * 0.5) * s, 1), lam(greens[i % 3], true), base.x + Math.cos(a) * d, base.y + (r() * 0.6 - 0.1) * s, base.z + Math.sin(a) * d);
+    const m = mesh(poly('i', (1.0 + r() * 0.5) * s, 1), lam(greens[i % 3], true), base.x + Math.cos(a) * d, base.y + (r() * 0.6 - 0.1) * s, base.z + Math.sin(a) * d);
     m.scale.y = 0.38; g.add(m);
   }
   return g;
@@ -462,7 +463,7 @@ export function paintGround(g, map, x0, x1, S) {
 }
 
 // ---------- 큰 장식 ----------
-export function build(world, map, camera) {
+export function* build(world, map, camera) {
   const deco = map.deco || [];
   const dyn = { water: [], koi: [], petals: null, sky: null, t: 0 };
   anim = dyn;
@@ -470,7 +471,7 @@ export function build(world, map, camera) {
 
   // 연못: 물 아래 벽 · 바닥 · 물결 치는 물 · 연잎 · 잉어
   const pond = deco.find((p) => p.t === 'pond');
-  if (pond) {
+  yield; if (pond) {
     const P = pond, I = pond.isle, depth = map.pitDepth || 1.3, WY = -0.42;
     const pw = P.x1 - P.x0, pd = P.z1 - P.z0, cx = (P.x0 + P.x1) / 2, cz = (P.z0 + P.z1) / 2;
     const wall = texMat('stoneD', stoneTex, '#8f8678');
@@ -541,7 +542,7 @@ export function build(world, map, camera) {
   }
 
   // 다리 바닥판 (땅 높이와 같게: 위에서 쏘면 물감이 묻음) + 받침
-  for (const p of deco) {
+  yield; for (const p of deco) {
     if (p.t !== 'bridge') continue;
     const sx = p.x1 - p.x0, sz = p.z1 - p.z0, cx = (p.x0 + p.x1) / 2, cz = (p.z0 + p.z1) / 2, along = sx >= sz ? 'x' : 'z';
     const wood = p.s === 'wood';
@@ -565,7 +566,7 @@ export function build(world, map, camera) {
   }
 
   // 팔각정: 돌 테두리 · 들보(단청) · 공포 · 기와지붕
-  for (const p of deco) {
+  yield; for (const p of deco) {
     if (p.t !== 'pavilion') continue;
     const g = new THREE.Group(); g.position.set(p.x, 0, p.z);
     const R = p.r, H = p.h, ch = 2 * R * Math.sin(Math.PI / 8);
@@ -592,7 +593,7 @@ export function build(world, map, camera) {
   }
 
   // 문: 기둥(상자) 위 들보 + 네모 기와지붕
-  for (const p of deco) {
+  yield; for (const p of deco) {
     if (p.t !== 'gate') continue;
     const g = new THREE.Group(); g.position.set(p.x, 0, p.z);
     g.add(mesh(new THREE.BoxGeometry(0.34, 0.3, p.w + 0.7), lam('#8f2d24'), 0, p.h - 0.35, 0));
@@ -608,7 +609,7 @@ export function build(world, map, camera) {
   }
 
   // 바깥 담: 돌 받침 + 기와 얹은 담 지붕 (담 자체는 game.js가 만든 흰 담)
-  {
+  yield; {
     const T = 0.6, hw = map.w / 2, hd = map.d / 2, H = map.wallH, base = texMat('stone', stoneTex);
     const sides = [[0, -hd - T / 2, map.w + T * 2, 'x'], [0, hd + T / 2, map.w + T * 2, 'x'], [-hw - T / 2, 0, map.d + T * 2, 'z'], [hw + T / 2, 0, map.d + T * 2, 'z']];
     for (const [x, z, L, ax] of sides) {
@@ -620,7 +621,7 @@ export function build(world, map, camera) {
   }
 
   // 담 너머 풍경: 큰 벚나무 줄, 전각 지붕, 먼 산 (가벼운 그래픽이면 뺌: 안개 색 하늘만 보임)
-  if (!LITE) {
+  yield; if (!LITE) {
     const r = rnd(555), hw = map.w / 2, hd = map.d / 2;
     const ring = [];
     for (let x = -hw - 2; x <= hw + 2; x += 9) { ring.push([x + r() * 3, -hd - 4 - r() * 3]); ring.push([x + r() * 3, hd + 4 + r() * 3]); }
@@ -653,7 +654,7 @@ export function build(world, map, camera) {
   // 하늘: 위는 맑은 파랑, 아래는 봄 안개 분홍 (안개 색과 이어짐), 해 쪽은 밝게. 카메라를 따라다님.
   // 가장 먼 깊이(z = w)에 두고 다른 것을 다 그린 뒤에 그림 → 건물 · 나무 · 땅에 가려진 곳은 하늘 색을 계산하지 않음
   // (예전엔 맨 먼저 화면 전체에 그리고 그 위를 다시 덮어 그려서, 화면의 대부분을 두 번 칠했음)
-  {
+  yield; {
     const sm = new THREE.ShaderMaterial({
       uniforms: { uTop: { value: new THREE.Color('#78b4ee') }, uMid: { value: new THREE.Color('#b9daf3') }, uHor: { value: new THREE.Color(map.skyHorizon || '#f7e4ea') }, uSun: { value: new THREE.Vector3(12, 24, 7).normalize() } },
       vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = (projectionMatrix * modelViewMatrix * vec4(position, 1.0)).xyww; }',
@@ -669,7 +670,7 @@ export function build(world, map, camera) {
   }
 
   // 흩날리는 꽃잎: 카메라 둘레 상자 안에서 천천히 떨어지고, 바닥에 닿으면 위로 돌아감 (가벼운 그래픽이면 뺌)
-  if (!LITE) {
+  yield; if (!LITE) {
     const N = 240, pos = new Float32Array(N * 3), r = rnd(321), sp = [];
     for (let i = 0; i < N; i++) { pos[i * 3] = (r() - 0.5) * 44; pos[i * 3 + 1] = r() * 9; pos[i * 3 + 2] = (r() - 0.5) * 44; sp.push(0.45 + r() * 0.5, r() * 6.28); }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));

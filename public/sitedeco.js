@@ -5,6 +5,7 @@
 // ownWalls = 바깥벽(공사장 가림막)을 여기서 그림. 움직이지 않는 것은 game.js의 mergeStatic이 재질별로 합쳐서 그리는 횟수가 적음.
 // 그림자: 게임에 실시간 그림자가 없어서, 해 방향으로 상자들을 밀어 낸 모양을 바닥 그림에 미리 구워 넣고(shade), 지붕 밑 물건은 조금 어둡게(TINT) 칠함.
 // 가벼운 그래픽(lite)이면 무늬 대신 단색, 크레인 멈춤, 구름 · 철근 · 작은 부품 · 먼 건물 일부를 뺌.
+import { poly } from './geocache.js';
 import * as THREE from './vendor/three.module.min.js';
 
 let cache = new Map(); // 이번 맵에서 쓰는 재질 · 무늬 (맵을 바꾸면 game.js clearWorld가 정리하고 begin에서 새로 만듦)
@@ -32,7 +33,8 @@ const AVG = { conc: '#b9b6ae', ply: '#c99a5e', deck: '#c2a06c', brick: '#ad5240'
 // 무늬 재질. 그늘이면 어두운 것을 따로 씀 (무늬마다 재질 둘까지)
 const texMat = (key, tex) => (LITE ? lam(AVG[key]) : mat('t' + key + (TINT ? 'd' : ''), () => new THREE.MeshLambertMaterial({ map: tex(), color: TINT ? dim('#ffffff') : '#ffffff' })));
 const mesh = (geo, m, x, y, z) => { const o = new THREE.Mesh(geo, m); o.position.set(x || 0, y || 0, z || 0); return o; };
-const boxM = (sx, sy, sz, m, x, y, z) => mesh(new THREE.BoxGeometry(sx, sy, sz), m, x, y, z);
+const UNIT = new THREE.BoxGeometry(1, 1, 1);
+const boxM = (sx, sy, sz, m, x, y, z) => { const o = mesh(UNIT, m, x, y, z); o.scale.set(sx, sy, sz); return o; };
 const grp = (...list) => { const g = new THREE.Group(); for (const o of list) if (o) g.add(o); return g; };
 // 두 점을 잇는 파이프
 const _up = new THREE.Vector3(0, 1, 0), _d = new THREE.Vector3();
@@ -376,11 +378,11 @@ function floorTex(k) {
 }
 
 // ---------- 큰 장식 ----------
-export function build(world, map) {
+export function* build(world, map) {
   const dyn = anim || begin({ map }), hw = map.w / 2, hd = map.d / 2, H = map.wallH, deco = map.deco || [];
 
   // 2 · 3층 바닥판 윗면
-  for (const k of [1, 2]) {
+  yield; for (const k of [1, 2]) {
     const pos = [], uv = [], nor = [], y = k * F;
     for (const b of map.boxes) {
       if (b.kind !== 'slab' || Math.abs(b.y0 + b.h - y) > 0.01) continue;
@@ -391,7 +393,7 @@ export function build(world, map) {
     world.add(new THREE.Mesh(geo, mat('floor' + k, () => new THREE.MeshLambertMaterial({ map: floorTex(k) }))));
   }
 
-  for (const d of deco) {
+  yield; for (const d of deco) {
     if (d.t === 'haz') { // 뛰어내리는 곳: 노란 빗금 (2m 토막마다)
       const lx = d.x1 - d.x0 > d.z1 - d.z0, L = lx ? d.x1 - d.x0 : d.z1 - d.z0, W = lx ? d.z1 - d.z0 : d.x1 - d.x0, n = Math.max(1, Math.round(L / 2.2));
       TINT = covered((d.x0 + d.x1) / 2, d.y + 0.1, (d.z0 + d.z1) / 2);
@@ -417,7 +419,7 @@ export function build(world, map) {
 
   // 비계 타워: 가로대 · 가새 (팀 색). 밑면이 뜨는 다리에는 받침 틀
   const poles = map.boxes.filter((b) => b.kind === 'pole');
-  for (const s of [-1, 1]) {
+  yield; for (const s of [-1, 1]) {
     const ps = poles.filter((b) => Math.sign(b.x) === s), xs = [...new Set(ps.map((b) => b.x))].sort((a, b) => a - b), zs = [...new Set(ps.map((b) => b.z))].sort((a, b) => a - b), m = lam(TEAM(s)), hi = (x) => Math.max(...ps.filter((b) => b.x === x).map((b) => b.h));
     for (const y of [2.05, F - 0.3, F * 2 - 0.3]) {
       for (const z of zs) for (let i = 0; i + 1 < xs.length; i++) if (Math.min(hi(xs[i]), hi(xs[i + 1])) > y - 0.2) world.add(tube([xs[i], y, z], [xs[i + 1], y, z], 0.03, m));
@@ -434,14 +436,14 @@ export function build(world, map) {
     const g = ribbed(L, H, 0.14, '#e9edee', 0.55); g.position.set(x, H / 2, z); g.rotation.y = ry; world.add(g);
     const n = Math.round(L / 6); for (let i = 0; i <= n; i++) { const u = -L / 2 + i * L / n; world.add(boxM(0.1, H + 0.12, 0.1, lam('#7c848c'), x + Math.cos(ry) * u, H / 2, z - Math.sin(ry) * u + (ry ? 0 : Math.sign(z) * 0.1))); }
   };
-  wall(0, -hd - 0.07, map.w + 0.28, 0); wall(0, hd + 0.07, map.w + 0.28, 0); wall(-hw - 0.07, 0, map.d, Math.PI / 2); wall(hw + 0.07, 0, map.d, Math.PI / 2);
-  for (const s of [-1, 1]) {
+  yield; wall(0, -hd - 0.07, map.w + 0.28, 0); wall(0, hd + 0.07, map.w + 0.28, 0); wall(-hw - 0.07, 0, map.d, Math.PI / 2); wall(hw + 0.07, 0, map.d, Math.PI / 2);
+  yield; for (const s of [-1, 1]) {
     for (const z of [-hd, hd]) world.add(boxM(hw, 0.55, 0.05, lam(TEAM(s)), s * hw / 2, H - 0.36, z - Math.sign(z) * 0.02));
     world.add(boxM(0.05, 0.55, map.d, lam(TEAM(s)), s * (hw - 0.02), H - 0.36, 0));
     world.add(sign('safe', 9.6, 1.2, s * 9, 1.55, -hd + 0.02), sign('safe', 9.6, 1.2, s * 9, 1.55, hd - 0.02, Math.PI), sign('safe', 9.6, 1.2, s * (hw - 0.02), 1.55, 0, -s * Math.PI / 2));
   }
 
-  outside(world, map, dyn);
+  yield* outside(world, map, dyn);
 }
 
 // 여러 색 조각을 한 덩어리로 (움직이는 크레인 팔처럼 mergeStatic이 안 합치는 것)
@@ -467,10 +469,10 @@ function lattice(L, w, m, step) {
   return g;
 }
 
-function outside(world, map, dyn) {
+function* outside(world, map, dyn) {
   const hw = map.w / 2, hd = map.d / 2, r = rnd(77);
   // 담 밖 땅: 흙 마당 → 도로 → 풀밭
-  {
+  yield; {
     const t = LITE ? null : canvasTex(1024, 1024, (g, W) => {
       const S = W / 420, X = (v) => (v + 210) * S;
       g.fillStyle = '#93a873'; g.fillRect(0, 0, W, W);
@@ -495,19 +497,19 @@ function outside(world, map, dyn) {
     for (let i = 0; i < 4; i++) { const [ax, az] = ring[i], [bx, bz] = ring[(i + 1) % 4], u = Math.hypot(bx - ax, bz - az) / FW, nx = (bz - az), nz = -(bx - ax), l = Math.hypot(nx, nz); for (const [x, z, y, uu] of [[ax, az, 0, 0], [bx, bz, 0, u], [bx, bz, h, u], [ax, az, 0, 0], [bx, bz, h, u], [ax, az, h, 0]]) { pos.push(x, y, z); uv.push(uu, (y - h) / FH); nor.push(-nx / l, 0, -nz / l); } }
     const top = mesh(new THREE.PlaneGeometry(w, d), lam('#b9b4aa'), cx, h, cz); top.rotation.x = -Math.PI / 2; world.add(top, boxM(w * 0.3, 3, d * 0.5, lam('#d9d5cb'), cx, h + 1.5, cz));
   };
-  for (const [x, z, w, d, h] of [[-78, -66, 26, 11, 44], [-44, -76, 26, 11, 50], [2, -92, 26, 11, 40], [44, -74, 11, 24, 47], [84, -58, 26, 11, 39], [96, 8, 11, 26, 46], [82, 58, 26, 11, 51], [36, 82, 26, 11, 42], [-12, 90, 26, 11, 48], [-60, 78, 11, 24, 40], [-98, 34, 11, 26, 45], [-104, -18, 11, 26, 50]].filter((_, i) => !LITE || i % 2 === 0)) tower(x, z, w, d, h);
+  yield; for (const [x, z, w, d, h] of [[-78, -66, 26, 11, 44], [-44, -76, 26, 11, 50], [2, -92, 26, 11, 40], [44, -74, 11, 24, 47], [84, -58, 26, 11, 39], [96, 8, 11, 26, 46], [82, 58, 26, 11, 51], [36, 82, 26, 11, 42], [-12, 90, 26, 11, 48], [-60, 78, 11, 24, 40], [-98, 34, 11, 26, 45], [-104, -18, 11, 26, 50]].filter((_, i) => !LITE || i % 2 === 0)) tower(x, z, w, d, h);
   const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); fg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); fg.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   const fm = new THREE.Mesh(fg, mat('fac', () => new THREE.MeshLambertMaterial(LITE ? { color: '#d9d8d2' } : { map: facade() }))); fm.userData.keep = true; fm.renderOrder = 2; world.add(fm);
-  for (const [cx, cz, n] of [[-72, 6, 6], [70, -26, 9]]) { for (let k = 0; k < n; k++) { world.add(boxM(16, 0.4, 14, lam('#b5b1a8'), cx, (k + 1) * 3.4, cz)); for (const x of [-7, 0, 7]) for (const z of [-6, 6]) world.add(boxM(0.7, 3, 0.7, lam('#a29e95'), cx + x, k * 3.4 + 1.7, cz + z)); } } // 짓는 중인 옆 건물 둘
+  yield; for (const [cx, cz, n] of [[-72, 6, 6], [70, -26, 9]]) { for (let k = 0; k < n; k++) { world.add(boxM(16, 0.4, 14, lam('#b5b1a8'), cx, (k + 1) * 3.4, cz)); for (const x of [-7, 0, 7]) for (const z of [-6, 6]) world.add(boxM(0.7, 3, 0.7, lam('#a29e95'), cx + x, k * 3.4 + 1.7, cz + z)); } } // 짓는 중인 옆 건물 둘
   // 산 능선
-  {
+  yield; {
     const N = 90, p = [], R = 200, y = (a) => 10 + 13 * (0.5 + 0.5 * Math.sin(a * 3 + 1.1)) + 6 * Math.sin(a * 7 + 0.6) + 2.5 * Math.sin(a * 17);
     for (let i = 0; i < N; i++) { const a = i / N * Math.PI * 2, b = (i + 1) / N * Math.PI * 2, A = [Math.cos(a) * R, Math.sin(a) * R], B = [Math.cos(b) * R, Math.sin(b) * R]; p.push(A[0], -1, A[1], A[0], y(a), A[1], B[0], -1, B[1], B[0], -1, B[1], A[0], y(a), A[1], B[0], y(b), B[1]); }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
     const m = new THREE.Mesh(geo, mat('ridge', () => new THREE.MeshBasicMaterial({ color: '#7fa08c', side: THREE.DoubleSide }))); m.userData.keep = true; m.frustumCulled = false; m.renderOrder = 4; world.add(m);
   }
   // 타워 크레인: 북쪽 담 밖에 서서 팔이 공사장 위를 천천히 돎
-  {
+  yield; {
     const cx = 5, cz = -hd - 6.5, HT = 33, y = lam('#f0b21c');
     const mast = lattice(HT, 1.7, y, 1.9); mast.position.set(cx, 0, cz); world.add(mast, boxM(4, 0.8, 4, lam('#a29e95'), cx, 0.4, cz));
     const j = new THREE.Group(), jib = lattice(38, 1.2, y, 2.2); jib.rotation.x = Math.PI / 2; j.add(jib);
@@ -522,7 +524,7 @@ function outside(world, map, dyn) {
     const one = oneMesh(j); one.position.set(cx, HT, cz); one.rotation.y = -0.35; one.userData.keep = true; one.frustumCulled = false; world.add(one); dyn.jib = one;
   }
   // 하늘: 맑은 아침 + 뭉게구름. 가장 먼 깊이에 맨 나중에 그림 (가려진 곳은 색을 계산하지 않음)
-  {
+  yield; {
     const sm = new THREE.ShaderMaterial({
       uniforms: { uTop: { value: new THREE.Color('#4f9be6') }, uMid: { value: new THREE.Color('#a5d0f2') }, uHor: { value: new THREE.Color('#e6f0f6') }, uSun: { value: SUN.clone() }, uT: { value: 0 }, uC: { value: LITE ? 0 : 1 } },
       vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = (projectionMatrix * modelViewMatrix * vec4(position, 1.0)).xyww; }',

@@ -13,6 +13,7 @@ export const sstep = (a, b, v) => { v = clamp((v - a) / (b - a)); return v * v *
 let seed = 7;
 export const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, rr = (a, b) => a + rnd() * (b - a), pk = (a) => a[rnd() * a.length | 0];
 export const seeded = (k, f) => { const o = seed; seed = k * 7919 + 13; f(); seed = o; }; // 구역별로 난수를 따로 돌림 (한 곳을 고쳐도 다른 곳이 안 바뀌게)
+export function* seededG(k, it) { const o = seed; seed = k * 7919 + 13; try { yield* it; } finally { seed = o; } } // 쉬엄쉬엄 짓는 것(function*)용
 export const hash2 = (i, j) => { const s = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return s - Math.floor(s); };
 export function vnoise(x, y) { const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, u = f * f * (3 - 2 * f), v = g * g * (3 - 2 * g); return lerp(lerp(hash2(i, j), hash2(i + 1, j), u), lerp(hash2(i, j + 1), hash2(i + 1, j + 1), u), v); }
 export const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -265,9 +266,13 @@ const BOTH = { raft: 1, cl: 1 }; // 양쪽에서 보이는 것
 let KO = [], KI = [], TX = null; // 재질 이름 → 번호, 이 맵에서 만든 그림들
 // 무늬들을 한 묶음으로 (폰이 재질마다 바꿔 끼우지 않아도 됨)
 const DONE = new Map(); // 한 번 그린 무늬는 다음 판에 다시 씀 (늘 똑같은 그림이라)
+function* arrayDraw(list, n, key) { // 장마다 쉬어 감. 다 그린 것만 DONE에 넣음
+  const id = key + n; if (DONE.has(id)) return; const d = new Uint8Array(n * n * 4 * list.length), c = cv(n), g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high';
+  for (let i = 0; i < list.length; i++) { const s = list[i](); g.setTransform(1, 0, 0, -1, 0, n); g.drawImage(s, 0, 0, n, n); d.set(g.getImageData(0, 0, n, n).data, i * n * n * 4); s.width = s.height = 1; yield; }
+  DONE.set(id, d);
+}
 function arrayTex(list, n, key) {
-  const id = key + n, old = DONE.get(id), d = old || new Uint8Array(n * n * 4 * list.length), c = cv(n), g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; DONE.set(id, d);
-  if (!old) list.forEach((f, i) => { const s = f(); g.setTransform(1, 0, 0, -1, 0, n); g.drawImage(s, 0, 0, n, n); d.set(g.getImageData(0, 0, n, n).data, i * n * n * 4); s.width = s.height = 1; });
+  for (const _ of arrayDraw(list, n, key)); const d = DONE.get(key + n);
   const t = new THREE.DataArrayTexture(d, n, n, list.length); t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType; t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = LITE ? 1 : 4; t.needsUpdate = true; return t;
 }
 class Shared { // 글씨 · 그림을 모으는 큰 종이 (모자라면 한 장 더)
@@ -310,7 +315,7 @@ function outMat() {
     void main(){ vec3 n=normalize(vN),V=normalize(cameraPosition-vP); if(!gl_FrontFacing) n=-n; vec3 tx=texture(uT,vec3(vU,vK.x)).rgb, base=tx*vC.rgb; float sh=shd(vP,n);
       if(vK.z>1.5){ gl_FragColor=vec4(out3(base),1.); return; }
       if(vK.z>.5){ vec3 F0=mix(vec3(.04),base,.55); float f=p5(1.-max(dot(n,V),0.)); vec3 R=reflect(-V,n); vec3 c=base*.45*(SUNC*max(dot(n,uSun),0.)*sh+amb(n))+mix(skyc(R),vec3(.153,.159,.08),smoothstep(.02,-.12,R.y))*(F0+(1.-F0)*f*.8)*.42; float s=pow(max(dot(R,uSun),0.),220.)*sh; gl_FragColor=vec4(out3(c+SUNC*s*.8),1.); return; }
-      ${LITE ? '' : `if(vK.y>0.){ vec2 ux=dFdx(vU),uy=dFdy(vU); vec2 dh=(vec2(textureGrad(uT,vec3(vU+ux,vK.x),ux,uy).g,textureGrad(uT,vec3(vU+uy,vK.x),ux,uy).g)-tx.g)*vK.y; vec3 sx=dFdx(vP),sy=dFdy(vP); vec3 r1=cross(sy,n),r2=cross(n,sx); float d=dot(sx,r1); float fd=length(sx)+length(sy); n=normalize(mix(normalize(abs(d)*n-sign(d)*(dh.x*r1+dh.y*r2)*.55),n,smoothstep(.02,.12,fd))); }`}
+      ${LITE ? '' : `if(vK.y>0.){ vec2 ux=dFdx(vU),uy=dFdy(vU); vec3 sx=dFdx(vP),sy=dFdy(vP); float fd=length(sx)+length(sy); /* 멀면 올록볼록함이 사라지므로 무늬를 더 읽지 않음 */ if(fd<.12){ vec2 dh=(vec2(textureGrad(uT,vec3(vU+ux,vK.x),ux,uy).g,textureGrad(uT,vec3(vU+uy,vK.x),ux,uy).g)-tx.g)*vK.y; vec3 r1=cross(sy,n),r2=cross(n,sx); float d=dot(sx,r1); n=normalize(mix(normalize(abs(d)*n-sign(d)*(dh.x*r1+dh.y*r2)*.55),n,smoothstep(.02,.12,fd))); } }`}
       vec3 c=base*(SUNC*max(dot(n,uSun),0.)*sh+amb(n)); float f=p5(1.-max(dot(n,V),0.)); c+=skyc(reflect(-V,n))*(.012+f*.10)*(vK.y>2.?1.:.4)*(.4+.6*sh);
       gl_FragColor=vec4(out3(c),1.); }` });
 }
@@ -362,24 +367,24 @@ function inMat(paper) {
 // ───────── 빛 지도 굽기 (원본 bake와 같은 식) ─────────
 const CX = 24, T0 = [-16.6, 16.6, -16, 8.6], IRS = 3; // 건물 가운데에서 잰 그림 범위(m), 밝기 배율
 // F: 여섯 층 [{ i: 0 다산관 · 1 충무관, k: 층, ibs: [[IB, 천장 높이]...], occ: [[x0, x1, z0, z1]...] 빛을 막는 벽, low: [...] 바닥에 닿은 물건, inside(x, z) }]
-function bakeLight(F) {
+function* bakeLight(F) {
   const W = T0[1] - T0[0], D = T0[3] - T0[2], k = LITE ? 2 : 3, nx = Math.ceil(W * k), nz = Math.ceil(D * k), kk = 2, Tx = nx * kk, Tz = nz * kk, out = new Uint8Array(Tx * 2 * Tz * 3 * 4), x0 = T0[0], z0 = T0[2], kx = nx / W, kz = nz / D;
   const m = LITE ? 7 : 14, ew = Math.ceil(W * m), eh = Math.ceil(D * m), ec = cv(ew * 2, eh * 3), eg = ec.getContext('2d'); eg.fillStyle = '#000'; eg.fillRect(0, 0, 9999, 9999);
   const ac = cv(Tx, Tz), ag = ac.getContext('2d', { willReadFrequently: true });
   for (const f of F) {
-    const oc = new Uint8Array(nx * nz), E = new Float32Array(nx * nz), Y = new Float32Array(nx * nz), inn = new Uint8Array(nx * nz);
+    yield; const oc = new Uint8Array(nx * nz), E = new Float32Array(nx * nz), Y = new Float32Array(nx * nz), inn = new Uint8Array(nx * nz);
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) if (f.inside(x0 + (i + .5) / kx, z0 + (j + .5) / kz)) inn[j * nx + i] = 1;
     for (const s of f.occ) for (let j = Math.max(0, Math.floor((s[2] - z0) * kz + .3)); j < nz && (j < (s[3] - z0) * kz - .3 || j === Math.floor(((s[2] + s[3]) / 2 - z0) * kz)); j++) for (let i = Math.max(0, Math.floor((s[0] - x0) * kx + .3)); i < nx && (i < (s[1] - x0) * kx - .3 || i === Math.floor(((s[0] + s[1]) / 2 - x0) * kx)); i++) oc[j * nx + i] = 1;
     const vis = (ax, az, i, j) => { const dx = i + .5 - ax, dz = j + .5 - az, n = Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) * 1.1); for (let q = 1; q < n; q++) { const t = q / n; if (oc[((az + dz * t) | 0) * nx + ((ax + dx * t) | 0)]) return false; } return true; };
     const splat = (x, z, R, fn, A) => { const ax = (x - x0) * kx, az = (z - z0) * kz, r = R * k; if (ax < 0 || az < 0 || ax >= nx || az >= nz) return; for (let j = Math.max(0, az - r | 0); j < Math.min(nz, az + r); j++) for (let i = Math.max(0, ax - r | 0); i < Math.min(nx, ax + r); i++) { const o = j * nx + i; if (!inn[o] || oc[o]) continue; const dx = (i + .5 - ax) / k, dz = (j + .5 - az) / k; if (dx * dx + dz * dz > R * R) continue; const v = fn(dx, dz); if (v > .003 && vis(ax, az, i, j)) A[o] += v; } };
     for (const [x, z, w, d, y, I] of f.ibs.flatMap((q) => q[0].lights)) { const h2 = y * y, a = Math.min(3, .25 + w * d) * I, mm = Math.max(1, Math.round(Math.max(w, d) / 1.8)); for (let q = 0; q < mm; q++) { const o = (q + .5) / mm - .5; splat(x + (w >= d ? o * w : 0), z + (w < d ? o * d : 0), Math.min(9, 3.6 * y), (dx, dz) => { const r = dx * dx + dz * dz; return a / mm * h2 / ((h2 + r) * (h2 + r)) * h2 * Math.max(0, 1 - r / (12.96 * h2)); }, E); } }
     for (const [x, z, ax, az, w, h, I] of f.ibs.flatMap((q) => q[0].wins)) splat(x + ax * .35, z + az * .35, 9, (dx, dz) => { const c = dx * ax + dz * az + .35; if (c < 0) return 0; const r = dx * dx + dz * dz; return I * w * h * .30 * (c + .3) / Math.sqrt(r + .3) / (2.2 + r * .55); }, Y);
-    const grow = (A) => { for (let p = 0; p < 2; p++) { const Q = A.slice(); for (let j = 1; j < nz - 1; j++) for (let i = 1; i < nx - 1; i++) { const o = j * nx + i; if ((!oc[o] && inn[o]) || Q[o]) continue; let s = 0, n = 0; for (const e of [-1, 1, -nx, nx]) if (Q[o + e] > 0) { s += Q[o + e]; n++; } if (n) A[o] = s / n; } } };
+    yield; const grow = (A) => { for (let p = 0; p < 2; p++) { const Q = A.slice(); for (let j = 1; j < nz - 1; j++) for (let i = 1; i < nx - 1; i++) { const o = j * nx + i; if ((!oc[o] && inn[o]) || Q[o]) continue; let s = 0, n = 0; for (const e of [-1, 1, -nx, nx]) if (Q[o + e] > 0) { s += Q[o + e]; n++; } if (n) A[o] = s / n; } } };
     const blur = (A, r) => { let P = A; for (let p = 0; p < 2; p++) for (const [st, a, bb] of [[1, nx, nz], [nx, nz, nx]]) { const Q = new Float32Array(A.length); for (let l = 0; l < bb; l++) { const of = st === 1 ? l * nx : l; let s = 0, n = 0; for (let i = -r; i < a; i++) { if (i + r < a) { const o = of + (i + r) * st; if (!oc[o] && inn[o]) { s += P[o]; n++; } } if (i - r - 1 >= 0) { const o = of + (i - r - 1) * st; if (!oc[o] && inn[o]) { s -= P[o]; n--; } } if (i >= 0) Q[of + i * st] = n ? s / n : 0; } } P = Q; } return P; };
     let sm = 0, n = 0; for (let o = 0; o < E.length; o++) if (inn[o] && !oc[o]) { sm += E[o]; n++; }
     const gain = f.ibs.some((q) => q[0].lights.length) ? (f.lum ?? .66) / Math.max(1e-4, sm / Math.max(1, n)) : 1, be = blur(E, Math.round(1.6 * k)), by = blur(Y, Math.round(2.2 * k));
     for (let o = 0; o < E.length; o++) { E[o] = (E[o] * .55 + be[o] * .45) * gain; Y[o] = Math.min(1.1, Y[o] * .5 + by[o] * .4); } grow(E); grow(Y);
-    ag.fillStyle = '#fff'; ag.fillRect(0, 0, 9999, 9999); const kp = kx * kk, rect = (s, e) => ag.fillRect((s[0] - x0 - e) * kp, (s[2] - z0 - e) * kp, (s[1] - s[0] + 2 * e) * kp, (s[3] - s[2] + 2 * e) * kp);
+    yield; ag.fillStyle = '#fff'; ag.fillRect(0, 0, 9999, 9999); const kp = kx * kk, rect = (s, e) => ag.fillRect((s[0] - x0 - e) * kp, (s[2] - z0 - e) * kp, (s[1] - s[0] + 2 * e) * kp, (s[3] - s[2] + 2 * e) * kp);
     ag.shadowColor = 'rgba(0,0,0,.6)'; ag.fillStyle = 'rgba(0,0,0,.35)'; ag.shadowBlur = .9 * kp; for (const s of f.low) rect(s, .04); ag.shadowBlur = 0; ag.shadowColor = 'transparent'; const ad = ag.getImageData(0, 0, Tx, Tz).data;
     const sam = (A, i, j) => { const u = clamp((i + .5) / kk - .5, 0, nx - 1.001), v = clamp((j + .5) / kk - .5, 0, nz - 1.001), a = u | 0, c = v | 0, p = u - a, g = v - c, o = c * nx + a; return (A[o] * (1 - p) + A[o + 1] * p) * (1 - g) + (A[o + nx] * (1 - p) + A[o + nx + 1] * p) * g; };
     for (let j = 0; j < Tz; j++) for (let i = 0; i < Tx; i++) { const o = ((f.k * Tz + j) * Tx * 2 + f.i * Tx + i) * 4; out[o] = Math.min(255, sam(E, i, j) * 255 / IRS); out[o + 1] = Math.min(255, sam(Y, i, j) * 255 / IRS); out[o + 2] = ad[(j * Tx + i) * 4]; out[o + 3] = 255; }
@@ -393,13 +398,86 @@ function bakeLight(F) {
 // ───────── 모아서 한 덩어리로 ─────────
 // parts: [{ b: Builder, x, y, z(옮길 만큼), i(건물), k(층), H(천장 높이) }], pick(재질 이름) → 넣을지
 const srgb8 = (v) => { v = clamp(v); return Math.round((v <= .0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - .055) * 255); };
-function merge(parts, kinds, pick) {
+function* merge(parts, kinds, pick) { let tick = 0;
   let nv = 0, ni = 0; const L = []; for (const p of parts) for (const k in p.b.b) { const B = p.b.b[k]; if (!B || !B.i.length || !pick(k)) continue; let id = kinds.indexOf(k); if (id < 0) { console.error('모르는 재질 ' + k); id = 0; } const both = BOTH[k]; L.push([p, B, id, both]); nv += B.v * (both ? 2 : 1); ni += B.i.length * (both ? 2 : 1); }
   if (!nv) return null; const P = new Float32Array(nv * 3), N = new Int8Array(nv * 4), C = new Uint8Array(nv * 4), U = new Float32Array(nv * 2), A = new Uint8Array(nv * 4), I = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni); let v = 0, w = 0;
   for (const [p, B, id, both] of L) for (let side = 0; side < (both ? 2 : 1); side++) { const s = side ? -1 : 1, cn = B.c.length / B.v;
-    for (let i = 0; i < B.v; i++) { const a = v + i; P[a * 3] = B.p[i * 3] + (p.x || 0); P[a * 3 + 1] = B.p[i * 3 + 1] + (p.y || 0); P[a * 3 + 2] = B.p[i * 3 + 2] + (p.z || 0); for (let q = 0; q < 3; q++) N[a * 4 + q] = Math.round(clamp(B.n[i * 3 + q] * s, -1, 1) * 127); for (let q = 0; q < 3; q++) C[a * 4 + q] = srgb8(B.c[i * cn + q]); C[a * 4 + 3] = cn > 3 ? Math.round(B.c[i * cn + 3] * 255) : 255; U[a * 2] = B.u[i * 2]; U[a * 2 + 1] = B.u[i * 2 + 1]; A[a * 4] = id; A[a * 4 + 1] = p.k || 0; A[a * 4 + 2] = p.i || 0; A[a * 4 + 3] = Math.round((p.H || 3.3) * 50); }
+    for (let i = 0; i < B.v; i++) { if (!(++tick & 2047)) yield; const a = v + i; P[a * 3] = B.p[i * 3] + (p.x || 0); P[a * 3 + 1] = B.p[i * 3 + 1] + (p.y || 0); P[a * 3 + 2] = B.p[i * 3 + 2] + (p.z || 0); for (let q = 0; q < 3; q++) N[a * 4 + q] = Math.round(clamp(B.n[i * 3 + q] * s, -1, 1) * 127); for (let q = 0; q < 3; q++) C[a * 4 + q] = srgb8(B.c[i * cn + q]); C[a * 4 + 3] = cn > 3 ? Math.round(B.c[i * cn + 3] * 255) : 255; U[a * 2] = B.u[i * 2]; U[a * 2 + 1] = B.u[i * 2 + 1]; A[a * 4] = id; A[a * 4 + 1] = p.k || 0; A[a * 4 + 2] = p.i || 0; A[a * 4 + 3] = Math.round((p.H || 3.3) * 50); }
     for (let i = 0; i < B.i.length; i += 3) { I[w++] = v + B.i[i]; I[w++] = v + B.i[i + (side ? 2 : 1)]; I[w++] = v + B.i[i + (side ? 1 : 2)]; } v += B.v; }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(N, 4, true)); g.setAttribute('col', new THREE.BufferAttribute(C, 4, true)); g.setAttribute('uv', new THREE.BufferAttribute(U, 2)); g.setAttribute('aI', new THREE.BufferAttribute(A, 4)); g.setIndex(new THREE.BufferAttribute(I, 1)); g.computeBoundingSphere(); return g;
+}
+// ───────── 보이는 칸만 그리기 ─────────
+// 건물 하나를 통째로 그리면 등 뒤와 옆까지 다 그리게 됨. 그래서 덩어리는 하나로 두되 삼각형을 칸(가로 · 세로 cell m, 높이 tall m)별로 모아 놓고,
+// 매 화면 보이는 칸만 가까운 것부터 한 번의 명령(multi draw)으로 그림. 한 칸 안에서는 작은 면(살림) 먼저, 큰 면(벽 · 바닥) 나중 → 가려진 곳의 색을 계산하지 않게.
+// 모양은 그대로이고 그리는 순서만 바뀜 (똑같은 평면에 겹친 면끼리는 원래 순서: ties)
+export function* cells(g, cell, tall) {
+  const P = g.attributes.position.array, I = g.index.array, n = I.length / 3, code = new Int32Array(n), ids = new Map(), box = [];
+  for (let t = 0; t < n; t++) {
+    if (!(t & 2047)) yield;
+    const a = I[t * 3] * 3, b = I[t * 3 + 1] * 3, c = I[t * 3 + 2] * 3, k = Math.floor((P[a] + P[b] + P[c]) / 3 / cell) * 1e6 + Math.floor((P[a + 2] + P[b + 2] + P[c + 2]) / 3 / cell) * 1e3 + Math.floor((P[a + 1] + P[b + 1] + P[c + 1]) / 3 / tall);
+    let q = ids.get(k); if (q === undefined) { ids.set(k, q = box.length); box.push(new THREE.Box3()); }
+    for (const v of [a, b, c]) box[q].expandByPoint(_v.set(P[v], P[v + 1], P[v + 2]));
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], wx = P[c] - P[a], wy = P[c + 1] - P[a + 1], wz = P[c + 2] - P[a + 2];
+    code[t] = q * 16 + clamp(Math.floor(Math.log2(Math.hypot(uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx) + 1e-9)) + 9, 0, 15);
+  }
+  if (g.attributes.col) yield* ties(g, code, box);
+  const at = new Int32Array(box.length * 16 + 1); for (let t = 0; t < n; t++) at[code[t] + 1]++; for (let i = 1; i < at.length; i++) at[i] += at[i - 1];
+  g.userData.parts = box.map((b, i) => ({ start: at[i * 16] * 3, count: (at[i * 16 + 16] - at[i * 16]) * 3, box: b })); yield;
+  const J = new I.constructor(I.length); for (let t = 0; t < n; t++) { const w = at[code[t]]++ * 3; J[w] = I[t * 3]; J[w + 1] = I[t * 3 + 1]; J[w + 2] = I[t * 3 + 2]; }
+  g.index.array.set(J); return g;
+}
+const _v = new THREE.Vector3(), _pv = new THREE.Matrix4(), _fr = new THREE.Frustum();
+// 똑같은 평면에 색이 다른 면이 겹쳐 있으면 나중에 그린 쪽이 보임 → 그런 면끼리는 같은 칸 · 같은 크기로 묶어서 원래 순서를 지킴 (안 그러면 겹친 곳의 색이 바뀌거나 얼룩짐)
+function* ties(g, code, box) {
+  const P = g.attributes.position.array, C = g.attributes.col.array, A = g.attributes.aI.array, I = g.index.array, n = code.length, planes = new Map(), up = new Int32Array(n).fill(-1);
+  const root = (t) => { while (up[t] >= 0) t = up[t]; return t; };
+  const look = (t) => { const i = I[t * 3] * 4; return ((C[i] << 16) | (C[i + 1] << 8) | C[i + 2]) * 256 + A[i]; }; // 색 + 재질
+  for (let t = 0; t < n; t++) {
+    if (!(t & 2047)) yield;
+    const a = I[t * 3] * 3, b = I[t * 3 + 1] * 3, c = I[t * 3 + 2] * 3, ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], wx = P[c] - P[a], wy = P[c + 1] - P[a + 1], wz = P[c + 2] - P[a + 2];
+    let x = uy * wz - uz * wy, y = uz * wx - ux * wz, z = ux * wy - uy * wx; const l = Math.hypot(x, y, z); if (l < 1e-7) continue; x /= l; y /= l; z /= l;
+    const k = ((Math.round(x * 400) + 400) * 801 + Math.round(y * 400) + 400) * 801 + Math.round(z * 400) + 400, d = Math.round((x * P[a] + y * P[a + 1] + z * P[a + 2]) * 2000) + 1e6, key = k * 2e6 + d;
+    const q = planes.get(key); if (q) q.push(t); else planes.set(key, [t]);
+  }
+  let work = 0;
+  for (const L of planes.values()) {
+    if (L.length < 2 || L.every((t) => look(t) === look(L[0]))) continue;
+    const t0 = L[0] * 3, n0 = [0, 1, 2].map((q) => P[I[t0 + 1] * 3 + q] - P[I[t0] * 3 + q]), n1 = [0, 1, 2].map((q) => P[I[t0 + 2] * 3 + q] - P[I[t0] * 3 + q]), nx = Math.abs(n0[1] * n1[2] - n0[2] * n1[1]), ny = Math.abs(n0[2] * n1[0] - n0[0] * n1[2]), nz = Math.abs(n0[0] * n1[1] - n0[1] * n1[0]);
+    const u = nx >= ny && nx >= nz ? 1 : 0, v = nz >= nx && nz >= ny ? 1 : 2; // 가장 크게 보이는 쪽에서 본 평면 좌표
+    const T = L.map((t) => { const p = [0, 1, 2].map((j) => I[t * 3 + j] * 3), q = p.flatMap((i) => [P[i + u], P[i + v]]); return { t, q, x0: Math.min(q[0], q[2], q[4]), x1: Math.max(q[0], q[2], q[4]), y0: Math.min(q[1], q[3], q[5]), y1: Math.max(q[1], q[3], q[5]), c: look(t) }; }).sort((a, b) => a.x0 - b.x0);
+    for (let i = 0; i < T.length; i++) for (let j = i + 1, a = T[i]; j < T.length && T[j].x0 < a.x1 - 5e-4; j++) {
+      if (!(++work & 4095)) yield;
+      const b = T[j]; if (a.c === b.c || b.y0 > a.y1 - 5e-4 || a.y0 > b.y1 - 5e-4) continue; // (색 · 재질이 같으면 어느 쪽이 보여도 같음)
+      if (apart(a.q, b.q) || apart(b.q, a.q)) continue;
+      const r = root(a.t), s = root(b.t); if (r !== s) up[Math.max(r, s)] = Math.min(r, s);
+    }
+  }
+  yield;
+  const top = new Map(); for (let t = 0; t < n; t++) { const r = root(t); if (r !== t) top.set(r, Math.max(top.get(r) ?? code[r] % 16, code[t] % 16)); }
+  for (let t = 0; t < n; t++) { const r = root(t), k = top.get(r); if (k === undefined) continue; const q = Math.floor(code[r] / 16); if (t !== r) for (let j = 0; j < 3; j++) { const i = I[t * 3 + j] * 3; box[q].expandByPoint(_v.set(P[i], P[i + 1], P[i + 2])); } code[t] = q * 16 + k; }
+}
+// 평면 위의 두 삼각형이 a의 한 변을 사이에 두고 떨어져 있는지 (0.5mm보다 얇게 겹친 것은 떨어진 것으로 봄)
+function apart(a, b) { for (let i = 0; i < 6; i += 2) { const j = (i + 2) % 6, o = (i + 4) % 6, ex = a[j] - a[i], ey = a[j + 1] - a[i + 1], l = Math.hypot(ex, ey) || 1, f = (x, y) => (ex * (y - a[i + 1]) - ey * (x - a[i])) / l, s = Math.sign(f(a[o], a[o + 1])); if (Math.max(s * f(b[0], b[1]), s * f(b[2], b[3]), s * f(b[4], b[5])) < 5e-4) return true; } return false; }
+// geometry.userData.parts가 있는 메시를 보이는 칸만 그리게 바꿈 (three.js의 BatchedMesh가 쓰는 길을 빌림. 재질은 이런 메시끼리만 같이 쓸 것)
+export function culled(m) {
+  const L = m.geometry.userData.parts, all = m.geometry.index.count, by = m.geometry.index.array.BYTES_PER_ELEMENT, st = new Int32Array(L.length), ct = new Int32Array(L.length), see = [];
+  Object.assign(m, { isBatchedMesh: true, _multiDrawInstances: null, _multiDrawStarts: st, _multiDrawCounts: ct, _multiDrawCount: 1, _matricesTexture: null, _indirectTexture: null, _colorsTexture: null, colorTexture: null }); ct[0] = all;
+  m.onBeforeRender = (r, s, cam) => {
+    if (!m.frustumCulled) { st[0] = 0; ct[0] = all; m._multiDrawCount = 1; return; } // 미리 그려 두는 중(game.js의 warm…): 모두 그림
+    _fr.setFromProjectionMatrix(_pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)); _v.setFromMatrixPosition(cam.matrixWorld); see.length = 0;
+    for (const q of L) if (_fr.intersectsBox(q.box)) { q.d = q.box.distanceToPoint(_v); let i = see.length; while (i && see[i - 1].d > q.d) { see[i] = see[i - 1]; i--; } see[i] = q; }
+    for (let i = 0; i < see.length; i++) { st[i] = see[i].start * by; ct[i] = see[i].count; } m._multiDrawCount = see.length;
+  };
+  return m;
+}
+// 같은 모양을 여러 번 찍은 나무(InstancedMesh)를 한 덩어리로 풀어 놓음: 한 그루가 한 칸 → 안 보이는 나무는 안 그림
+export function planted(o) {
+  const a = o.geometry.attributes, nv = a.position.count, n = o.count, ix = o.geometry.index, ni = ix ? ix.count : nv, P = new Float32Array(nv * n * 3), N = new Float32Array(nv * n * 3), U = new Float32Array(nv * n * 2), C = new Float32Array(nv * n * 3), I = nv * n > 65535 ? new Uint32Array(ni * n) : new Uint16Array(ni * n), M = new THREE.Matrix4(), c = new THREE.Color(), parts = [];
+  for (let k = 0; k < n; k++) { o.getMatrixAt(k, M); o.getColorAt(k, c); const e = M.elements, box = new THREE.Box3();
+    for (let i = 0; i < nv; i++) { const v = k * nv + i, x = a.normal.getX(i), y = a.normal.getY(i), z = a.normal.getZ(i); _v.fromBufferAttribute(a.position, i).applyMatrix4(M); box.expandByPoint(_v); _v.toArray(P, v * 3); _v.set(e[0] * x + e[4] * y + e[8] * z, e[1] * x + e[5] * y + e[9] * z, e[2] * x + e[6] * y + e[10] * z).normalize().toArray(N, v * 3); U[v * 2] = a.uv.getX(i); U[v * 2 + 1] = a.uv.getY(i); C[v * 3] = a.color.getX(i) * c.r; C[v * 3 + 1] = a.color.getY(i) * c.g; C[v * 3 + 2] = a.color.getZ(i) * c.b; }
+    for (let i = 0; i < ni; i++) I[k * ni + i] = (ix ? ix.getX(i) : i) + k * nv; parts.push({ start: k * ni, count: ni, box }); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.BufferAttribute(U, 2)); g.setAttribute('color', new THREE.BufferAttribute(C, 3)); g.setIndex(new THREE.BufferAttribute(I, 1)); g.computeBoundingSphere(); g.userData.parts = parts;
+  return culled(new THREE.Mesh(g, o.material));
 }
 const keep = (m, solid = true) => { m.matrixAutoUpdate = false; m.userData.keep = true; m.userData.solid = solid; return m; }; // keep: mergeStatic이 다시 안 합침 · solid: 큰 화면 카메라(caster)는 가리는 것으로 봄
 
@@ -413,21 +491,22 @@ export function begin(lite) {
   TX.noise = (() => { const n = 256, c = cv(n), g = c.getContext('2d'), d = g.createImageData(n, n); seeded(5, () => { for (let i = 0; i < n * n; i++) { const v = 110 + rnd() * 90 + (rnd() < .06 ? 50 : 0); d.data.set([v, v, v, 255], i * 4); } }); g.putImageData(d, 0, 0); const o = cv(n); o.getContext('2d').drawImage(c, 0, 0); for (let i = 0; i < 8; i++) { g.globalAlpha = .05 / (.65 + .05 * i); const q = i * .785, m = i % 2 ? 2 : 1.2; g.drawImage(o, Math.cos(q) * m, Math.sin(q) * m); } return texOf(c, true, false); })();
 }
 // 대기실에서 미리: 무늬 묶음을 그려 둠 (begin · finishIn이 다시 씀)
-export function prewarm(lite) { if (TX || DONE.has('out' + (lite ? 256 : 512))) return; LITE = !!lite; const a = [...new Set(Object.keys(OM).map((k) => OM[k][0]))], b = [...new Set(Object.keys(IM).filter((k) => !/^sg\d/.test(k)).map((k) => IM[k][0] || 'plain'))]; seeded(3, () => arrayTex(a.map((t) => OT[t]), LITE ? 256 : 512, 'out')); seeded(4, () => arrayTex(b.map((t) => IT[t]), LITE ? 128 : 256, b.join())); }
+export function* prewarm(lite) { if (TX) return; LITE = !!lite; const a = [...new Set(Object.keys(OM).map((k) => OM[k][0]))], b = [...new Set(Object.keys(IM).filter((k) => !/^sg\d/.test(k)).map((k) => IM[k][0] || 'plain'))]; yield* seededG(3, arrayDraw(a.map((t) => OT[t]), LITE ? 256 : 512, 'out')); yield* seededG(4, arrayDraw(b.map((t) => IT[t]), LITE ? 128 : 256, b.join())); }
 export const dim = () => TX && TX.dim.value;
 export const newIB = (i, k, H) => { const b = new IB(PAPER, k, H); b.bi = i; return b; };
+// 아래 둘과 merge · bakeLight · prewarm은 큰 일이라 'yield'마다 쉬었다 갈 수 있음 (대기실에서 조금씩. game.js의 worldSteps 참고)
 // 바깥 덩어리들 [이름별 Builder 목록] → 메시
-export function finishOut(world, groups) { const m = outMat(), out = []; for (const g of groups) { const q = merge(g, KO, () => true); if (!q) continue; const o = keep(new THREE.Mesh(q, m)); out.push(o); world.add(o); } return out; }
+export function* finishOut(world, groups) { const m = outMat(), out = []; for (const g of groups) { const q = yield* merge(g, KO, () => true); if (!q) continue; yield* cells(q, 10, 3.4); const o = keep(culled(new THREE.Mesh(q, m))); out.push(o); world.add(o); } return out; }
 // 실내 여섯 층 → 건물마다 (벽 · 가구) + 종이 + 유리
-export function finishIn(world, floors) {
+export function* finishIn(world, floors) {
   KI = Object.keys(IM).filter((k) => !/^sg\d/.test(k)); const lay = [...new Set(KI.map((k) => IM[k][0] || 'plain'))]; for (const k of Object.keys(IM)) if (/^sg\d/.test(k)) KI.push(k);
   TX.ikp = Object.fromEntries(KI.map((k) => { const [t, , f0, gl, me] = IM[k]; return [k, [lay.indexOf(t || 'plain'), f0, gl, k === 'em' ? 2 : me]]; }));
-  seeded(4, () => { TX.inn = arrayTex(lay.map((t) => IT[t]), LITE ? 128 : 256, lay.join()); }); [TX.irr, TX.em] = bakeLight(floors);
+  seeded(4, () => { TX.inn = arrayTex(lay.map((t) => IT[t]), LITE ? 128 : 256, lay.join()); }); yield; [TX.irr, TX.em] = yield* bakeLight(floors); yield;
   const main = inMat(), gl = inMat('gs'), pap = PAPER.atl.map((a) => { a.tex = texOf(a.c); return [a.key, inMat(a.tex)]; });
   const out = [];
-  for (const i of [0, 1]) { const P = floors.filter((f) => f.i === i).flatMap((f) => f.ibs.map(([b, H]) => ({ b, x: i ? CX : -CX, y: f.k * 3.6, z: 0, i, k: f.k, H }))); const add = (L, pick, m, o = 0) => { const g = merge(L, KI, pick); if (!g) return null; const q = keep(new THREE.Mesh(g, m), m !== gl); if (o) q.renderOrder = o; world.add(q); return q; };
-    for (const k of [0, 1, 2]) { const q = add(P.filter((f) => f.k === k), (n) => n !== 'gs' && !/^sg\d/.test(n), main); if (q) out.push({ i, k, mesh: q }); } // 층마다 따로: 지금 있는 층부터 그려서, 벽에 가려질 것의 색을 계산하지 않게
-    add(P, (n) => n === 'gs', gl, 5); for (const [key, m] of pap) add(P, (n) => n === key, m); }
+  for (const i of [0, 1]) { const P = floors.filter((f) => f.i === i).flatMap((f) => f.ibs.map(([b, H]) => ({ b, x: i ? CX : -CX, y: f.k * 3.6, z: 0, i, k: f.k, H }))); const add = function* (L, pick, m, o = 0) { yield; const g = yield* merge(L, KI, pick); if (!g) return null; if (m === main) yield* cells(g, 6, 9); const q = keep(m === main ? culled(new THREE.Mesh(g, m)) : new THREE.Mesh(g, m), m !== gl); if (o) q.renderOrder = o; world.add(q); return q; };
+    for (const k of [0, 1, 2]) { const q = yield* add(P.filter((f) => f.k === k), (n) => n !== 'gs' && !/^sg\d/.test(n), main); if (q) out.push({ i, k, mesh: q }); } // 층마다 따로: 지금 있는 층부터 그려서, 벽에 가려질 것의 색을 계산하지 않게
+    yield* add(P, (n) => n === 'gs', gl, 5); for (const [key, m] of pap) { const q = yield* add(P, (n) => n === key, m); if (q) out.push({ i, paper: true, mesh: q }); } }
   for (const f of floors) for (const q of f.ibs) q[0].b = {};
   return out;
 }
@@ -436,21 +515,21 @@ export function shadowOnce(casters, world, box = [-46, 46, -1, 15, -27, 27]) {
   const tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)); const trigger = new THREE.Mesh(tg, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })); trigger.frustumCulled = false; trigger.renderOrder = -99; trigger.userData.keep = true; world.add(trigger); // 맨 먼저 그려지는 빈 점: 이때 그림자를 찍고 사라짐
   const [ax, bx, ay, by, az, bz] = box, sun = TX.sun.value, cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); cam.position.copy(sun).multiplyScalar(80); cam.lookAt(0, 0, 0); cam.updateMatrixWorld(true);
   const inv = cam.matrixWorldInverse, b = new THREE.Box3(); for (const x of [ax, bx]) for (const y of [ay, by]) for (const z of [az, bz]) b.expandByPoint(V(x, y, z).applyMatrix4(inv)); Object.assign(cam, { left: b.min.x, right: b.max.x, bottom: b.min.y, top: b.max.y, near: -b.max.z - 1, far: -b.min.z + 1 }); cam.updateProjectionMatrix();
-  const n = LITE ? 1024 : 2048; let done = false; const tx = TX;
-  let hook = false;
-  trigger.onBeforeRender = (r) => { if (done) return; done = true; trigger.visible = false; if (!hook) { hook = true; r.domElement.addEventListener('webglcontextrestored', () => { if (TX === tx) { tx.shOn.value = 0; tx.sh.value = null; done = false; trigger.visible = true; } }); }
-    const rt = new THREE.WebGLRenderTarget(n, n, { depthBuffer: true, generateMipmaps: false }); rt.depthTexture = new THREE.DepthTexture(n, n, THREE.UnsignedIntType); rt.depthTexture.compareFunction = THREE.LessEqualCompare; rt.depthTexture.minFilter = rt.depthTexture.magFilter = THREE.LinearFilter;
+  const n = LITE ? 1024 : 2048; let done = false; const tx = TX, again = () => { tx.shOn.value = 0; tx.sh.value = null; done = false; trigger.visible = true; };
+  trigger.onBeforeRender = (r) => { if (done) return; done = true; trigger.visible = false; if (!tx.off) { const el = r.domElement; el.addEventListener('webglcontextrestored', again); tx.off = () => el.removeEventListener('webglcontextrestored', again); } // (맵을 치울 때 떼어야 지난 맵이 메모리에 남지 않음)
+    const rt = new THREE.WebGLRenderTarget(n, n, { depthBuffer: true, generateMipmaps: false, format: THREE.RedFormat }); rt.depthTexture = new THREE.DepthTexture(n, n, THREE.UnsignedIntType); rt.depthTexture.compareFunction = THREE.LessEqualCompare; rt.depthTexture.minFilter = rt.depthTexture.magFilter = THREE.LinearFilter;
     const sc = new THREE.Scene(), solid = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false }); for (const c of casters) { let m; if (c.isInstancedMesh) { m = new THREE.InstancedMesh(c.geometry, new THREE.MeshBasicMaterial({ map: c.material.uniforms.uMap.value, alphaTest: .42, side: THREE.DoubleSide, colorWrite: false }), c.count); m.instanceMatrix = c.instanceMatrix; } else m = new THREE.Mesh(c.geometry, solid); m.matrixAutoUpdate = false; m.matrix.copy(c.matrix); m.frustumCulled = false; sc.add(m); }
     const old = r.getRenderTarget(), ac = r.autoClear; r.autoClear = true; r.setRenderTarget(rt); r.render(sc, cam); r.setRenderTarget(old); r.autoClear = ac;
+    for (const m of sc.children) { m.material.dispose(); if (m.isInstancedMesh) { m.geometry.dispose(); m.dispose(); } } // (나무 틀은 그림자를 찍을 때만 씀)
     tx.sm.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); tx.sh.value = rt.depthTexture; tx.shOn.value = 1; tx.rt = rt; };
 }
-export function dispose() { if (!TX) return; for (const k of ['out', 'inn', 'irr', 'em', 'noise', 'leaf', 'needle', 'small']) if (TX[k]) TX[k].dispose(); if (TX.rt) { TX.rt.depthTexture.dispose(); TX.rt.dispose(); } if (PAPER) for (const a of PAPER.atl) if (a.tex) a.tex.dispose(); TX = null; }
+export function dispose() { if (!TX) return; if (TX.off) TX.off(); for (const k of ['out', 'inn', 'irr', 'em', 'noise', 'leaf', 'needle', 'small']) if (TX[k]) TX[k].dispose(); if (TX.rt) { TX.rt.depthTexture.dispose(); TX.rt.dispose(); } if (PAPER) for (const a of PAPER.atl) if (a.tex) a.tex.dispose(); PAPER = null; TX = null; }
 
 // 하늘: 원본의 하늘 셰이더 (봄 낮)
 export function sky() {
   const L = TX.sun.value, m = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { uSun: { value: L } }, vertexShader: 'varying vec3 d; void main(){ d=position; vec4 p=projectionMatrix*mat4(mat3(viewMatrix))*vec4(position,1.); gl_Position=p.xyww; }',
     fragmentShader: `varying vec3 d; uniform vec3 uSun; ${SKYF}
-    float h(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);} float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);} float fb(vec2 p){return n(p)*.5+n(p*2.1)*.27+n(p*4.3)*.15+n(p*8.9)*.08;}
+    float h(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);} float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);} float fb(vec2 p){ float s=n(p)*.5+n(p*2.1)*.27; return s<.32?0.:s+n(p*4.3)*.15+n(p*8.9)*.08; } // (.32 아래면 나머지를 더해도 구름이 안 됨)
     void main(){ vec3 v=normalize(d); vec3 c=skyc(v); float s=max(dot(v,uSun),0.); c+=${sl(SUNC)}*.5*(pow(s,60.)*.35+pow(s,900.)*1.2)+${sl(SUNC)}*smoothstep(.99985,.99993,s)*6.;
       if(v.y>.02){ vec2 p=v.xz/(v.y+.12); float a=fb(p*.55+3.); float m=smoothstep(.56,.8,a)*smoothstep(.02,.25,v.y)*.55; c=mix(c,mix(vec3(1.),${sl(HOR)},.35),m); }
       gl_FragColor=vec4(c,1.);

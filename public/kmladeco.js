@@ -48,7 +48,7 @@ const LX = (x) => x - (x > 0 ? CX : -CX); // 월드 x → 건물 안 x
 
 // ---------- 시작 ----------
 export function begin(opt = {}) {
-  K.dispose(); LITE = !!opt.lite; MAP = opt.map; K.begin(LITE); live = { dim: [1, 1] };
+  K.dispose(); Chung.reset(); LITE = !!opt.lite; MAP = opt.map; K.begin(LITE); live = { dim: [1, 1] };
   OUT = [new Builder(), new Builder()]; IBS = [0, 1].map((i) => { const q = [K.newIB(i, 0, CEIL), K.newIB(i, 1, CEIL), K.newIB(i, 2, 3.5)]; q.rear = K.newIB(i, 0, HTOP); return q; });
   const no = new Set(['rail', 'srail', 'transom', 'canopy', 'trunk', 'brail', 'proof', 'wroof', 'hroof', 'col']);
   SOLID = MAP.boxes.filter((b) => !b.bars && !no.has(b.kind)).map((b) => ({ b, x0: b.x - b.sx / 2, x1: b.x + b.sx / 2, y0: b.y0, y1: b.y0 + b.h, z0: b.z - b.sz / 2, z1: b.z + b.sz / 2 }));
@@ -201,11 +201,11 @@ export function paintGround(g, map, x0, x1, S) {
 }
 
 // ---------- 층 바닥 · 천장 ----------
-function floors(map) {
+function* floors(map) {
   const cut = (x0, x1, z0, z1, k, f) => { const s = x0 + x1 > 0 ? 1 : -1; for (const [name, u0, u1, a, b] of ROOMS[k]) { const p = s > 0 ? [CX + u0, CX + u1] : [-CX - u1, -CX - u0], q = [Math.max(x0, p[0]), Math.min(x1, p[1]), Math.max(z0, a), Math.min(z1, b)]; if (q[1] - q[0] > 0.004 && q[3] - q[2] > 0.004) f(name, ...q); } };
   for (const s of [-1, 1]) for (const [name, u0, u1, a, b] of ROOMS[0]) { const st = MOD[side(s)].ROOM[name].f, p = s > 0 ? [CX + u0, CX + u1] : [-CX - u1, -CX - u0]; onIB(s * CX, name === 'rear' ? -10 : 0, 0, (q) => q.hor(st[0], p[0], p[1], a, b, 0.012, st[1], 1, st[2])); }
   for (const b of map.boxes) {
-    if (b.kind !== 'slab') continue;
+    if (b.kind !== 'slab') continue; yield;
     const k = Math.round((b.y0 + b.h) / F), y = b.y0 + b.h, x0 = b.x - b.sx / 2, x1 = b.x + b.sx / 2, z0 = b.z - b.sz / 2, z1 = b.z + b.sz / 2, M = MOD[side(b.x)], a = Math.abs(b.x), ob = O(b.x);
     const deck = (p, q, c, d) => { if (q - p > 0.01 && d - c > 0.01) ob.quad('stone', [p, y, d], [q, y, d], [q, y, c], [p, y, c], DECK, [[p / 2.5, -d / 2.5], [q / 2.5, -d / 2.5], [q / 2.5, -c / 2.5], [p / 2.5, -c / 2.5]]); };
     if (a > X1 || a < X0) deck(x0, x1, z0, z1); else { cut(x0, x1, z0, z1, k, (name, p, q, c, d) => { const st = M.ROOM[name].f; onIB(b.x, 0, k, (ib) => ib.hor(st[0], p, q, c, d, y, st[1], 1, st[2])); }); if (k === 1) deck(x0, x1, Math.max(z0, ZT), z1); }
@@ -219,9 +219,9 @@ function floors(map) {
 
 // ---------- 창문 · 문 ----------
 const mulls = (L, n = Math.max(1, Math.round(L / 1.0))) => Array.from({ length: n - 1 }, (_, i) => (i + 1) / n);
-function windows(map) {
+function* windows(map) {
   for (const d of map.deco) {
-    if (d.t !== 'win' && d.t !== 'iwin') continue;
+    if (d.t !== 'win' && d.t !== 'iwin') continue; yield;
     const k = floorOf(d.y), L = d.b - d.a, mid = (d.a + d.b) / 2, wx = d.ax === 'x' ? d.at : mid, wz = d.ax === 'x' ? mid : d.at, i = side(wx), M = MOD[i];
     if (d.t === 'iwin') { onIB(wx, wz, k, (ib) => ib.at(wx, d.y, wz, d.ax === 'z' ? 0 : Math.PI / 2, (q) => M.opening(q, d.s === 'C' ? 'win' : 'door', L, d.s === 'C' ? 1.05 : 0, HEAD, { k, a: roomAt(d.ax === 'x' ? d.at - 0.4 : mid, d.ax === 'x' ? mid : d.at - 0.4, k), b: roomAt(d.ax === 'x' ? d.at + 0.4 : mid, d.ax === 'x' ? mid : d.at + 0.4, k) }))); continue; }
     const dir = d.ax === 'x' ? (d.in > 0 ? 'w' : 'e') : d.in > 0 ? 'n' : 's', [u0, u1] = along(dir, d.a, d.b), um = (u0 + u1) / 2, B = O(wx), rear = wz < Z0 - 0.5, y = d.y, gl = k ? GL2 : GL1;
@@ -246,9 +246,9 @@ function windows(map) {
 }
 
 // ---------- 계단 ----------
-function stairs(map) {
+function* stairs(map) {
   for (const d of map.deco) {
-    if (d.t !== 'stair') continue;
+    if (d.t !== 'stair') continue; yield;
     const out = d.k === 'ostep', x = d.ax === 'x' ? d.at + d.dir * 1 : (d.w0 + d.w1) / 2, S = MOD[side(x)].STAIR, n = d.n - 1, len = n * RUN, e = d.at + d.dir * len, lo = Math.min(d.at, e), hi = Math.max(d.at, e), sg = (d.dir > 0 ? '+' : '-') + d.ax, k = floorOf(d.y), R = d.ax === 'x' ? [lo, hi, d.w0, d.w1] : [d.w0, d.w1, lo, hi];
     const rails = (f) => { for (const r of d.rails) { const w = r === 'a' ? d.w0 + 0.04 : d.w1 - 0.04, p = (u, y) => (d.ax === 'x' ? [d.at + d.dir * u, y, w] : [w, y, d.at + d.dir * u]), l = (d.rn - 1) * RUN; f(p(0, d.y + RISE), p(l, d.y + RISE + (d.rn - 1) * RISE)); } };
     if (out) { // 바깥 비상계단: 옥상 난간과 같은 흰 난간, 돌 디딤판
@@ -262,21 +262,21 @@ function stairs(map) {
 
 // ---------- 기와지붕 (원본 giwa에 게임 치수를 넣음) ----------
 const at = (b, x, y, z, r, k, f) => scaled(b, x, y, z, r, [k, k, k], f);
-function roofs() {
+function* roofs() {
   for (const s of [-1, 1]) {
     const B = O(s), X = (a, b) => (s > 0 ? [a, b] : [-b, -a]), cut = (T, a, b, ...q) => cutRect(T, ...X(a, b), ...q), put = (f, g) => { const T = new Builder(); f(T); if (g) g(T); pour(B, T); };
-    { const k = 0.55, D = (v) => v / k; put((T) => at(T, s * CX, RY0, RC, 0, k, (b) => giwa(b, { L: D(11.6), W: D(RH), G: D(10.5) + 0.42, H: D(RY1 - RY0), f: 0.15, y: 0, lift: 1.1, rl: 1, over: D(1.15), rw: 0.62, cu: RCU, gab: 0 })), (T) => cut(T, 12, X0 + 0.02, -1.72, 0.12, 5, 9.6));
+    yield; { const k = 0.55, D = (v) => v / k; put((T) => at(T, s * CX, RY0, RC, 0, k, (b) => giwa(b, { L: D(11.6), W: D(RH), G: D(10.5) + 0.42, H: D(RY1 - RY0), f: 0.15, y: 0, lift: 1.1, rl: 1, over: D(1.15), rw: 0.62, cu: RCU, gab: 0 })), (T) => cut(T, 12, X0 + 0.02, -1.72, 0.12, 5, 9.6));
       const a = s * CX - 10.45, b = s * CX + 10.45, y = RY0 - 0.066, u = 11.6 / 0.341; B.quad('raft', [a, y, -7.72], [b, y, -7.72], [b, y, Z0], [a, y, Z0], '#efeee9', [[-u, 0], [u, 0], [u, 1], [-u, 1]]);
       for (const [z, d] of [[-1.72, 1], [0.12, -1]]) { const P = [[12.4, 7.06], [X0, 7.18], [X0, 7.96], [13.27, 7.96], [12.4, 7.25]].map(([x, h]) => [s * x, h, z]); for (const q of [[0, 1, 2, 3], [0, 3, 4, 4]]) B.quad('wall', ...(s * d > 0 ? q : [...q].reverse()).map((i) => P[i]), '#c9c6bc'); }
       for (const [p, q] of [[-4.5, -1.72], [0.12, 2]]) { const [m, n] = X(13.25, X0); B.quad('wall', [m, 7.97, q], [n, 7.97, q], [n, 7.97, p], [m, 7.97, p], '#2c4866'); } } // 큰 지붕. 마당 쪽 뛰어내리는 창 앞은 처마를 비움
-    { const k = 0.52, D = (v) => v / k; put((T) => at(T, s * CX, 3.62, 9.6, Math.PI / 2, k, (b) => giwa(b, { L: D(3.55), W: D(4.95), G: D(2.75), H: D(2.55), f: 0.36, y: 0, lift: 0.75, rl: 0.3, over: 2.4, emblem: 1, gable: '#efeee8', rw: 0.46 })), (T) => cut(T, 15, 33, 0, Z1 + 0.02));
+    yield; { const k = 0.52, D = (v) => v / k; put((T) => at(T, s * CX, 3.62, 9.6, Math.PI / 2, k, (b) => giwa(b, { L: D(3.55), W: D(4.95), G: D(2.75), H: D(2.55), f: 0.36, y: 0, lift: 0.75, rl: 0.3, over: 2.4, emblem: 1, gable: '#efeee8', rw: 0.46 })), (T) => cut(T, 15, 33, 0, Z1 + 0.02));
       const x = s * CX, Yp = (v) => { const t = (4.95 - Math.abs(v)) / 4.95; return 3.62 + 2.55 * (0.58 * t + 0.42 * t * t); }; for (let i = 0; i < 8; i++) { const a = -4.6 + 9.2 * i / 8, b = a + 1.15; B.quad('wall', [x + b, 3.6, Z1 + 0.03], [x + a, 3.6, Z1 + 0.03], [x + a, Yp(a), Z1 + 0.03], [x + b, Yp(b), Z1 + 0.03], '#efeee8'); } B.box('wall', x - 4.95, x + 4.95, 3.5, 3.64, Z1 - 0.01, Z1 + 0.05, '#efeee8'); // 테라스에서 보이는 현관 지붕 뒷면
       B.at(x, 4.75, Z1 + 0.03, Math.PI, (b) => { b.disc('wall', 0, 0, 0.03, 0.45, '#5b5b58'); b.disc('wall', 0, 0, 0.05, 0.324, '#d8c690'); b.disc('wall', 0, 0, 0.07, 0.153, '#5b5b58'); });
       B.box('stone', x - 4.3, x + 4.3, 3.26, 3.64, 11.35, 11.95, CO, 1, { bottom: true }); for (const e of [-1, 1]) B.box('stone', x + e * 4.05 - 0.25, x + e * 4.05 + 0.25, 3.26, 3.64, 8, 11.6, CO, 1, { bottom: true }); }
-    { const k = 0.5, D = (v) => v / k; put((T) => at(T, s * 36.2, 3.64, 2, 0, k, (b) => giwa(b, { L: D(4.5), W: D(5.15), G: D(3.0), H: D(2.8), f: 0.36, y: 0, lift: 0.85, rl: 0.45, over: 1.4, emblem: 0.7, gable: '#eadfc0' })), (T) => { cut(T, 25, X1, -9, 12); cut(T, X1 - 0.1, 36.68, -9, -0.5); }); // 바깥쪽 날개채 (계단참 자리는 비움)
+    yield; { const k = 0.5, D = (v) => v / k; put((T) => at(T, s * 36.2, 3.64, 2, 0, k, (b) => giwa(b, { L: D(4.5), W: D(5.15), G: D(3.0), H: D(2.8), f: 0.36, y: 0, lift: 0.85, rl: 0.45, over: 1.4, emblem: 0.7, gable: '#eadfc0' })), (T) => { cut(T, 25, X1, -9, 12); cut(T, X1 - 0.1, 36.68, -9, -0.5); }); // 바깥쪽 날개채 (계단참 자리는 비움)
       const [a, b] = X(X1, 36.76), p = s * 36.72; B.box('stone', a, b, 3.6, 5.2, -0.56, -0.42, ST, 2); B.box('stone', p - 0.07, p + 0.07, 3.6, 4.9, WZ0, -0.5, ST, 2); B.box('wall', a, b, 5.18, 5.26, -0.6, -0.38, CO, 1, { bottom: true }); B.box('wall', p - 0.11, p + 0.11, 4.88, 4.96, WZ0, -0.4, CO, 1, { bottom: true }); }
-    { const k = 0.5, D = (v) => v / k; put((T) => at(T, s * CX, HTOP - 0.05, -10, Math.PI / 2, k, (b) => giwa(b, { L: D(6.7), W: D(5.6), G: D(4.9), H: D(2.8), f: 0.34, y: 0, lift: 0.9, rl: 0.5, over: 2.5, emblem: 0.8, gable: '#eadfc0' })), (T) => cut(T, 15, 33, Z0 - 0.02, 3)); } // 뒤채
-    // 1층 위 눈썹지붕: 앞쪽과 안쪽 날개채 둘레
+    yield; { const k = 0.5, D = (v) => v / k; put((T) => at(T, s * CX, HTOP - 0.05, -10, Math.PI / 2, k, (b) => giwa(b, { L: D(6.7), W: D(5.6), G: D(4.9), H: D(2.8), f: 0.34, y: 0, lift: 0.9, rl: 0.5, over: 2.5, emblem: 0.8, gable: '#eadfc0' })), (T) => cut(T, 15, 33, Z0 - 0.02, 3)); } // 뒤채
+    yield; // 1층 위 눈썹지붕: 앞쪽과 안쪽 날개채 둘레
     const brow = (dir, at0, a, b, y = 3.6, w = 0.75, dr = 0.5) => onFace(B, dir, at0, (q) => { const [u0, u1] = along(dir, a, b), L = u1 - u0, n = Math.max(1, Math.round(L / 2.4)), P = (u, v) => [lerp(u0, u1, u), y - dr * (1 - (0.7 * v + 0.3 * v * v)), w * (1 - v)]; q.grid('roof', n, 2, P, (u, v) => [lerp(u0, u1, u) / 0.75, v * 0.55], K.NAVY); q.grid('raft', n, 1, (u, v) => [lerp(u0, u1, u), y - dr - 0.17 + v * 0.02, lerp(w, 0, v)], (u, v) => [lerp(u0, u1, u) / 0.31, v], '#efeee9', true); q.quad('wall', [u0, y - dr - 0.17, w], [u1, y - dr - 0.17, w], [u1, y - dr, w], [u0, y - dr, w], '#262b33'); for (const u of [u0, u1]) q.sweep('wall', [[u, y - dr + 0.02, w], [u, y - 0.02, 0.02]], 0.2, 0.2, '#eef0f0'); q.box('wall', u0, u1, y - 0.04, y + 0.05, -0.02, 0.1, '#eef0f0', 1, { bottom: true }); });
     for (const [a, b] of [[X0, 19.3], [28.7, X1]]) brow('s', Z1, ...X(a, b)); brow('s', WZ1, ...X(10.05, X0)); brow('n', WZ0, ...X(10.05, X0)); brow(s > 0 ? 'w' : 'e', s * WX, WZ0, WZ1); brow('n', Z0, ...X(X0, 18.4)); brow('n', Z0, ...X(29.6, 34.4));
     for (const u of [-1.1, 0, 1.1]) B.cyl('wall', s * CX + u, 7.0, 3.6, 8.0, 0.045, 0.03, '#e6e6e6', 6); // 흰 깃대 셋
@@ -286,11 +286,11 @@ function roofs() {
 }
 
 // ---------- 3층: 지붕 속 큰 방 ----------
-function attic() {
+function* attic() {
   const top = (z) => roofY(Math.abs(z - RC)) - 0.05, y3 = 2 * F, C0 = Z0 + 0.25, C1 = ZA - 0.25, dz = 2.81; // dz: 천장이 평평한 반폭
   const poly = (b, k, P, want, col, s = 2) => { const a = V(...P[0]), n = V(...P[1]).sub(a).cross(V(...P[2]).sub(a)); if (n.dot(V(...want)) < 0) P = [...P].reverse(); const uv = (p) => (Math.abs(want[0]) > 0.5 ? [p[2] / s, p[1] / s] : Math.abs(want[2]) > 0.5 ? [p[0] / s, p[1] / s] : [p[0] / s, p[2] / s]); b.quad(k, ...P, col, P.map(uv)); };
   for (const s of [-1, 1]) {
-    const R = MOD[side(s)].ROOM.top, X = (a) => s * a, B = O(s), w = R.w;
+    yield; const R = MOD[side(s)].ROOM.top, X = (a) => s * a, B = O(s), w = R.w;
     onIB(s * CX, 0, 2, (ib) => {
       for (const [a, o, holes] of [[X0, -1, [[-4.4, -1.7, 0.85], [-1.7, 0.1, 0], [0.1, 1.9, 0.85]]], [X1, 1, []]]) { // 합각벽 (o: 바깥쪽 방향)
         const cut = [...new Set([-7.72, Z0, -5.4, -4.4, RC - dz, RC + dz, RC - 0.8, RC, -1.7, 0.1, 1.1, 1.9, 2.8, ZT, C0, C1])].sort((p, q) => p - q), xo = X(a + o * 0.02), xi = X(a - o * 0.25), wo = [s * o, 0, 0], wi = [-s * o, 0, 0];
@@ -313,9 +313,9 @@ function attic() {
 function wallFaceIn(ib, xi, p, q, y0, y1, st, want) { const dir = want[0] > 0 ? 'e' : 'w'; onFace(ib, dir, xi, (b) => { const [a, c] = along(dir, p, q); b.at(0, y0, 0, 0, (e) => wallSt(e, st, a, c, 0, y1 - y0)); }); }
 
 // ---------- 마당: 연못 · 돌다리 · 나무 · 돌담 ----------
-function yard(map) {
+function* yard(map) {
   for (const s of [-1, 1]) { // 연못과 돌다리 (세심교 · 승창교)
-    const B = O(s), cx = s * CX, z0 = 13.2, z1 = 18.8, ar = (t) => 1.2 * (1 - Math.pow(Math.abs(2 * t - 1), 2.6)), Z = (t) => lerp(z1, z0, t);
+    yield; const B = O(s), cx = s * CX, z0 = 13.2, z1 = 18.8, ar = (t) => 1.2 * (1 - Math.pow(Math.abs(2 * t - 1), 2.6)), Z = (t) => lerp(z1, z0, t);
     for (const e of [-1, 1]) { const a = cx + e * 1.6, b = cx + e * 7.6, x0 = Math.min(a, b), x1 = Math.max(a, b); B.quad('stone', [x0, 0.32, 18.2], [x1, 0.32, 18.2], [x1, 0.32, 13.8], [x0, 0.32, 13.8], '#6f7a76', [[x0 / 1.5, 0], [x1 / 1.5, 0], [x1 / 1.5, 3], [x0 / 1.5, 3]]); for (const [p, q, c, d] of [[x0, x1, 13.5, 13.9], [x0, x1, 18.1, 18.5], [Math.min(b, b - e * 0.4), Math.max(b, b - e * 0.4), 13.5, 18.5]]) B.box('stone', p, q, 0, 0.85, c, d, '#e4e2dc', 1); }
     B.grid('stone', 2, LITE ? 9 : 14, (u, v) => [cx + lerp(-1.6, 1.6, u), 0.02 + ar(v), Z(v)], (u, v) => [u * 1.6, v * 3.5], '#dedcd4');
     for (const e of [-1, 1]) { const x = cx + e * 1.6; B.grid('stone', LITE ? 9 : 14, 1, (u, v) => [x, lerp(0, 0.02 + ar(u), v), e > 0 ? Z(u) : Z(1 - u)], (u, v) => [u * 3.5, v], '#e6e4de'); const P = Array.from({ length: 11 }, (_, i) => [x - e * 0.05, 0.94 + ar(i / 10), Z(i / 10)]); B.sweep('wall', P, 0.2, 0.12, '#f0efea'); const n = LITE ? 12 : 20; for (let i = 0; i <= n; i++) { const t = i / n, y = ar(t), z = Z(t); B.box('wall', x - e * 0.05 - 0.06, x - e * 0.05 + 0.06, y, 0.95 + y, z - 0.07, z + 0.07, '#efeee9'); } B.box('stone', x - e * 0.2 + (e > 0 ? 0 : -0.0) - (e < 0 ? 0 : 0), x + (e < 0 ? 0.2 : 0), 1.2, 2.14, 14.8, 17.2, '#e6e4de', 1); }
@@ -324,26 +324,26 @@ function yard(map) {
   const hw = map.w / 2, hd = map.d / 2, dam = (P, h = 1.95) => { const TL = '#2b536d', sgn = P[0][0] + P[1][0]; const b = O(sgn || 1); for (let i = 0; i < P.length - 1; i++) { const a = P[i], c = P[i + 1], dx = c[0] - a[0], dz = c[1] - a[1], l = Math.hypot(dx, dz), nx = -dz / l, nz = dx / l, q = (p, d, y) => [p[0] + nx * d, y, p[1] + nz * d], u = l / 2.2, t = 0.2, uv = [[0, 0], [u, 0], [u, h / 2.2], [0, h / 2.2]]; b.quad('rub', q(a, t, 0), q(c, t, 0), q(c, t, h), q(a, t, h), '#d3d0c6', uv); b.quad('rub', q(c, -t, -3), q(a, -t, -3), q(a, -t, h), q(c, -t, h), '#d3d0c6', uv); const e = 0.44, r = 0.3, U = [[0, 0], [u * 2.3, 0], [u * 2.3, 0.4], [0, 0.4]]; b.quad('roof', q(a, e, h), q(c, e, h), q(c, 0, h + r), q(a, 0, h + r), TL, U); b.quad('roof', q(c, -e, h), q(a, -e, h), q(a, 0, h + r), q(c, 0, h + r), TL, U); for (const f of [1, -1]) { const m = f > 0 ? [a, c] : [c, a]; b.quad('wall', q(m[0], f * e, h - 0.1), q(m[1], f * e, h - 0.1), q(m[1], f * e, h), q(m[0], f * e, h), '#22363f'); b.quad('wall', q(m[0], f * e * 0.4, h - 0.08), q(m[1], f * e * 0.4, h - 0.08), q(m[1], f * e, h - 0.1), q(m[0], f * e, h - 0.1), '#3a4a50'); } b.sweep('wall', [q(a, 0, h + r - 0.02), q(c, 0, h + r - 0.02)], 0.17, 0.11, '#39586a'); } };
   const e = 0.2; for (const s of [-1, 1]) { const line = (x0, z0, x1, z1) => { const n = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 10); dam(Array.from({ length: n + 1 }, (_, i) => [lerp(x0, x1, i / n), lerp(z0, z1, i / n)])); }; const L = s > 0 ? [[0, -hd - e, hw + e, -hd - e], [hw + e, hd + e, 0, hd + e], [hw + e, -hd - e, hw + e, WZ0 - 0.2], [hw + e, WZ1 + 0.2, hw + e, hd + e]] : [[-hw - e, -hd - e, 0, -hd - e], [0, hd + e, -hw - e, hd + e], [-hw - e, WZ0 - 0.2, -hw - e, -hd - e], [-hw - e, hd + e, -hw - e, WZ1 + 0.2]]; L.forEach((q) => line(...q)); }
 }
-function trees(world, map, casters) {
-  const geoOut = [], M = new THREE.Matrix4(), Q = new THREE.Quaternion(), U = V(0, 1, 0), C = new THREE.Color();
-  const inst = (geo, mat, L, solid) => { if (!L.length) return; const m = new THREE.InstancedMesh(geo, mat, L.length); L.forEach(([x, y, z, sx, sy, r, c, g], i) => { m.setMatrixAt(i, M.compose(V(x, y, z), Q.setFromAxisAngle(U, r), V(sx, sy, sx))); m.setColorAt(i, C.setRGB(...Col(c).map((v) => v * g), THREE.LinearSRGBColorSpace)); }); m.matrixAutoUpdate = false; m.userData.keep = true; m.userData.solid = !!solid; m.computeBoundingSphere(); world.add(m); casters.push(m); geoOut.push(m); };
+function* trees(world, map, casters) {
+  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), U = V(0, 1, 0), C = new THREE.Color();
+  const inst = (geo, mat, L, solid) => { if (!L.length) return; const m = new THREE.InstancedMesh(geo, mat, L.length); L.forEach(([x, y, z, sx, sy, r, c, g], i) => { m.setMatrixAt(i, M.compose(V(x, y, z), Q.setFromAxisAngle(U, r), V(sx, sy, sx))); m.setColorAt(i, C.setRGB(...Col(c).map((v) => v * g), THREE.LinearSRGBColorSpace)); }); casters.push(m); const t = K.planted(m); t.matrixAutoUpdate = false; t.userData.keep = true; t.userData.solid = !!solid; world.add(t); };
   const need = K.leafMat('needle');
   // 소나무: 원본의 굽은 줄기 + 솔잎 뭉치 (밑에 서서 보니 줄기는 둥글게, 솔잎은 잘게)
   const P = []; for (const b of map.boxes) if (b.kind === 'canopy') { const h = (b.y0 + b.h) / 0.94, r = hash2(b.x, b.z) * 6.28, s = b.sx * 1.55 / 0.78, C = '#8d6249', D = '#74503d'; P.push([b.x, 0, b.z, s, h, r, pk(PN), 2.2]);
     O(b.x).at(b.x, 0, b.z, r, (q) => { K.trunk(q, 'stone', [[0, -0.1, 0], [h * 0.012, h * 0.12, 0.004 * h], [h * 0.014, h * 0.32, 0.012 * h], [-h * 0.01, h * 0.56, 0], [0, h * 0.85, 0]], [0.34, 0.27, 0.24, 0.19, 0.08], C, LITE ? 6 : 9); for (const [x, y, z] of [[0.26, 0.69, 0.08], [-0.24, 0.65, -0.12], [0.02, 0.61, 0.27], [0.08, 0.55, -0.28]]) K.trunk(q, 'stone', [[0, h * (y - 0.17), 0], [x * s * 0.45, h * (y - 0.07), z * s * 0.45], [x * s, y * h, z * s]], [0.13, 0.1, 0.05], D, LITE ? 4 : 6); }); }
-  inst(GEO.near(), need, P, true);
+  yield; inst(GEO.near(), need, P, true); yield;
   // 네모로 다듬은 산울타리 · 회양목 (상자 크기 그대로)
   for (const b of map.boxes) if (b.kind === 'hedge' || b.kind === 'boxwood') leafBox(b.x - b.sx / 2, b.x + b.sx / 2, 0, b.h, b.z - b.sz / 2, b.z + b.sz / 2, BOXW, 0.7);
-  if (live.leaf) { // 한 덩어리로
+  yield; if (live.leaf) { // 한 덩어리로
     let nv = 0, ni = 0; const BX = new THREE.BoxGeometry(2, 2, 2); for (const [g] of live.leaf) { nv += g.attributes.position.count + 24; ni += g.index.count + 36; } const p = new Float32Array(nv * 3), n = new Float32Array(nv * 3), u = new Float32Array(nv * 2), c = new Float32Array(nv * 3), ix = []; let v = 0;
-    for (const [g, t, [o, h, dk]] of live.leaf) { const a = g.attributes; p.set(a.position.array, v * 3); n.set(a.normal.array, v * 3); u.set(a.uv.array, v * 2); for (let i = 0; i < a.color.count * 3; i++) c[v * 3 + i] = a.color.array[i] * t[i % 3]; for (const i of g.index.array) ix.push(i + v); v += a.position.count; const q = BX.attributes; for (let i = 0; i < 24; i++) { for (let j = 0; j < 3; j++) { p[(v + i) * 3 + j] = o[j] + q.position.array[i * 3 + j] * h[j]; n[(v + i) * 3 + j] = q.normal.array[i * 3 + j]; c[(v + i) * 3 + j] = dk[j]; } u[(v + i) * 2] = 0.01; u[(v + i) * 2 + 1] = 0.98; } for (const i of BX.index.array) ix.push(i + v); v += 24; g.dispose(); }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.BufferAttribute(n, 3)); g.setAttribute('uv', new THREE.BufferAttribute(u, 2)); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.setIndex(ix); BX.dispose(); const m = new THREE.Mesh(g, K.leafMat('small')); m.matrixAutoUpdate = false; m.userData.keep = true; m.userData.solid = true; world.add(m); casters.push(m);
+    for (const [g, t, [o, h, dk]] of live.leaf) { yield; const a = g.attributes; p.set(a.position.array, v * 3); n.set(a.normal.array, v * 3); u.set(a.uv.array, v * 2); for (let i = 0; i < a.color.count * 3; i++) c[v * 3 + i] = a.color.array[i] * t[i % 3]; for (const i of g.index.array) ix.push(i + v); v += a.position.count; const q = BX.attributes; for (let i = 0; i < 24; i++) { for (let j = 0; j < 3; j++) { p[(v + i) * 3 + j] = o[j] + q.position.array[i * 3 + j] * h[j]; n[(v + i) * 3 + j] = q.normal.array[i * 3 + j]; c[(v + i) * 3 + j] = dk[j]; } u[(v + i) * 2] = 0.01; u[(v + i) * 2 + 1] = 0.98; } for (const i of BX.index.array) ix.push(i + v); v += 24; g.dispose(); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.BufferAttribute(n, 3)); g.setAttribute('uv', new THREE.BufferAttribute(u, 2)); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.setIndex(ix); BX.dispose(); yield* K.cells(g, 8, 99); const m = K.culled(new THREE.Mesh(g, K.leafMat('small'))); m.matrixAutoUpdate = false; m.userData.keep = true; m.userData.solid = true; world.add(m); casters.push(m);
   }
-  if (live.mound) inst(GEO.bush(), K.leafMat('small', true), live.mound.map(([x, y, z, r, v, c], i) => [x, y, z, r, v, i * 1.7, c[i % 3], c === AZ ? 1.35 : 1.3]), true);
+  yield; if (live.mound) inst(GEO.bush(), K.leafMat('small', true), live.mound.map(([x, y, z, r, v, c], i) => [x, y, z, r, v, i * 1.7, c[i % 3], c === AZ ? 1.35 : 1.3]), true);
   // 담 바로 밖 나무: 풍경 그림과 이어지게
   const YG = ['#9db23c', '#8aa73a', '#7b9c38', '#b0b448', '#6f9038', '#a3a84a', '#86a94a'], CD = [], CN = []; seeded(55, () => { const put = (L, x, z, h, w, cols, g) => L.push([x, -0.6, z, h * w, h, rnd() * 6.28, pk(cols), g * rr(0.9, 1.15)]); const n = LITE ? 0.5 : 1;
     for (let i = 0; i < 9 * n; i++) put(CD, 44 + rr(0, 8), -20 + i / n * 4.8 + rr(-1, 1), rr(5, 7.5), rr(1, 1.25), YG, 1.2); for (let i = 0; i < 8 * n; i++) put(CD, -30 + i / n * 9 + rr(-2, 2), -28 - rr(0, 6), rr(4.5, 6.5), rr(1, 1.2), YG, 1.2); for (let i = 0; i < 8 * n; i++) put(CN, -44 - rr(0, 6), -18 + i / n * 5 + rr(-1, 1), rr(3.5, 5), rr(1, 1.3), PN, 1.9); for (let i = 0; i < 7 * n; i++) put(CN, -36 + i / n * 12 + rr(-3, 3), 25.5 + rr(0, 3), rr(3, 4.2), rr(1, 1.3), PN, 1.9); });
-  inst(LITE ? GEO.dec() : GEO.big(), K.leafMat('small'), CD); inst(GEO.con(), need, CN);
+  yield; inst(LITE ? GEO.dec() : GEO.big(), K.leafMat('small'), CD); yield; inst(GEO.con(), need, CN);
 }
 // 담 밖: 잔디 자락 + 원본 3D에서 찍은 둘레 풍경 + 원본 하늘
 function outside(world) {
@@ -353,22 +353,23 @@ function outside(world) {
   // kmla-view.webp: 위 줄 = 서 → 북 → 동, 아래 줄 = 동 → 남 → 서. 세로는 원통에 비춘 높이(tan): 아래 끝 VLO, 한 줄의 높이 VH
   const VLO = -0.12, VH = 704 / 1304, EYE = 3.4, N = 32, t = view();
   const p = [], u = [], ix = []; for (let r = 0; r < 2; r++) for (let i = 0; i <= N; i++) { const a = -(r * Math.PI + i / N * Math.PI), x = Math.sin(a) * R, z = Math.cos(a) * R; for (const v of [0.0016, 0.98]) { p.push(x, EYE + (VLO + VH * v) * R, z); u.push(i / N, (r ? 0 : 0.5) + v * 0.5); } if (i) { const k = (r * (N + 1) + i) * 2; ix.push(k - 2, k, k - 1, k - 1, k, k + 1); } }
-  const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); q.setAttribute('uv', new THREE.Float32BufferAttribute(u, 2)); q.setIndex(ix); const m = new THREE.Mesh(q, new THREE.MeshBasicMaterial({ map: t, alphaTest: 0.04, transparent: true, fog: false, side: THREE.DoubleSide })); m.userData.keep = true; m.frustumCulled = false; m.renderOrder = -20; world.add(m);
+  const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); q.setAttribute('uv', new THREE.Float32BufferAttribute(u, 2)); q.setIndex(ix); const m = new THREE.Mesh(q, new THREE.MeshBasicMaterial({ map: t, alphaTest: 0.04, transparent: true, fog: false, side: THREE.DoubleSide, forceSinglePass: true })); m.userData.keep = true; m.frustumCulled = false; m.renderOrder = -20; world.add(m);
   live.sky = K.sky(); world.add(live.sky);
 }
 
 // ---------- 모두 모아 그리기 ----------
-export function build(world, map) {
+// function* = 'yield'마다 쉬었다 갈 수 있음 (대기실에서 조금씩 지음. game.js의 worldSteps 참고)
+export function* build(world, map) {
   if (!live) begin({ map });
-  seeded(77, () => { floors(map); windows(map); stairs(map); roofs(); attic(); yard(map); });
-  for (const s of [0, 1]) { const M = MOD[s]; seeded(90 + s, () => { for (const k of [0, 1, 2]) M.decor(IBS[s][k], k); M.decor(IBS[s].rear, 'rear'); }); }
-  const casters = []; seeded(33, () => trees(world, map, casters)); const out = K.finishOut(world, OUT.map((b) => [{ b }])); casters.push(...out);
+  yield* K.seededG(77, (function* () { yield* floors(map); yield* windows(map); yield* stairs(map); yield* roofs(); yield* attic(); yield* yard(map); })());
+  for (const s of [0, 1]) { const M = MOD[s]; yield* K.seededG(90 + s, (function* () { for (const k of [0, 1, 2]) { yield; yield* M.decor(IBS[s][k], k); } yield; yield* M.decor(IBS[s].rear, 'rear'); })()); }
+  yield; const casters = []; yield* K.seededG(33, trees(world, map, casters)); const out = yield* K.finishOut(world, OUT.map((b) => [{ b }])); casters.push(...out);
   // 실내: 층마다 빛을 막는 벽과 바닥에 닿은 물건을 모아 빛 지도를 구움
   const fl = []; for (const i of [0, 1]) for (const k of [0, 1, 2]) {
     const occ = [], low = [], y = k * F, c = i ? CX : -CX; for (const b of map.boxes) { if (side(b.x) !== i || b.bars || b.y0 > y + 0.05 || b.y0 + b.h < y + 0.3) continue; const q = [b.x - b.sx / 2 - c, b.x + b.sx / 2 - c, b.z - b.sz / 2, b.z + b.sz / 2]; if (b.y0 + b.h > y + 2.2 && !['slab', 'col'].includes(b.kind)) occ.push(q); if (!['slab', 'step', 'landing'].includes(b.kind)) low.push(q); }
     fl.push({ i, k, ibs: k ? [[IBS[i][k], k === 2 ? 3.5 : CEIL]] : [[IBS[i][0], CEIL], [IBS[i].rear, HTOP]], occ, low, lum: MOD[i].LUM?.[k], inside: (x, z) => inside(x + c, z, y + 1) });
   }
-  live.rooms = K.finishIn(world, fl); live.shell = out; outside(world);
+  live.rooms = yield* K.finishIn(world, fl); live.shell = out; yield; outside(world); yield;
   for (const o of world.children) if (o.isMesh && o.material.userData.last) { const m = K.groundMat(o.material.map); m.userData.last = true; o.material.dispose(); o.material = m; m.map = m.uniforms.uMap.value; o.userData.keep = true; o.renderOrder = 1; o.updateMatrix(); }
   K.shadowOnce(casters, world);
   OUT = IBS = null; live.leaf = live.mound = null; SOLID = [];
@@ -379,8 +380,9 @@ export function build(world, map) {
 // 대기실에서 이 맵을 고르면 미리: 풍경 그림을 받고 무늬를 그려 둠 (시작할 때 덜 멈춤) · 다른 맵으로 바꾸면 그래픽 메모리를 비움
 let VIEW = null;
 function view() { if (!VIEW) { VIEW = new THREE.TextureLoader().load(new URL('./kmla-view.webp', import.meta.url).href, undefined, undefined, () => { VIEW = null; }); VIEW.colorSpace = THREE.SRGBColorSpace; VIEW.anisotropy = 4; } return VIEW; }
-export function preload(lite) { view(); if (!live) K.prewarm(lite); }
-export function end() { K.dispose(); live = null; }
+export const pending = () => !!(live && VIEW && !VIEW.image); // 풍경 그림을 아직 받는 중 (다 받은 뒤에 그래픽 카드로 보내려고 game.js가 기다림)
+export function* preload(lite) { view(); if (!live) yield* K.prewarm(lite); }
+export function end() { K.dispose(); live = null; OUT = IBS = null; SOLID = []; } // (짓다 만 것도 비움)
 export const splatPull = true; // 물감 자국을 눈 쪽으로 조금 당김: 상자보다 조금 튀어나온 문짝 · 게시판에도 자국이 보이게
 export function tick(dt, camera) {
   if (!live || !K.dim()) return; const p = camera.position;
@@ -388,7 +390,7 @@ export function tick(dt, camera) {
   K.dim().set(live.dim[0], live.dim[1]);
   // 그리는 차례: 가까운 것부터 (가려진 곳의 색을 계산하지 않아서 폰이 덜 바쁨). 실내면 그 층 → 그 건물 → 나머지, 바깥이면 가까운 건물 겉 → 실내
   const s = side(p.x), k = floorOf(p.y - 0.3), inn = inside(p.x, p.z, p.y), far = inn && p.y > 8.5 ? 0 : -1, key = s * 8 + (inn ? 4 : 0) + k + far * 100; if (key === live.key) return; live.key = key;
-  for (const r of live.rooms) r.mesh.visible = !(r.i === s && r.k === far); // far: 여기서는 절대 안 보이는 같은 건물의 층 (3층에 서면 1층. 1층에서는 계단 구멍으로 3층이 보임)
-  for (const r of live.rooms) r.mesh.renderOrder = r.i === s && inn ? -9 + Math.abs(r.k - k) : r.i === s ? -4 : -3;
+  for (const r of live.rooms) if (!r.paper) r.mesh.visible = !(r.i === s && r.k === far); // far: 여기서는 절대 안 보이는 같은 건물의 층 (3층에 서면 1층. 1층에서는 계단 구멍으로 3층이 보임)
+  for (const r of live.rooms) r.mesh.renderOrder = r.paper ? (r.i === s && inn ? -10 : 0) : r.i === s && inn ? -9 + Math.abs(r.k - k) : r.i === s ? -4 : -3; // paper: 벽보 · 책상 위 종이 (바로 앞을 가려 줌)
   live.shell.forEach((m, i) => { m.renderOrder = (inn ? -6 : -8) + (i === s ? 0 : 1); });
 }
