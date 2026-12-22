@@ -823,14 +823,14 @@ function loop(t) {
   try { step(performance.now()); errs = 0; } catch (e) { console.error(e); if (++errs >= 5) { errs = 0; fail(false); } } // (여기서 멈춰 버리면 결과판이 안 나오므로 지도로)
 }
 // 이 컴퓨터가 버거우면 덜 선명하게, 그래도 안 되면 알림 (host.html이 지도로 바꿈)
-let raised = false, held = 0, upWait = 25;
+let raised = false, held = 0, upWait = 25, fQ = 0; // fQ: 19ms 안에 나온 장 수
 let baseMs = 0, stuck = false; // stuck: 선명도를 낮춰도 빨라지지 않는 화면 (초당 30장짜리 TV 등) → 흐리게만 되니 그대로 둠
 function tune(ms) {
-  if (ms > 250) { fN = fSum = 0; return; }
-  fN++; fSum += ms;
+  if (ms > 250) { fN = fSum = fQ = 0; return; }
+  fN++; fSum += ms; if (ms < 19) fQ++;
   if (fSum < 1000) return;
-  const avg = fSum / fN; fN = fSum = 0;
-  if (avg <= 19.4) { // 초당 52장 넘게 나옴
+  const avg = fSum / fN, own = avg <= 24 && fQ < fN / 2; fN = fSum = fQ = 0; // own: 원래 초당 42~50장으로 보이는 화면(50 · 90 · 100Hz)이라 더 빨라질 수 없음. 60Hz에서 버거운 컴퓨터는 빠른 장이 절반을 넘음
+  if (avg <= 19.4 || own) { // 초당 52장 넘게 나옴
     slowRun = 0;
     if (raised && ++held > 10) { raised = false; upWait = 25; } // 올린 채로 10초를 버팀
     if (avg < 17.6 && quality < 1 && ++okRun > upWait) { okRun = 0; raised = true; held = 0; quality = Math.min(1, quality + 0.17); resize(); }
@@ -842,6 +842,7 @@ function tune(ms) {
   if (quality > 0.5 && !stuck) { slowRun = 0; if (quality === 1) baseMs = avg; quality = Math.max(0.5, quality - 0.17); return resize(); }
   if (avg > 55) { if (slowRun > 2) fail(true); return; }
   if (!stuck && avg > baseMs * 0.88) { stuck = true; quality = 1; resize(); }
+  slowRun = 0; // (늘 조금 느린 화면이 한 번 덜컥했다고 바로 지도로 바뀌지 않게)
 }
 // 더는 3D로 못 함: 멈추고 host.html에 알림 (slow = 느려서, 아니면 오류)
 function fail(slow) { slowRun = 0; if (onFail) onFail(slow); }

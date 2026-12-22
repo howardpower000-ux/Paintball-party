@@ -409,7 +409,7 @@ function* merge(parts, kinds, pick) { let tick = 0;
 // ───────── 보이는 칸만 그리기 ─────────
 // 건물 하나를 통째로 그리면 등 뒤와 옆까지 다 그리게 됨. 그래서 덩어리는 하나로 두되 삼각형을 칸(가로 · 세로 cell m, 높이 tall m)별로 모아 놓고,
 // 매 화면 보이는 칸만 가까운 것부터 한 번의 명령(multi draw)으로 그림. 한 칸 안에서는 작은 면(살림) 먼저, 큰 면(벽 · 바닥) 나중 → 가려진 곳의 색을 계산하지 않게.
-// 모양은 그대로이고 그리는 순서만 바뀜
+// 모양은 그대로이고 그리는 순서만 바뀜 (똑같은 평면에 겹친 면끼리는 원래 순서: ties)
 export function* cells(g, cell, tall) {
   const P = g.attributes.position.array, I = g.index.array, n = I.length / 3, code = new Int32Array(n), ids = new Map(), box = [];
   for (let t = 0; t < n; t++) {
@@ -420,12 +420,44 @@ export function* cells(g, cell, tall) {
     const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], wx = P[c] - P[a], wy = P[c + 1] - P[a + 1], wz = P[c + 2] - P[a + 2];
     code[t] = q * 16 + clamp(Math.floor(Math.log2(Math.hypot(uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx) + 1e-9)) + 9, 0, 15);
   }
+  if (g.attributes.col) yield* ties(g, code, box);
   const at = new Int32Array(box.length * 16 + 1); for (let t = 0; t < n; t++) at[code[t] + 1]++; for (let i = 1; i < at.length; i++) at[i] += at[i - 1];
   g.userData.parts = box.map((b, i) => ({ start: at[i * 16] * 3, count: (at[i * 16 + 16] - at[i * 16]) * 3, box: b })); yield;
   const J = new I.constructor(I.length); for (let t = 0; t < n; t++) { const w = at[code[t]]++ * 3; J[w] = I[t * 3]; J[w + 1] = I[t * 3 + 1]; J[w + 2] = I[t * 3 + 2]; }
   g.index.array.set(J); return g;
 }
 const _v = new THREE.Vector3(), _pv = new THREE.Matrix4(), _fr = new THREE.Frustum();
+// 똑같은 평면에 색이 다른 면이 겹쳐 있으면 나중에 그린 쪽이 보임 → 그런 면끼리는 같은 칸 · 같은 크기로 묶어서 원래 순서를 지킴 (안 그러면 겹친 곳의 색이 바뀌거나 얼룩짐)
+function* ties(g, code, box) {
+  const P = g.attributes.position.array, C = g.attributes.col.array, A = g.attributes.aI.array, I = g.index.array, n = code.length, planes = new Map(), up = new Int32Array(n).fill(-1);
+  const root = (t) => { while (up[t] >= 0) t = up[t]; return t; };
+  const look = (t) => { const i = I[t * 3] * 4; return ((C[i] << 16) | (C[i + 1] << 8) | C[i + 2]) * 256 + A[i]; }; // 색 + 재질
+  for (let t = 0; t < n; t++) {
+    if (!(t & 2047)) yield;
+    const a = I[t * 3] * 3, b = I[t * 3 + 1] * 3, c = I[t * 3 + 2] * 3, ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], wx = P[c] - P[a], wy = P[c + 1] - P[a + 1], wz = P[c + 2] - P[a + 2];
+    let x = uy * wz - uz * wy, y = uz * wx - ux * wz, z = ux * wy - uy * wx; const l = Math.hypot(x, y, z); if (l < 1e-7) continue; x /= l; y /= l; z /= l;
+    const k = ((Math.round(x * 400) + 400) * 801 + Math.round(y * 400) + 400) * 801 + Math.round(z * 400) + 400, d = Math.round((x * P[a] + y * P[a + 1] + z * P[a + 2]) * 2000) + 1e6, key = k * 2e6 + d;
+    const q = planes.get(key); if (q) q.push(t); else planes.set(key, [t]);
+  }
+  let work = 0;
+  for (const L of planes.values()) {
+    if (L.length < 2 || L.every((t) => look(t) === look(L[0]))) continue;
+    const t0 = L[0] * 3, n0 = [0, 1, 2].map((q) => P[I[t0 + 1] * 3 + q] - P[I[t0] * 3 + q]), n1 = [0, 1, 2].map((q) => P[I[t0 + 2] * 3 + q] - P[I[t0] * 3 + q]), nx = Math.abs(n0[1] * n1[2] - n0[2] * n1[1]), ny = Math.abs(n0[2] * n1[0] - n0[0] * n1[2]), nz = Math.abs(n0[0] * n1[1] - n0[1] * n1[0]);
+    const u = nx >= ny && nx >= nz ? 1 : 0, v = nz >= nx && nz >= ny ? 1 : 2; // 가장 크게 보이는 쪽에서 본 평면 좌표
+    const T = L.map((t) => { const p = [0, 1, 2].map((j) => I[t * 3 + j] * 3), q = p.flatMap((i) => [P[i + u], P[i + v]]); return { t, q, x0: Math.min(q[0], q[2], q[4]), x1: Math.max(q[0], q[2], q[4]), y0: Math.min(q[1], q[3], q[5]), y1: Math.max(q[1], q[3], q[5]), c: look(t) }; }).sort((a, b) => a.x0 - b.x0);
+    for (let i = 0; i < T.length; i++) for (let j = i + 1, a = T[i]; j < T.length && T[j].x0 < a.x1 - 5e-4; j++) {
+      if (!(++work & 4095)) yield;
+      const b = T[j]; if (a.c === b.c || b.y0 > a.y1 - 5e-4 || a.y0 > b.y1 - 5e-4) continue; // (색 · 재질이 같으면 어느 쪽이 보여도 같음)
+      if (apart(a.q, b.q) || apart(b.q, a.q)) continue;
+      const r = root(a.t), s = root(b.t); if (r !== s) up[Math.max(r, s)] = Math.min(r, s);
+    }
+  }
+  yield;
+  const top = new Map(); for (let t = 0; t < n; t++) { const r = root(t); if (r !== t) top.set(r, Math.max(top.get(r) ?? code[r] % 16, code[t] % 16)); }
+  for (let t = 0; t < n; t++) { const r = root(t), k = top.get(r); if (k === undefined) continue; const q = Math.floor(code[r] / 16); if (t !== r) for (let j = 0; j < 3; j++) { const i = I[t * 3 + j] * 3; box[q].expandByPoint(_v.set(P[i], P[i + 1], P[i + 2])); } code[t] = q * 16 + k; }
+}
+// 평면 위의 두 삼각형이 a의 한 변을 사이에 두고 떨어져 있는지 (0.5mm보다 얇게 겹친 것은 떨어진 것으로 봄)
+function apart(a, b) { for (let i = 0; i < 6; i += 2) { const j = (i + 2) % 6, o = (i + 4) % 6, ex = a[j] - a[i], ey = a[j + 1] - a[i + 1], l = Math.hypot(ex, ey) || 1, f = (x, y) => (ex * (y - a[i + 1]) - ey * (x - a[i])) / l, s = Math.sign(f(a[o], a[o + 1])); if (Math.max(s * f(b[0], b[1]), s * f(b[2], b[3]), s * f(b[4], b[5])) < 5e-4) return true; } return false; }
 // geometry.userData.parts가 있는 메시를 보이는 칸만 그리게 바꿈 (three.js의 BatchedMesh가 쓰는 길을 빌림. 재질은 이런 메시끼리만 같이 쓸 것)
 export function culled(m) {
   const L = m.geometry.userData.parts, all = m.geometry.index.count, by = m.geometry.index.array.BYTES_PER_ELEMENT, st = new Int32Array(L.length), ct = new Int32Array(L.length), see = [];

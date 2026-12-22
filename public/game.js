@@ -3473,6 +3473,7 @@ export async function start(a) {
   // 다른 사람들의 캐릭터를 지금 만들어 둠 (예전엔 첫 소식이 올 때 만들어서 경기 첫 화면이 멈칫했음). 첫 소식이 오기 전까지는 안 보임(hp 0)
   if (snap.phase === 'game') for (const p of snap.players) if (p.id !== my.id && !others.has(p.id)) { const o = makeAvatar(p); o.hp = 0; o.group.visible = false; if (teamMode && o.team === myTeam) markAlly(o); others.set(p.id, o); }
   warmUp();
+  prepared = ready = true; // (준비가 끝나기 전에 시작했거나 경기 중에 새로고침한 폰도 다음 대기실에서는 맵을 미리 짓게)
   // 선명도 자동 조절: 새 판은 처음부터 다시 잼 (시작하고 2.5초는 건너뜀. 선명도 값 자체는 지난 판에서 찾은 것을 이어 씀)
   qt.n = qt.sum = qt.slow = qt.ok = 0; qt.probe = null; qt.from = null; qt.skip = performance.now() + 2500;
   lastT = performance.now();

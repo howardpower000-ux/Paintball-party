@@ -213,6 +213,7 @@ const stand = (b, x, z, r, h) => b.at(x, 0, z, r, (b) => { const k = '#1c1e21'; 
 const mags = (b, w, d, y, n) => { if (K.LITE) n = Math.min(n, 2); for (let i = 0; i < n; i++) { const x = lerp(-w / 2 + 0.16, w / 2 - 0.16, n > 1 ? (i >> 1) / Math.max(1, (n - 1) >> 1) : 0.5), z = i % 2 ? d * 0.22 : -d * 0.22; b.at(x + rr(-0.03, 0.03), y, z, rr(-0.25, 0.25), (b) => bx(b, 'cm', -0.1, 0.1, 0, rr(0.012, 0.03), -0.13, 0.13, ['#3f6fae', '#e8e6de', '#6aa9b8', '#d9d2ae', '#5c4f9a', '#7fae6a', '#eceff1'][rnd() * 7 | 0], 'flrt')); } };
 
 let turn = 0; // 같은 가구가 여러 번 나올 때 번갈아 조금씩 다르게
+export const reset = () => { turn = 0; }; // 짓기 시작할 때 (짓다 만 것이 있어도 늘 같은 색)
 export function prop(ib, o) {
   const { w, d, h, look, lx, z, room } = o, a = w / 2, c = d / 2; turn++;
   switch (o.kind) {

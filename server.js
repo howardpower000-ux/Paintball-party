@@ -628,7 +628,7 @@ function onPlayerMessage(ws, m) {
     if (p) p.nq = [n(m.p, 9999), n(m.j, 9999), n(m.f, 240), Date.now()];
     return;
   }
-  if (m.t === 'prep') return prepNav(m.map); // 혼자 하기에서 고른 맵: 길 찾기 표를 미리 만들어 둠
+  if (m.t === 'prep') { if (typeof m.map === 'string') prepNav(m.map); return; } // 혼자 하기에서 고른 맵: 길 찾기 표를 미리 만들어 둠
   if (m.t === 'solo' || m.t === 'soloAgain' || m.t === 'soloLobby') return onSolo(ws.player, m);
   if (m.t === 'use') return useItem(ws.player, m.k);
   if (m.t === 'swap') return swapGun(ws.player, m.id);
@@ -3388,6 +3388,7 @@ function sendFile(req, res, file) {
     const plain = () => fs.readFile(file, (err, buf) => { if (err) return no(); res.writeHead(200, head); res.end(buf); });
     if (!ZIP.test(type) || !/\bgzip\b/.test(req.headers['accept-encoding'] || '')) return plain();
     let z = zipped.get(file);
+    if (!z && zipped.size >= 100) zipped.clear(); // (대소문자를 안 가리는 컴퓨터에서 이름을 이리저리 바꿔 불러도 끝없이 쌓이지 않게)
     if (!z || z.tag !== tag) zipped.set(file, z = { tag, gz: new Promise((ok, bad) => fs.readFile(file, (err, buf) => (err ? bad(err) : require('zlib').gzip(buf, (er, gz) => (er ? bad(er) : ok(gz)))))) });
     z.gz.then((gz) => { res.writeHead(200, Object.assign({ 'Content-Encoding': 'gzip' }, head)); res.end(gz); }, () => { zipped.delete(file); plain(); });
   });

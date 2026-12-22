@@ -737,6 +737,8 @@
   }
 
   var zoneNow = null, aliveNow = 0, supNow = [], layers = [], layerKey = '', paintN = -1, paintOf = null; // 작은 지도의 안 바뀌는 그림 (drawMap)
+  function redrawMap() { layerKey = ''; }
+  cv.addEventListener('contextrestored', redrawMap); // 그래픽 카드가 껐다 켜져 그림이 지워졌으면 다시 그림
   function setGame(on) {
     if (on === mapOn) return;
     mapOn = on;
@@ -895,7 +897,8 @@
     var key = [snap.map, cv.width, cv.height, pad, moving ? (brNow[0] ? 1 : 0) + ':' + blink : ''].join();
     if (key !== layerKey) { layerKey = key; paintN = -1; drawOn(0, drawGround); drawOn(2, drawTop); }
     function drawOn(i, f, more) { // i번 판에 그림 (more: 지우지 않고 덧그림)
-      var L = layers[i] || (layers[i] = document.createElement('canvas')), was = g;
+      var L = layers[i], was = g;
+      if (!L) { L = layers[i] = document.createElement('canvas'); L.addEventListener('contextrestored', redrawMap); }
       if (!more) { L.width = cv.width; L.height = cv.height; }
       g = L.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
       try { f(); } finally { g = was; }
@@ -1136,7 +1139,7 @@
   // 받은 소식을 화면에 적용
   function handle(m) {
     if (m.t === 'state') {
-      if (m.phase === 'game' && lastPhase === 'result') { paint = []; $('feed').textContent = ''; }
+      if (m.phase === 'game' && lastPhase === 'result') { paint = []; layerKey = ''; $('feed').textContent = ''; }
       if (m.phase === 'game' && lastPhase !== 'game') SFX.play('start');
       var ended = m.phase === 'result' && lastPhase === 'game' && castOn;
       if (ended) reeling = true; // (결과판이 먼저 뜨지 않게)
@@ -1200,6 +1203,7 @@
     var now = performance.now();
     if (m.t === 'state') {
       var was = livePhase; livePhase = m.phase;
+      if (m.phase === 'lobby' && was !== 'lobby') loadInfo(); // (경기 중에는 주소를 안 물어봤으니 바로 한 번)
       if (m.phase === 'lobby' || (m.phase === 'game' && was !== 'game')) { // 대기실로 · 새 판 시작: 밀린 것은 버리고 바로
         lateQ = []; reeling = false; castOn = false; $('castbtns').classList.remove('ended');
         if (CAST && CAST.mod) CAST.mod.stop();

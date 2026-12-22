@@ -523,7 +523,7 @@
     $('solo-open').hidden = !alone;
     $('solo-busy').hidden = alone;
     $('solo-box').hidden = !(alone && soloOpen);
-    if (!alone || !soloOpen) return;
+    if (!alone || !soloOpen) { premap(); return; } // (칸이 닫혔으면 다시 큰 화면에서 고른 맵을)
     var maps = (snap.maps || []).filter(function (m) { return m[soloCfg.mode]; });
     if (!maps.some(function (m) { return m.id === soloCfg.map; })) soloCfg.map = maps.length ? maps[0].id : null;
     opts($('so-mode'), [['ffa', '개인전'], ['team', '팀전'], ['ctf', '깃발 뺏기'], ['br', '배틀로얄'], ['train', '훈련장']], soloCfg.mode, function (v) { soloCfg.mode = v; if (v !== 'br') soloCfg.n = Math.min(5, soloCfg.n); });

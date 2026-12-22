@@ -509,6 +509,7 @@ function floorTex(k) {
 }
 
 // ---------- 큰 장식 ----------
+export function end() { IN = OUT = BRICK = SIGN = GLASS = anim = null; } // 다른 맵으로 바꿀 때 (짓다 만 것도 비움)
 export function* build(world, map) {
   yield; if (!anim) begin({ map });
   const dyn = anim;

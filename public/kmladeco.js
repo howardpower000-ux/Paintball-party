@@ -48,7 +48,7 @@ const LX = (x) => x - (x > 0 ? CX : -CX); // 월드 x → 건물 안 x
 
 // ---------- 시작 ----------
 export function begin(opt = {}) {
-  K.dispose(); LITE = !!opt.lite; MAP = opt.map; K.begin(LITE); live = { dim: [1, 1] };
+  K.dispose(); Chung.reset(); LITE = !!opt.lite; MAP = opt.map; K.begin(LITE); live = { dim: [1, 1] };
   OUT = [new Builder(), new Builder()]; IBS = [0, 1].map((i) => { const q = [K.newIB(i, 0, CEIL), K.newIB(i, 1, CEIL), K.newIB(i, 2, 3.5)]; q.rear = K.newIB(i, 0, HTOP); return q; });
   const no = new Set(['rail', 'srail', 'transom', 'canopy', 'trunk', 'brail', 'proof', 'wroof', 'hroof', 'col']);
   SOLID = MAP.boxes.filter((b) => !b.bars && !no.has(b.kind)).map((b) => ({ b, x0: b.x - b.sx / 2, x1: b.x + b.sx / 2, y0: b.y0, y1: b.y0 + b.h, z0: b.z - b.sz / 2, z1: b.z + b.sz / 2 }));
@@ -382,7 +382,7 @@ let VIEW = null;
 function view() { if (!VIEW) { VIEW = new THREE.TextureLoader().load(new URL('./kmla-view.webp', import.meta.url).href, undefined, undefined, () => { VIEW = null; }); VIEW.colorSpace = THREE.SRGBColorSpace; VIEW.anisotropy = 4; } return VIEW; }
 export const pending = () => !!(live && VIEW && !VIEW.image); // 풍경 그림을 아직 받는 중 (다 받은 뒤에 그래픽 카드로 보내려고 game.js가 기다림)
 export function* preload(lite) { view(); if (!live) yield* K.prewarm(lite); }
-export function end() { K.dispose(); live = null; }
+export function end() { K.dispose(); live = null; OUT = IBS = null; SOLID = []; } // (짓다 만 것도 비움)
 export const splatPull = true; // 물감 자국을 눈 쪽으로 조금 당김: 상자보다 조금 튀어나온 문짝 · 게시판에도 자국이 보이게
 export function tick(dt, camera) {
   if (!live || !K.dim()) return; const p = camera.position;
