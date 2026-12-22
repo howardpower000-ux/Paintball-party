@@ -65,7 +65,7 @@ const along = (dir, a, c) => (DIR[dir][1] > 0 ? [a, c] : [-c, -a]);
 function stone(b, u0, u1, y0, y1, col = ST, s = 2, z = 0) { b.quad('stone', [u0, y0, z], [u1, y0, z], [u1, y1, z], [u0, y1, z], col, [[u0 / s, y0 / s], [u1 / s, y0 / s], [u1 / s, y1 / s], [u0 / s, y1 / s]]); }
 // 실내 벽 한 조각. st = { mat, col, base:[높이, 색], dado:[높이, 재질, 색, 윗단색], band:[[아래, 위, 재질, 색]...], strips:[간격, 너비, 아래, 위, 재질, 색] }
 export function wallSt(b, st, u0, u1, ya, yb, y = 0) {
-  const q = (k, lo, hi, col, o = 0, a = u0, c = u1) => { lo = Math.max(lo + y, ya); hi = Math.min(hi + y, yb); if (hi - lo < 0.002 || c - a < 0.002) return; const s = b.uvs(k); b.quad(k, [a, lo, o], [c, lo, o], [c, hi, o], [a, hi, o], col, [[a / s, lo / s], [c / s, lo / s], [c / s, hi / s], [a / s, hi / s]]); };
+  const q = (k, lo, hi, col, o = 0, a = u0 - o, c = u1 + o) => { /* 튀어나온 띠는 모서리에서 틈이 안 보이게 그만큼 길게 */ lo = Math.max(lo + y, ya); hi = Math.min(hi + y, yb); if (hi - lo < 0.002 || c - a < 0.002) return; const s = b.uvs(k); b.quad(k, [a, lo, o], [c, lo, o], [c, hi, o], [a, hi, o], col, [[a / s, lo / s], [c / s, lo / s], [c / s, hi / s], [a / s, hi / s]]); };
   const d = st.dado ? st.dado[0] : 0; q(st.mat || 'pl', d, 99, st.col || '#f3f2ee');
   if (st.dado) { q(st.dado[1], 0, d, st.dado[2], 0.012); if (st.dado[3]) q(st.dado[1], d - 0.05, d, st.dado[3], 0.03); }
   for (const [lo, hi, k, col] of st.band || []) q(k, lo, hi, col, 0.014);
@@ -100,7 +100,7 @@ function shape(b) {
   const { x, z, sx, sz, h, y0 } = b, k = floorOf(y0), i = side(x), M = MOD[i], x0 = x - sx / 2, x1 = x + sx / 2, z0 = z - sz / 2, z1 = z + sz / 2, isIn = inside(x, z, y0 + 0.4), B = O(x);
   if (y0 > 7.1 && ['wall', 'pier', 'sill', 'transom', 'roof'].includes(b.kind)) return; // 3층 벽은 지붕과 함께 attic에서
   switch (b.kind) {
-    case 'proof': case 'hroof': case 'wroof': case 'roof': case 'srail': case 'transom': case 'under': case 'step': case 'ostep': case 'canopy': case 'trunk': case 'hedge': case 'boxwood': return; // build에서
+    case 'proof': case 'hroof': case 'wroof': case 'roof': case 'srail': case 'transom': case 'under': case 'step': case 'ostep': case 'canopy': case 'trunk': case 'hedge': case 'boxwood': case 'cabin': return; // build에서 (cabin = 승용차 지붕 칸: car가 함께 그림)
     case 'wall': skin(b); return;
     case 'pier': { // 기둥: 벽보다 조금 나온 밝은 돌 (원본의 창 사이 기둥)
       skin(b, { out: CO }); const c = [[x1 + 0.1, z, 'e', z0, z1, x1], [x0 - 0.1, z, 'w', z0, z1, x0], [x, z1 + 0.1, 's', x0, x1, z1], [x, z0 - 0.1, 'n', x0, x1, z0]];
@@ -134,7 +134,7 @@ function shape(b) {
       B.at(x, 0, z, 0, (q) => { q.box('stone', -1.38, 1.38, -0.5, 0.6, -1.38, 1.38, '#8f8c84', 1.5); q.box('brick', -1.3, 1.3, 0.6, h - 0.5, -1.3, 1.3, '#4a4d52', 1.6); q.box('brick', -1.15, 1.15, h - 0.5, h + 0.5, -1.15, 1.15, '#3f4247', 1.6); q.at(0, h + 0.4, 0, 0, (g) => giwa(g, { L: 1.95, W: 1.95, G: 0.15, H: 1.5, f: 1, y: 0, lift: 0.25, rl: 0, over: 0.8, col: K.CHAR, ridge: '#c9ccd0', rw: 0.16 })); }); return;
     case 'car': { // 차. 키가 2m 넘으면 학교 버스 (원본 버스를 줄인 것)
       const L = Math.max(sx, sz), W = Math.min(sx, sz), r = longX(b) ? 0 : Math.PI / 2, col = ['#f0f1f2', '#2b3f5c', '#b52f2c', '#8f959b', '#8f959b', '#24282d', '#eceded', '#3f5f86'][b.c || 0];
-      scaled(B, x, 0, z, r, h > 2 ? [L / 10.84, h / 3.1, W / 2.56] : [L / 4.4, h / 1.5, W / 1.86], (q) => car(q, 0, 0, 0, col, h > 2)); return;
+      scaled(B, x, 0, z, r, h > 2 ? [L / 10.84, h / 3.1, W / 2.56] : [L / 4.4, h / 0.95, W / 1.86], (q) => car(q, 0, 0, 0, col, h > 2)); return;
     }
     case 'statue': { // 동상: 이순신(칼) · 정약용(갓과 책)
       const armor = b.look === 'yi', c = '#4d5a4c', s = 0.63; scaled(B, x, 0, z, 0, [sx / 3, h / 2.7, sz / 3], (q) => { q.box('stone', -1.5, 1.5, -0.3, 0.5, -1.5, 1.5, '#a9a69c', 2); q.box('stone', -1.35, 1.35, 0.5, 2.7, -1.35, 1.35, '#bcb9b0', 2); });
@@ -254,7 +254,7 @@ function stairs(map) {
     }
     const full = d.y < 0.1 && n < 8; onIB(x, 0, k, (ib) => { ib.stairs(...R, d.y, d.y + n * RISE, sg, n, { mat: S.mat, col: S.col, nose: S.nose, riser: S.riser, side: S.side, under: !full && d.y > 2 }); rails((p, q) => S.rail(ib, p, q)); });
   }
-  for (const b of map.boxes) if (b.kind === 'under') { /* 되돌아 오르는 단 밑: 앞면만 보임 */ const S = MOD[side(b.x)].STAIR; onIB(b.x, 0, 0, (ib) => { const x0 = b.x - b.sx / 2, x1 = b.x + b.sx / 2, z0 = b.z - b.sz / 2, z1 = b.z + b.sz / 2; onFace(ib, 's', z1, (q) => wallSt(q, S.wall, x0, x1, 0, F)); void z0; }); }
+  for (const b of map.boxes) if (b.kind === 'under') { /* 되돌아 오르는 단 밑: 앞면과 가운데 단 쪽 옆면 */ const S = MOD[side(b.x)].STAIR; onIB(b.x, 0, 0, (ib) => { const x0 = b.x - b.sx / 2, x1 = b.x + b.sx / 2, z0 = b.z - b.sz / 2, z1 = b.z + b.sz / 2; onFace(ib, 's', z1, (q) => wallSt(q, S.wall, x0, x1, 0, F)); const e = b.x < (b.x > 0 ? CX : -CX) ? 1 : -1; onFace(ib, e < 0 ? 'w' : 'e', e < 0 ? x0 : x1, (q) => { const [m, n] = along(e < 0 ? 'w' : 'e', z0, z1); wallSt(q, S.wall, m, n, 0, b.h); }); }); }
 }
 
 // ---------- 기와지붕 (원본 giwa에 게임 치수를 넣음) ----------
