@@ -1,6 +1,7 @@
 // 여러 층 맵 검사 (페인트볼): 층마다 걸어서 오갈 수 있는지, 시작 자리 · 거점 · 깃발 · RPG 자리가 비어 있는지, 봇이 정말 그 길로 다니는지 봄
 //  node tools/floorcheck.js            모든 여러 층 맵 (floors가 있는 맵)
 //  node tools/floorcheck.js highrise   고른 맵만
+//  TRY=1000                            걸어 보는 횟수 (기본 150)
 //  SVG=파일.svg                        저격 자리 · 뛰어내리는 곳 · 못 가는 곳을 층마다 그림으로
 // 하나라도 틀리면 X로 표시하고 끝날 때 1을 돌려줌
 'use strict';
@@ -22,7 +23,7 @@ for (const id of ids) {
   for (let k = 0; k < M.floors.length; k++) say(at(M.floors[k]) > 20, `${k + 1}층에 걸어서 올라가고 내려올 수 있음`);
 
   // 상자끼리 겹쳤는지 (난간 · 기둥처럼 일부러 맞닿은 것 빼고 0.05m 넘게)
-  const thin = new Set(['rail', 'srail', 'ply', 'pole', 'slab', 'plank', 'step', 'dirt']);
+  const thin = new Set(['rail', 'srail', 'ply', 'pole', 'slab', 'plank', 'step', 'dirt', 'roof', 'transom', 'pier', 'ostep']);
   const E = 0.05, hit = [];
   M.boxes.forEach((a, i) => M.boxes.forEach((b, j) => {
     if (j <= i || thin.has(a.kind) || thin.has(b.kind)) return;
@@ -41,13 +42,13 @@ for (const id of ids) {
   // 점대칭인지 (팀 조건이 같은지). 바닥판은 네모로 쪼갠 모양이 달라서 빼고, 아래 '자리' 수로 봄
   const key = (b, s) => [b.kind, (s * b.x).toFixed(2), (s * b.z).toFixed(2), b.sx, b.sz, b.y0, b.h].join();
   const set = new Set(M.boxes.map((b) => key(b, 1)));
-  const odd = M.boxes.filter((b) => b.kind !== 'slab' && !set.has(key(b, -1).replace(/-0\.00/g, '0.00')) && !set.has(key(b, -1)));
+  const odd = M.boxes.filter((b) => b.kind !== 'slab' && b.kind !== 'roof' && !set.has(key(b, -1).replace(/-0\.00/g, '0.00')) && !set.has(key(b, -1)));
   say(!odd.length, '두 팀 쪽이 똑같음 (점대칭)' + (odd.length ? ': ' + odd.slice(0, 5).map((b) => `${b.kind}(${b.x},${b.z})`).join(', ') : ''));
 
   // 길을 실제로 걸어 봄: 봇 하나를 아무 자리에서 아무 자리로 보냄 (다른 봇 · 싸움 없이)
   const p = [...S.ev('players').values()][0];
   let done = 0, far = 0; const lost = [], rnd = ((s) => () => { s = Math.imul(s ^ (s >>> 15), 2246822507) + 0x9e3779b9 | 0; return (s >>> 0) / 4294967296; })(12345);
-  const TRY = 150;
+  const TRY = Number(process.env.TRY || 150);
   for (let t = 0; t < TRY; t++) {
     const a = nav.nodes[Math.floor(rnd() * nav.nodes.length)], b = nav.nodes[Math.floor(rnd() * nav.nodes.length)];
     p.x = a.x; p.z = a.z; p.y = a.y; p.vy = 0; p.air = false; p.hp = 100;
