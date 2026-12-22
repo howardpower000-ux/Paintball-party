@@ -526,7 +526,7 @@
     $('so-goal-note').textContent = gk === 'ctfTarget' ? '깃발 ' + gv + '번 먼저' : gk === 'killTarget' ? gv + '점 먼저' : '먼저 내면 승리';
     opts($('so-weapon'), [['normal', '일반'], ['sniper', '저격'], ['mg', '머신건'], ['rpg', 'RPG']], soloCfg.weapon, function (v) { soloCfg.weapon = v; });
     opts($('so-lite'), [[false, '예쁘게'], [true, '가볍게 · 버벅일 때']], soloCfg.lite, function (v) { soloCfg.lite = v; }); // 가벼운 그래픽
-    var lvls = snap.botLevels ? Object.keys(snap.botLevels).map(function (k) { return [k, snap.botLevels[k]]; }) : [['normal', '보통'], ['hard', '어려움'], ['hell', '지옥']]; // 서버가 알려 주는 난이도 목록 (지옥 위: 불지옥 · 심연 · 신 · 초월 · 종말)
+    var lvls = snap.botLevels ? Object.keys(snap.botLevels).map(function (k) { return [k, snap.botLevels[k]]; }) : [['normal', '보통'], ['hard', '어려움'], ['hell', '지옥']]; // 서버가 알려 주는 난이도 목록 (지옥 위: 불지옥 · 심연 · 신 · 초월 · 종말 · 불가능)
     if (!lvls.some(function (x) { return x[0] === soloCfg.level; })) soloCfg.level = 'normal';
     opts($('so-level'), lvls, soloCfg.level, function (v) { soloCfg.level = v; });
     $('so-n').textContent = soloCfg.n;
