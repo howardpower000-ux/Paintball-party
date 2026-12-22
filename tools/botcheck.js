@@ -3,7 +3,7 @@
 //
 //  node tools/botcheck.js                     기본 묶음 (개인전 · 팀전 · 거점 없는 팀전 · 깃발 뺏기)
 //  node tools/botcheck.js ffa:blossom team    고른 것만 (모드 또는 모드:맵. 모드 = ffa team dm ctf br, dm은 거점 끈 팀전)
-//  LVL=normal|hard|hell|inferno|abyss|god  BOTS=6  WEAPON=normal|sniper|mg|rpg  SECS=180(한 판 길이)  GAMES=6(조합마다 판 수)
+//  LVL=normal|hard|hell|inferno|abyss|god|beyond|doom  BOTS=6  WEAPON=normal|sniper|mg|rpg  SECS=180(한 판 길이)  GAMES=6(조합마다 판 수)
 //  CAMP=1        한구석에 가만히 서 있는 사람을 봇이 몇 초 만에 찾아내는지도 잼
 //  LVLS=hard,hell 앞쪽 팀(블루) · 뒤쪽 팀(레드) 난이도를 다르게 (개인전은 번갈아)
 //  SERVER=예전/server.js   다른 판의 봇을 잼 (앞뒤 비교)

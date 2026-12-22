@@ -795,6 +795,13 @@ const BOT_LEVELS = {
   inferno: { label: '불지옥', react: 200, sigma: 0.015, distK: 0.0004, lead: 1.0, head: 0.55, gap: 205, strafe: 1.0, fov: 155, hear: 40, retreat: 40, turn: 13, scope: 600, keep: 9, wise: 1, bush: 0.42, aim: 1, juke: 1, focus: 1, hold: 0.8, mem: 6500 },
   abyss: { label: '심연', react: 185, sigma: 0.0135, distK: 0.00036, lead: 1.0, head: 0.6, gap: 195, strafe: 1.0, fov: 160, hear: 44, retreat: 45, turn: 14, scope: 560, keep: 9, wise: 1, bush: 0.45, aim: 1, juke: 1, focus: 1, hold: 0.7, mem: 8000, cover: 1 },
   god: { label: '신', react: 170, sigma: 0.012, distK: 0.00032, lead: 1.0, head: 0.65, gap: 185, strafe: 1.0, fov: 165, hear: 48, retreat: 50, turn: 15, scope: 520, keep: 9, wise: 1, bush: 0.48, aim: 2, juke: 1, focus: 1, hold: 0.6, mem: 10000, cover: 1, heal: 1, flank: 0.6, call: 1 },
+  // 신 위 두 단계: 여기서부터는 사람보다 빠르고 정확함. 그래도 벽 너머를 보거나 백발백중은 아님
+  //   step   발소리: 이 거리(m) 안에서 뛰어다니는 상대는 벽 너머라도 소리로 앎 (가만히 있으면 안 들림, 부시 안에서도 마찬가지)
+  //   read   탄환 읽기: 싸우던 상대가 쏘는 순간 이 확률로 피하는 방향을 바꿈
+  //   gang   같이 노리기: 팀원이 싸우고 있는 상대를 먼저 노림
+  //   steady 움직이면서 쏠 때 흔들리는 정도 (1이면 다른 단계와 같음) · see 보는 계산 간격 (ms, 기본 150)
+  beyond: { label: '초월', react: 135, sigma: 0.009, distK: 0.00024, lead: 1.0, head: 0.75, gap: 168, strafe: 1.0, fov: 180, hear: 52, retreat: 50, turn: 18, scope: 430, keep: 9, wise: 1, bush: 0.48, aim: 2, juke: 1, focus: 1, hold: 0.55, mem: 11000, cover: 1, heal: 1, flank: 0.6, call: 1, step: 11, read: 0.35, gang: 1, steady: 0.6, see: 100 },
+  doom: { label: '종말', react: 100, sigma: 0.006, distK: 0.00015, lead: 1.0, head: 0.9, gap: 155, strafe: 1.0, fov: 200, hear: 60, retreat: 50, turn: 22, scope: 340, keep: 9, wise: 1, bush: 0.48, aim: 2, juke: 1, focus: 1, hold: 0.5, mem: 12000, cover: 1, heal: 1, flank: 0.6, call: 1, step: 17, read: 0.6, gang: 1, steady: 0.25, see: 66 },
 };
 const BOT_NAMES = ['번개', '도토리', '망고', '콩떡', '호떡', '감자', '치즈', '모찌', '쿠키', '두부', '라떼', '젤리', '만두', '누룽지'];
 const BOT_SPEED = 7.0;        // 사람과 같은 이동 속도 (m/s)
@@ -1215,7 +1222,7 @@ function botAimDir(p, t, L, speed, head, kind) {
   }
   const dx = ax - o[0], dy = ty - o[1], dz = az - o[2], len = Math.hypot(dx, dy, dz);
   const tSpeed = Math.hypot(t.vx || 0, t.vz || 0);
-  const sigma = L.sigma + L.distK * len + 0.006 * tSpeed * (1 - L.lead * 0.6) + (p.b.moving ? 0.008 : 0);
+  const sigma = L.sigma + L.distK * len + 0.006 * tSpeed * (1 - L.lead * 0.6) + (p.b.moving ? 0.008 * (L.steady === undefined ? 1 : L.steady) : 0);
   const yaw = Math.atan2(dx, dz) + gauss() * sigma, pitch = Math.asin(dy / len) + gauss() * sigma * 0.7;
   const d = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
   return { o, d, dist: len };
@@ -1300,7 +1307,7 @@ function findCover(p, fx, fz) {
   }
   return best;
 }
-// 엄폐 (심연·신): 체력이 적거나 장전 중이면 엄폐물 뒤로. 숨어 있는 동안은 그 자리를 지킴. 숨을 일이 없으면 null
+// 엄폐 (심연부터): 체력이 적거나 장전 중이면 엄폐물 뒤로. 숨어 있는 동안은 그 자리를 지킴. 숨을 일이 없으면 null
 function coverGoal(p, L, now, foe) {
   const b = p.b;
   const fd = foe ? Math.hypot(foe.x - p.x, foe.z - p.z) : Infinity;
@@ -1460,7 +1467,7 @@ function holdFire(p, foe, fd, L, now) {
 function botGoal(p, L, now, foe) {
   const b = p.b;
   if (isBr()) return brGoal(p, L, now, foe);
-  // 1) 체력이 적으면 후퇴 (어려움부터). 심연·신은 먼 곳으로 달아나는 대신 가까운 엄폐물 뒤로 숨음
+  // 1) 체력이 적으면 후퇴 (어려움부터). 심연부터는 먼 곳으로 달아나는 대신 가까운 엄폐물 뒤로 숨음
   if (L.cover) { const g = coverGoal(p, L, now, foe); if (g) return g; }
   if (L.retreat && p.hp <= L.retreat && foe && Math.hypot(foe.x - p.x, foe.z - p.z) < 25 && !(L.cover && (now < (b.coverCd || 0) || Math.hypot(foe.x - p.x, foe.z - p.z) < 7))) {
     const list = teamish() ? MAP.spawns[p.team] : MAP.spawns.all;
@@ -1608,6 +1615,16 @@ function pathDir(p, b) {
   }
   return null;
 }
+// 발소리 (초월·종말): 가까이서 뛰어다니는 상대가 있는 쪽을 앎. 총소리처럼 그쪽으로 고개를 돌리고 살피러 감
+function footsteps(p, L, now) {
+  let best = null, bd = L.step;
+  for (const t of players.values()) {
+    if (t.hp <= 0 || !t.connected || t.benched || t.out || dummy(t) || !isEnemy(p, t) || Math.hypot(t.vx || 0, t.vz || 0) < 2) continue;
+    const d = Math.hypot(t.x - p.x, t.z - p.z);
+    if (d < bd) { bd = d; best = t; }
+  }
+  if (best) p.b.heard = { x: best.x, z: best.z, t: now };
+}
 function botThink(p, now, dt) {
   const L = BOT_LEVELS[p.lvl || botLevel];
   if (!p.b) p.b = newBrain(p, now);
@@ -1616,7 +1633,8 @@ function botThink(p, now, dt) {
   // 볼 수 있는 적 중 가장 가까운 상대 (보는 계산은 0.15초마다, 그 사이엔 같은 상대를 따라감)
   let foe = null, fd = Infinity, fw = Infinity;
   if (now >= (b.seeAt || 0)) {
-    b.seeAt = now + 150;
+    b.seeAt = now + (L.see || 150);
+    if (L.step) footsteps(p, L, now);
     // 배틀로얄 처음 40초: 권총뿐이면 가까운 상대만 신경 쓰고 무기부터 찾음 (시작하자마자 다 같이 죽지 않게)
     const sightR = isBr() && p.gun === 'pistol' && now - brStartAt < 40000 ? 22 : BOT_SIGHT;
     for (const t of players.values()) {
@@ -1628,11 +1646,12 @@ function botThink(p, now, dt) {
       if (L.focus) { // 가까운 순서가 기본이지만, 나를 쏘는 상대·깃발 든 상대·싸우던 상대를 먼저
         if (b.hurtBy === t.id && now - b.hurtAt < 2500) w *= 0.6;
         if (carrying(t)) w *= 0.5;
+        if (L.gang && teamish() && [...players.values()].some((q) => q !== p && q.ai && q.b && q.team === p.team && q.hp > 0 && q.b.target === t.id)) w *= 0.7;
       }
       if (w < fw) { fw = w; fd = d; foe = t; }
     }
     b.foeId = foe ? foe.id : null;
-    // 콜아웃 (신): 내가 본 적을 가까운 팀원 봇에게 알림 → 팀원이 그쪽을 미리 봄
+    // 콜아웃 (신부터): 내가 본 적을 가까운 팀원 봇에게 알림 → 팀원이 그쪽을 미리 봄
     if (L.call && foe && teamish()) {
       for (const q of players.values()) if (q.ai && q !== p && q.b && q.team === p.team && q.hp > 0 && !q.b.target && Math.hypot(q.x - p.x, q.z - p.z) < 40) q.b.heard = { x: foe.x, z: foe.z, t: now };
     }
@@ -1702,6 +1721,10 @@ function botThink(p, now, dt) {
     const tx = (foe.x - p.x) / (fd || 1), tz = (foe.z - p.z) / (fd || 1);
     if (now > b.strafeAt) { b.strafeAt = now + (L.juke ? 350 + Math.random() * 800 : 600 + Math.random() * 900); b.strafe = Math.random() < 0.5 ? -1 : 1; b.dodge = Math.random() < L.strafe; }
     if (L.juke && b.hurtAt && b.hurtAt !== b.jukeAt && now - b.hurtAt < 250) { b.jukeAt = b.hurtAt; b.dodge = true; if (Math.random() < 0.6) b.strafe = -b.strafe; } // 맞으면 방향을 바꿈
+    if (L.read && foe.lastShot && foe.lastShot !== b.readAt) { // 상대가 쏘는 걸 보고 방향을 바꿈 → 앞질러 쏜 탄환이 빗나감
+      b.readAt = foe.lastShot;
+      if (now - foe.lastShot < 150 && now - (b.turnedAt || 0) > 220 && Math.random() < L.read) { b.turnedAt = now; b.dodge = true; b.strafe = -b.strafe; b.strafeAt = now + 350 + Math.random() * 500; }
+    }
     if (b.dodge) { // 피할 쪽이 벽·물·낭떠러지면 반대쪽으로. 양쪽 다 막혔으면 옆으로는 안 움직임 (벽에 대고 비비지 않게)
       const free = (k) => walkableAt(p.x - tz * k * 1.1, p.z + tx * k * 1.1, p.x, p.z);
       if (!free(b.strafe)) { if (free(-b.strafe)) b.strafe = -b.strafe; else b.dodge = false; }
