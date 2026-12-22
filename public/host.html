@@ -117,6 +117,7 @@
   .goalstep b { min-width: 74px; text-align: center; font-size: clamp(16px, 1.4vw, 19px); font-variant-numeric: tabular-nums; }
   .mute { position: fixed; right: 16px; bottom: 14px; z-index: 6; height: 40px; padding: 0 14px; border-radius: 12px; border: 2px solid var(--line); background: var(--bg); color: var(--text); font: 800 14px var(--font); cursor: pointer; }
   .mute:hover { background: var(--panel); }
+  .mute.music { right: 150px; }
   .modes button { height: 48px; border-radius: 14px; border: 2px solid var(--line); background: none; color: var(--dim); font: 900 18px var(--font); cursor: pointer; }
   .modes button.on { background: var(--text); border-color: var(--text); color: var(--bg); }
   .maps { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -222,6 +223,7 @@
 <body>
 <div class="splat s1"></div><div class="splat s2"></div><div class="splat s3"></div>
 <button class="mute" id="mute"></button>
+<button class="mute music" id="music" title="누를 때마다 보통 → 작게 → 꺼짐"></button>
 <div id="net">서버와 연결이 끊겼어요. 터미널에서 서버가 켜져 있는지 확인해 주세요.</div>
 
 <div class="wrap">
@@ -329,6 +331,7 @@
 
 <script src="/hub.js"></script>
 <script src="/sfx.js"></script>
+<script src="/bgm.js"></script><script src="/bgm-songs.js"></script><script src="/bgm-game.js"></script>
 <script src="/emblems.js"></script>
 <script>
 (function () {
@@ -699,7 +702,9 @@
     else cancelAnimationFrame(mapRaf);
   }
 
+  var lastW = null; // (배경음악이 남은 시간 · 점수를 봄)
   function onWorld(m) {
+    lastW = m;
     var seen = {};
     m.p.forEach(function (a) {
       var o = pos[a[0]];
@@ -1069,6 +1074,11 @@
   $('mute').onclick = function () { SFX.unlock(); SFX.setMuted(!SFX.isMuted()); muteLabel(); };
   muteLabel();
   document.addEventListener('pointerdown', function () { SFX.unlock(); }, { once: true });
+  // 배경음악: 연주기 bgm.js · 악보 bgm-songs.js · 언제 무슨 곡인지 bgm-game.js. 큰 화면에서만 나옴
+  BGM.setup({ key: 'pp_bgm', first: ['lobby', 'play', 'play2', 'result'] });
+  BGM.button($('music'));
+  SFX.unlock(); // 허브에서 넘어온 화면은 누르지 않아도 소리가 날 수 있음. 막혀 있으면 처음 누를 때 켜짐
+  setInterval(function () { BgmGame.update(snap, lastW, $('result').classList.contains('on')); }, 250);
   $('back').onclick = function () { send({ t: 'lobby' }); };
   $('back2').onclick = function () { send({ t: 'lobby' }); };
   $('again').onclick = function () { SFX.unlock(); send({ t: 'start' }); };
