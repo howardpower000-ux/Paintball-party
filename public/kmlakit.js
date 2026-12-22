@@ -258,10 +258,11 @@ const OM = { wall: ['plain', 0, 0], stone: ['stone', 0, 0], rub: ['rub', 1.6, 0]
 const BOTH = { raft: 1, cl: 1 }; // 양쪽에서 보이는 것
 let KO = [], KI = [], TX = null; // 재질 이름 → 번호, 이 맵에서 만든 그림들
 // 무늬들을 한 묶음으로 (폰이 재질마다 바꿔 끼우지 않아도 됨)
-function arrayTex(list, n) {
-  const d = new Uint8Array(n * n * 4 * list.length), c = cv(n), g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high';
-  list.forEach((f, i) => { const s = f(); g.setTransform(1, 0, 0, -1, 0, n); g.drawImage(s, 0, 0, n, n); d.set(g.getImageData(0, 0, n, n).data, i * n * n * 4); s.width = s.height = 1; });
-  const t = new THREE.DataArrayTexture(d, n, n, list.length); t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType; t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t;
+const DONE = new Map(); // 한 번 그린 무늬는 다음 판에 다시 씀 (늘 똑같은 그림이라)
+function arrayTex(list, n, key) {
+  const id = key + n, old = DONE.get(id), d = old || new Uint8Array(n * n * 4 * list.length), c = cv(n), g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; DONE.set(id, d);
+  if (!old) list.forEach((f, i) => { const s = f(); g.setTransform(1, 0, 0, -1, 0, n); g.drawImage(s, 0, 0, n, n); d.set(g.getImageData(0, 0, n, n).data, i * n * n * 4); s.width = s.height = 1; });
+  const t = new THREE.DataArrayTexture(d, n, n, list.length); t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType; t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = LITE ? 1 : 4; t.needsUpdate = true; return t;
 }
 class Shared { // 글씨 · 그림을 모으는 큰 종이 (모자라면 한 장 더)
   constructor() { this.atl = []; this.k = LITE ? 0.5 : 1; }
@@ -402,7 +403,7 @@ export function begin(lite) {
   PAPER = new Shared(); KO = Object.keys(OM);
   const dim = { value: new THREE.Vector2(1, 1) }, ol = [...new Set(KO.map((k) => OM[k][0]))];
   TX = { sh: { value: null }, sm: { value: new THREE.Matrix4() }, sun: { value: V(6, 22, 15).normalize() }, shOn: { value: 0 }, dim, okp: Object.fromEntries(KO.map((k) => [k, [ol.indexOf(OM[k][0]), OM[k][1], OM[k][2], 0]])) };
-  seeded(3, () => { TX.out = arrayTex(ol.map((t) => OT[t]), LITE ? 256 : 512); });
+  seeded(3, () => { TX.out = arrayTex(ol.map((t) => OT[t]), LITE ? 256 : 512, 'out'); });
   TX.noise = (() => { const n = 256, c = cv(n), g = c.getContext('2d'), d = g.createImageData(n, n); seeded(5, () => { for (let i = 0; i < n * n; i++) { const v = 110 + rnd() * 90 + (rnd() < .06 ? 50 : 0); d.data.set([v, v, v, 255], i * 4); } }); g.putImageData(d, 0, 0); g.globalAlpha = .4; g.filter = 'blur(1.4px)'; g.drawImage(c, 0, 0); return texOf(c, true, false); })();
 }
 export const dim = () => TX && TX.dim.value;
@@ -413,7 +414,7 @@ export function finishOut(world, groups) { const m = outMat(), out = []; for (co
 export function finishIn(world, floors) {
   KI = Object.keys(IM).filter((k) => !/^sg\d/.test(k)); const lay = [...new Set(KI.map((k) => IM[k][0] || 'plain'))]; for (const k of Object.keys(IM)) if (/^sg\d/.test(k)) KI.push(k);
   TX.ikp = Object.fromEntries(KI.map((k) => { const [t, , f0, gl, me] = IM[k]; return [k, [lay.indexOf(t || 'plain'), f0, gl, k === 'em' ? 2 : me]]; }));
-  seeded(4, () => { TX.inn = arrayTex(lay.map((t) => IT[t]), LITE ? 128 : 256); }); [TX.irr, TX.em] = bakeLight(floors);
+  seeded(4, () => { TX.inn = arrayTex(lay.map((t) => IT[t]), LITE ? 128 : 256, lay.join()); }); [TX.irr, TX.em] = bakeLight(floors);
   const main = inMat(), gl = inMat('gs'), pap = PAPER.atl.map((a) => { a.tex = texOf(a.c); return [a.key, inMat(a.tex)]; });
   const out = [];
   for (const i of [0, 1]) { const P = floors.filter((f) => f.i === i).flatMap((f) => f.ibs.map(([b, H]) => ({ b, x: i ? CX : -CX, y: f.k * 3.6, z: 0, i, k: f.k, H }))); const add = (L, pick, m, o = 0) => { const g = merge(L, KI, pick); if (!g) return null; const q = keep(new THREE.Mesh(g, m), m !== gl); if (o) q.renderOrder = o; world.add(q); return q; };
