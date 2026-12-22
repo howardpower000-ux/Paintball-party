@@ -347,7 +347,7 @@ function fit(o, a, b) {
     const x = p.x - o.pos.x, y = p.y + 1 - o.pos.y, z = p.z - o.pos.z, d = Math.max(1, x * fx + y * fy + z * fz), m = b ? 2.3 : 2.6;
     need = Math.max(need, (Math.abs(x * rx + z * rz) + m) / d / S.camera.aspect, (Math.abs((rz * fx - rx * fz) * y + rx * fy * z - rz * fy * x) + m) / d);
   }
-  return clamp(2 * Math.atan(need) * 57.3, 18, 58);
+  return clamp(2 * Math.atan(need) * 57.3, 18, 64);
 }
 // 머리에서 카메라까지 벽이나 나뭇잎이 있으면 그 앞까지만
 function boom(out, a, q) {
@@ -417,7 +417,7 @@ function choose(tp, t, id, to, horizon, killT, types, avoid) {
   if (types.includes('high')) for (let i = 0; i < 8; i++) add('high', { az: az + i * Math.PI / 4 });
   let best = null;
   for (const q of c) {
-    q.v = rate(q, tp, t, horizon, killT) + LIKE[q.type] + (q.type === 'ots' && q.side > 0 ? 0.15 : 0) /* 주인공은 되도록 왼쪽에 (오른쪽 아래엔 작은 지도) */ - (q.type === avoid ? 0.3 : 0) + Math.random() * 0.08;
+    q.v = rate(q, tp, t, horizon, killT) + LIKE[q.type] + (q.type === 'ots' && q.side > 0 ? 0.15 : 0) /* 주인공은 되도록 왼쪽에 (오른쪽 아래엔 작은 지도) */ - (q.type === avoid ? 0.3 : 0) - (clip && (q.type === 'high' || q.up > 1) ? 0.4 : 0) /* 다시 보기는 되도록 가까이에서 */ + Math.random() * 0.08;
     if (!best || q.v > best.v) best = q;
   }
   return best;
@@ -524,9 +524,14 @@ function direct(t, dt) {
       if (q && sees(q, tape, v.kill)) { q.ok = v.kill; return cutTo(q); }
     }
   }
-  const s = cur.sample(shot.id, t, E1), P = cam.pos;
-  occluded = s && occ.blocked(P.x, P.y, P.z, s.x, s.y + 1.35, s.z) ? occluded + dt : 0;
+  occluded = unseen(cur.sample(shot.id, t, E1)) ? occluded + dt : 0;
   if (!just && !near && (age > MAX_SHOT || (occluded > 0.5 && age > 1200))) fresh(v.kill);
+}
+// 찍던 사람이 무언가에 가려졌거나 화면 밖으로 나갔는지
+function unseen(s) {
+  if (!s) return false;
+  const P = S.camera.position; _p.set(s.x, s.y + 1.2, s.z).project(S.camera);
+  return _p.z > 1 || Math.abs(_p.x) > 1 || Math.abs(_p.y) > 1 || occ.blocked(P.x, P.y, P.z, s.x, s.y + 1.35, s.z);
 }
 // 상대가 쓰러지면 쓰러진 자리를 계속 봄 (다시 태어난 곳으로 카메라가 날아가지 않게)
 function fallen(tp, t) {
@@ -609,9 +614,9 @@ function directClip(dt) {
   const next = c.kills.find((k) => k.t > t - 750) || c.kills[c.kills.length - 1], to = next ? next.to : null;
   const age = shot ? t - shot.t0 : 1e9;
   const s = shot && c.tape.sample(c.by, t, E1);
-  occluded = s && occ.blocked(cam.pos.x, cam.pos.y, cam.pos.z, s.x, s.y + 1.35, s.z) ? occluded + dt : 0;
+  occluded = unseen(s) ? occluded + dt : 0;
   const hidden = occluded > 0.35 && age > 900 && !(next && Math.abs(next.t - t) < 700);
-  if (!shot || hidden || (shot.to !== to && !(shot.type === 'ots' && next.t - t < 900)) || (age > 4500 && (!next || next.t - t > 1500 || next.t < t))) {
+  if (!shot || hidden || (shot.to !== to && !(shot.type === 'ots' && next.t - t < 900)) || (age > 3000 && (!next || next.t - t > 1200 || next.t < t))) {
     cutTo(choose(c.tape, t, c.by, to, next && next.t > t ? Math.max(900, next.t - t + 600) : 1500, next && next.t, ['ots', 'side', 'high'], shot ? shot.type : ''));
     clip.first = shot && shot.type;
   } else if (shot.to !== to) { shot.to = to; shot.lock = null; shot.gone = 0; }
