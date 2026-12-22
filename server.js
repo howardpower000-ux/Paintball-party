@@ -1770,7 +1770,7 @@ function perchGoal(p, now, near) {
   }
   if (now < (b.perchAt || 0)) return null;
   b.perchAt = now + 3000 + Math.random() * 4000;
-  if (Math.random() > (botWeapon(p) === 'snipe' ? 0.7 : 0.2)) return null;
+  if (Math.random() > (botWeapon(p) === 'snipe' ? 0.75 : 0.4)) return null;
   let best = null, bs = -Infinity;
   for (let k = 0; k < 14; k++) {
     const c = nav.perches[Math.floor(Math.random() * nav.perches.length)];
@@ -1860,9 +1860,8 @@ function botGoal(p, L, now, foe) {
   if (siteOn() && MAP.site) return siteGoal(p, L, now, foe);
   // 5) 개인전: 마지막으로 본 곳 → 소리 난 곳 → 부시에 숨기 → 돌아다니기
   if (b.amb && b.amb.at && !foe) { const g = bushGoal(p, L, now); if (g) return g; } // 숨어 있을 땐 소리만 듣고 뛰쳐나가지 않음
-  if (b.perch && (b.perch.at || !b.mem)) { const g = perchGoal(p, now); if (g) return g; } // 저격 자리에 있으면(가는 중이면) 그대로
+  if (nav.multi && (b.perch || !foe || dist3(foe.x - p.x, foe.z - p.z, flY(foe) - flY(p)) > 12)) { const g = perchGoal(p, now); if (g) return g; } // 여러 층 맵: 상대를 쫓아다니기만 하지 않고, 틈나면 높은 자리로 올라감 (가까이 붙은 상대가 있으면 먼저 싸움)
   if (b.mem && now - b.mem.t < (L.mem || 5000)) return huntGoal(p, L, now, foe);
-  if (!foe && nav.multi) { const g = perchGoal(p, now); if (g) return g; }
   if (!foe) { const g = bushGoal(p, L, now); if (g) return g; } // 소리를 들었을 때도 가끔은 뛰어가는 대신 부시에서 기다림
   if (b.heard && now - b.heard.t < 6000 && dist3(b.heard.x - p.x, b.heard.z - p.z, flY(b.heard) - flY(p)) > 3) { b.roam = true; return [b.heard.x, b.heard.z, flY(b.heard)]; }
   return patrolGoal(p, now);
@@ -2129,7 +2128,7 @@ function botThink(p, now, dt) {
     if (push) { mx += way[0]; mz += way[1]; }
     else if (keep && fd < keep) { mx -= tx * 0.8; mz -= tz * 0.8; }
     else if (fd > 22 && way) { mx += way[0]; mz += way[1]; }
-    else if ((siteOn() || ctf) && way) { mx += way[0] * 0.8; mz += way[1] * 0.8; }
+    else if ((siteOn() || ctf || (b.perch && !b.perch.at && fd > 10)) && way) { mx += way[0] * 0.8; mz += way[1] * 0.8; } // (높은 자리로 올라가는 중이면 쏘면서 계속 감)
   } else if (way && !b.hold) {
     mx = way[0]; mz = way[1];
     if (L.weave && foe && fd < 40) { // 상대가 보고 있는데 숨으러(깃발 들고) 갈 때: 똑바로 뛰지 않고 좌우로 흔듦
