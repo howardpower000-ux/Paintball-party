@@ -236,7 +236,7 @@ function windows(map) {
       if (rear) { stone(q, u0, u1, y + 3.3, y + top, ST, 2, 0); }
     });
     if (!attic) onIB(wx, wz, k, (ib) => onFace(ib, { s: 'n', n: 's', e: 'w', w: 'e' }[dir], d.at + d.in * 0.15, (q) => { const [a, b] = along({ s: 'n', n: 's', e: 'w', w: 'e' }[dir], d.a, d.b); q.quad('em', [a, y + hd, 0], [b, y + hd, 0], [b, y + top, 0], [a, y + top, 0], '#8fb4d2'); for (const t of mulls(L)) { const c = lerp(a, b, t); q.box('cm', c - 0.025, c + 0.025, y + hd, y + top, 0, 0.03, FR); } q.box('cm', a, b, y + hd - 0.02, y + hd + 0.05, -0.02, 0.05, FR); }));
-    if (door && L < 6) onIB(wx, wz, k, (ib) => onFace(ib, dir, d.at, (q) => q.at(um, y, -0.1, 0, (e) => { const main = L > 4; e.door(0, 0, { w: L - 0.1, h: HEAD - 0.04, leaf: 2, type: 'glass', open: 0.98, col: '#c9cccd', fw: 0.001, ft: 0.01, al: 0.2 }); void main; }))); // 밖으로 활짝 연 유리문
+    if (door && L < 6 && !(wx < 0 && d.ax === 'z' && d.at === Z0 && !k)) /* 다산관 소강당 문은 금빛 만자살 문짝이 따로 있음 */ onIB(wx, wz, k, (ib) => onFace(ib, dir, d.at, (q) => q.at(um, y, -0.1, 0, (e) => { e.door(0, 0, { w: L - 0.1, h: HEAD - 0.04, leaf: 2, type: 'glass', open: 0.98, col: '#c9cccd', fw: 0.001, ft: 0.01, al: 0.2 }); }))); // 밖으로 활짝 연 유리문
   }
   for (const s of [-1, 1]) onIB(s * 37, 0, 0, (ib) => onFace(ib, s > 0 ? 'w' : 'e', s * 39.985, (q) => { const [a, b] = along(s > 0 ? 'w' : 'e', WZ0, WZ1); wallSt(q, MOD[side(s)].ROOM.wingB.w, a, b, 0, CEIL); })); // 시작 방 끝 벽 (맵 담 자리)
   for (const s of [-1, 1]) onFace(O(s), s > 0 ? 'e' : 'w', s * 40.3, (q) => stone(q, -WZ1 - 0.3, WZ1 + 0.3, 0, 3.8));
@@ -287,7 +287,7 @@ function attic() {
     const R = MOD[side(s)].ROOM.top, X = (a) => s * a, B = O(s), w = R.w;
     onIB(s * CX, 0, 2, (ib) => {
       for (const [a, o, holes] of [[X0, -1, [[-4.4, -1.7, 0.85], [-1.7, 0.1, 0], [0.1, 1.9, 0.85]]], [X1, 1, []]]) { // 합각벽 (o: 바깥쪽 방향)
-        const cut = [...new Set([-8.4, Z0, -5.4, -4.4, RC - 0.8, RC, -1.7, 0.1, 1.1, 1.9, 2.8, ZT, C0, C1])].sort((p, q) => p - q), xo = X(a + o * 0.02), xi = X(a - o * 0.25), wo = [s * o, 0, 0], wi = [-s * o, 0, 0];
+        const cut = [...new Set([-8.4, Z0, -5.4, -4.4, RC - dz, RC + dz, RC - 0.8, RC, -1.7, 0.1, 1.1, 1.9, 2.8, ZT, C0, C1])].sort((p, q) => p - q), xo = X(a + o * 0.02), xi = X(a - o * 0.25), wo = [s * o, 0, 0], wi = [-s * o, 0, 0];
         for (let i = 0; i + 1 < cut.length; i++) {
           const p = cut[i], q = cut[i + 1], m = (p + q) / 2, h = holes.find((v) => m > v[0] && m < v[1]), lo = h ? 10 : y3 - 0.02;
           poly(B, 'wall', [[xo, lo, p], [xo, lo, q], [xo, top(q), q], [xo, top(p), p]], wo, CREAM);
