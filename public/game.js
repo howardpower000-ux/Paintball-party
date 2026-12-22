@@ -5,6 +5,7 @@ import { makeSkinGun } from './gunskins.js';
 import { makeCharacter, makeShadows } from './avatar.js';
 import * as Deco from './mapdeco.js'; // 꾸민 맵(벚꽃 정원)의 그림
 import * as Roof from './roofdeco.js'; // 꾸민 맵(루프탑 라운지)의 그림
+import * as Site from './sitedeco.js'; // 꾸민 맵(고층 공사장)의 그림
 
 // ----- 조작감 / 밸런스 숫자 -----
 const SPEED = 7.0;          // 이동 속도 (m/s)
@@ -123,6 +124,8 @@ const CSS = `
 #game .hp { left: calc(12px + var(--sa-l)); top: calc(10px + var(--sa-t)); display: flex; align-items: center; gap: 8px; font-weight: 900; font-size: 15px; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
 #game .hpbar { width: 130px; height: 12px; border-radius: 6px; background: rgba(20,21,28,.5); overflow: hidden; border: 2px solid rgba(255,255,255,.7); }
 #game .hpbar i { display: block; height: 100%; width: 100%; background: #3ddc5b; }
+#game .floorv { left: calc(12px + var(--sa-l)); top: calc(40px + var(--sa-t)); display: none; padding: 3px 10px; border-radius: 9px; background: #2b8a57; font-weight: 900; font-size: 14px; }
+#game .floorv.on { display: block; }
 #game .timer { left: 50%; top: calc(8px + var(--sa-t)); transform: translateX(-50%); padding: 4px 12px; border-radius: 999px; background: rgba(20,21,28,.5); font-weight: 900; font-size: 15px; font-variant-numeric: tabular-nums; }
 #game .timer.end { background: rgba(255,61,60,.75); }
 #game .board { top: calc(8px + var(--sa-t)); right: calc(10px + var(--sa-r)); min-width: 118px; padding: 7px 10px; border-radius: 12px; background: rgba(20,21,28,.5); font-weight: 700; font-size: 12px; }
@@ -318,6 +321,7 @@ function buildDom() {
     '<div class="btn swap" data-btn="swap"></div>' +
     '<canvas class="ui mini" width="232" height="232"></canvas><div class="ui brinfo"></div><div class="ui zonev"></div>' +
     '<div class="ui hp"><div class="col"><div class="hpbar"><i></i></div><div class="shbar"><i></i></div></div><b></b></div>' +
+    '<div class="ui floorv"></div>' +
     '<div class="ui kdr"></div>' +
     '<div class="ui perf"></div>' +
     '<div class="ui timer"></div>' +
@@ -338,7 +342,7 @@ function buildDom() {
     '<div class="ui promo"></div>';
   const q = (s) => root.querySelector(s);
   els = {
-    stick: q('.stick'), knob: q('.knob'), shoot: q('.shoot'), ammo: q('.ammo'), heal: q('.heal'), invisv: q('.invisv'), shbar: q('.shbar'), shFill: q('.shbar i'), kd: q('.kdr'), perf: q('.perf'),
+    floorv: q('.floorv'), stick: q('.stick'), knob: q('.knob'), shoot: q('.shoot'), ammo: q('.ammo'), heal: q('.heal'), invisv: q('.invisv'), shbar: q('.shbar'), shFill: q('.shbar i'), kd: q('.kdr'), perf: q('.perf'),
     board: q('.board'), tip: q('.tip'), cross: q('.cross'), hpFill: q('.hpbar i'), hpNum: q('.hp b'),
     timer: q('.timer'), feed: q('.feed'), hurt: q('.hurt'), splash: q('.splash'),
     dead: q('.dead'), deadTitle: q('.dead h3'), deadNum: q('.dead .big'), kc: q('.dead .kc'), kcTag: q('.dead small'), scope: q('.scope'),
@@ -366,10 +370,9 @@ const THEMES = {
   // 루프탑 라운지: 해 질 녘. 안개는 지평선 복숭아빛, 해는 남남서에서 낮고 따뜻하게. 유리 난간·풀·도시는 roofdeco.js가 그림
   rooftop: { sky: '#eeaa92', fog: [70, 330], light: [1.25, 1.9], outer: '#d6d0c6', kinds: {}, bush: ['#97a55e', '#899852'],
     sun: '#ffc58f', hemi: ['#ffd8c8', '#5b5470'], sunPos: [-9, 14, 22], bushSmooth: true, deco: Roof },
-  // 고층 공사장: 맑은 아침. 여러 층 (map.floors)
-  highrise: { sky: '#bcdcf2', fog: [90, 300], light: [1.45, 1.7], outer: '#e8ebee', bush: ['#7f9a4e', '#728d45'],
-    sun: '#fff0d8', hemi: ['#f3f8ff', '#8c8378'], sunPos: [14, 26, 12],
-    kinds: { slab: '#b9b6af', col: '#a5a29b', stub: '#a5a29b', step: '#d98a2b', srail: '#e7b32a', rail: '#e7b32a', ply: '#c79a5b', plank: '#c9a368', pole: '#6d7681', office: '#e9edf0', brick: '#b4553c', pipes: '#8f979f', cmu: '#9aa0a3', bags: '#d8cdb4', rebar: '#7b4a34', spool: '#a9793f', tank: '#2f86c9', crate: '#b98a4e', hoard: '#3f7fc0', dirt: '#9a7450', digger: '#eab020', jersey: '#ef7d2f', truck: '#e0a21e', toilet: '#3aa39a' } },
+  // 고층 공사장: 맑은 아침. 여러 층(map.floors). 콘크리트 · 비계 · 크레인 · 아파트 · 구름은 sitedeco.js가 그림 (sunPos를 바꾸면 거기 SUN · SHX · SHZ도)
+  highrise: { sky: '#d6e6f1', fog: [95, 330], light: [1.75, 2.1], outer: '#e8ebee', kinds: {}, bush: ['#7f9a4e', '#728d45'],
+    sun: '#fff0d8', hemi: ['#f3f8ff', '#a59a8c'], sunPos: [14, 26, 12], deco: Site },
 };
 // 꾸민 맵이면 그 맵의 그림 모듈 (THEMES의 deco). buildWorld가 정하고 step이 매 화면 tick을 부름
 let DECO = null;
@@ -1869,13 +1872,29 @@ function castWorld(ox, oy, oz, dx, dy, dz) {
   return { t: best, n: found ? [nx, ny, nz] : null };
 }
 
+// 가파르게 쏜 탄환: 위아래 뚜껑이 있는 원기둥(발밑이 0)에 닿는 거리 t와, 몸 한가운데를 지날 때의 높이 y (머리를 맞혔는지는 이 높이로 봄)
+function steepHit(fx, fy, fz, dx, dy, dz) {
+  const a = dx * dx + dz * dz, b = fx * dx + fz * dz, c = fx * fx + fz * fz - HIT_R * HIT_R;
+  let t0 = 0, t1 = Infinity;
+  if (a < 1e-9) { if (c > 0) return null; } else { const disc = b * b - a * c; if (disc < 0) return null; const q = Math.sqrt(disc); t0 = (-b - q) / a; t1 = (-b + q) / a; }
+  const u = -fy / dy, v = (HIT_H - fy) / dy;
+  t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
+  if (t0 > t1 || t1 <= 0) return null;
+  const tm = Math.max(t0, Math.min(t1, a < 1e-9 ? t0 : -b / a));
+  return { t: Math.max(0, t0), y: fy + dy * tm };
+}
 // 다른 플레이어(세로 원기둥) 중 가장 먼저 맞는 사람
 function castPlayers(ox, oy, oz, dx, dy, dz, maxT) {
   let best = maxT, hit = null, hy = 0;
-  const a = dx * dx + dz * dz;
-  if (a < 1e-9) return null;
+  const a = dx * dx + dz * dz, steep = map.floors && Math.abs(dy) > 0.2;
+  if (a < 1e-9 && !steep) return null;
   for (const [id, o] of others) {
     if (o.hp <= 0 || (teamMode && o.team === myTeam && !ff) || (trainMode && !o.bot)) continue; // 아군은 통과 (팀킬 켜면 맞음)
+    if (steep) { // 여러 층 맵에서 위아래로 가파르게 쏜 탄환은 머리 꼭대기로도 들어감 (서버 rayPlayers와 같은 규칙)
+      const q = steepHit(ox - o.x, oy - (o.y || 0), oz - o.z, dx, dy, dz);
+      if (q && q.t < best) { best = q.t; hit = id; hy = q.y; }
+      continue;
+    }
     const fx = ox - o.x, fz = oz - o.z;
     const b = fx * dx + fz * dz;
     const c = fx * fx + fz * fz - HIT_R * HIT_R;
@@ -2269,6 +2288,7 @@ function step(dt, now) {
     }
   }
   me.viewY += (me.y - me.viewY) * Math.min(1, dt * 16);
+  renderFloor();
   if (landDip > 0) landDip = Math.max(0, landDip - dt * (0.6 + landDip * 4));
   // 발밑이 비면 떨어짐 (걷다가 빠지거나, 서 있던 다리가 접힐 때)
   if (me.alive && !ended && !me.falling && me.y < 0.05 && !onGround(me.x, me.z)) { me.falling = true; me.fallY = 0; me.fallV = 0; lastSend = 0; SFX.play('fall'); }
@@ -2737,6 +2757,18 @@ function flashEl(el, from, ms) {
 
 function flashHeal() { vig.heal.v = 1; }
 
+// 여러 층 맵: 지금 몇 층인지 (기둥에 적힌 층 번호와 같은 색)
+const FLOOR_COLOR = ['#2b8a57', '#d9661a', '#c2347a'];
+let floorShown = null;
+function floorNo(y) { let n = 1; for (let i = 1; i < map.floors.length; i++) if (y > map.floors[i] - 0.6) n = i + 1; return n; }
+function renderFloor() {
+  const n = map && map.floors ? floorNo(me.y) : 0;
+  if (n === floorShown) return;
+  floorShown = n;
+  els.floorv.classList.toggle('on', n > 0);
+  if (n) { els.floorv.textContent = n + '층'; els.floorv.style.background = FLOOR_COLOR[n - 1]; }
+}
+
 function renderHp() {
   els.hpFill.style.width = Math.max(0, me.hp) + '%';
   els.hpFill.style.background = me.hp > 50 ? '#3ddc5b' : me.hp > 25 ? '#ffc21a' : '#ff3d3c';
@@ -2761,7 +2793,7 @@ function renderTeams(ts, site) {
   }
   if (site !== siteShown) {
     siteShown = site;
-    els.siteText.textContent = site < 0 ? '거점 없음 · 킬 100점' : SITE_TEXT[site] || ''; // -1: 거점 없는 팀전
+    els.siteText.textContent = site < 0 ? '거점 없음 · 킬 100점' : (map.site && map.site.y ? floorNo(map.site.y) + '층 ' : '') + (SITE_TEXT[site] || ''); // -1: 거점 없는 팀전
     els.siteText.style.color = site <= 0 ? '#fff' : SITE_COLOR[site];
     if (siteMesh) siteMesh.material.color.set(SITE_COLOR[site] || SITE_COLOR[0]);
   }
