@@ -1205,7 +1205,7 @@
   // 배경음악: 연주기 bgm.js · 악보 bgm-songs.js · 언제 무슨 곡인지 bgm-game.js. 큰 화면에서만 나옴
   BGM.setup({ key: 'pp_bgm', first: ['lobby', 'play', 'play2', 'result'] });
   BGM.button($('music'));
-  SFX.unlock(); // 허브에서 넘어온 화면은 누르지 않아도 소리가 날 수 있음. 막혀 있으면 처음 누를 때 켜짐
+  try { SFX.unlock(); } catch (e) { console.warn('소리를 켤 수 없어요:', e); } // 허브에서 넘어온 화면은 누르지 않아도 소리가 날 수 있음. 막혀 있으면 처음 누를 때 켜짐. (소리가 안 돼도 아래 render · connect는 꼭 가야 함)
   setInterval(function () { BgmGame.update(snap, lastW, $('result').classList.contains('on')); }, 250);
   $('back').onclick = function () { send({ t: 'lobby' }); };
   $('back2').onclick = function () { send({ t: 'lobby' }); };
