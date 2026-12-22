@@ -2682,7 +2682,9 @@ function onFire(p, m) {
   p.lastShot = now;
   for (const [pid, rec] of p.proj) if (now - rec.t > PROJ_LIFE_MS) p.proj.delete(pid);
   p.proj.set(m.pid, { k, t: now });
-  sendPlayers({ t: 'fire', id: p.id, pid: m.pid, k, o: m.o, d: m.d }, p);
+  const fired = { t: 'fire', id: p.id, pid: m.pid, k, o: m.o, d: m.d };
+  sendPlayers(fired, p);
+  sendHosts(fired); // 큰 화면 3D 중계에서 날아가는 탄환을 그림 (같은 컴퓨터라 와이파이 부담 없음)
   if (!p.ai) botsHear(p, now);
 }
 

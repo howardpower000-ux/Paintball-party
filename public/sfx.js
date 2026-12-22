@@ -30,6 +30,7 @@
   function unlock() {
     if (!init()) return;
     if (ctx.state !== 'running') ctx.resume();
+    if (window.BGM) { BGM.mute(muted); BGM.start(ctx); } // 배경음악(bgm.js)이 있는 화면이면 같이 켬. 폰(play.html)에는 없음
     var b = ctx.createBuffer(1, 1, 22050), s = ctx.createBufferSource();
     s.buffer = b; s.connect(ctx.destination); s.start(0);
   }
@@ -197,6 +198,7 @@
     }
   };
 
+  var DUCK = { start: [0.6, 0.6], fanfare: [0.85, 1.6], alarm: [0.5, 0.8], capture: [0.4, 0.4] }; // 이 소리가 날 때 배경음악을 얼마나, 몇 초 줄일지
   var lastAt = {}, GAP = { mg: 0.045, shot: 0.04, splat: 0.07, step: 0.09, snipe: 0.05, rpg: 0.05 }; // 같은 소리 사이 최소 간격(초)
 
   window.SFX = {
@@ -206,6 +208,7 @@
       muted = !!m;
       try { localStorage.setItem('pp_mute', muted ? '1' : '0'); } catch (e) {}
       if (master) master.gain.value = muted ? 0 : 0.8;
+      if (window.BGM) BGM.mute(muted);
     },
     play: function (name, vol, pan) {
       if (!ready() || !S[name]) return;
@@ -217,6 +220,7 @@
         if (pan !== undefined && now - (lastAt[name] || -1) < gap) return;
         lastAt[name] = now;
       }
+      if (DUCK[name] && window.BGM) BGM.duck(DUCK[name][0], DUCK[name][1], 0.8);
       try { S[name](vol, pan); } catch (e) {}
     }
   };

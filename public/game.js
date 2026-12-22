@@ -43,6 +43,7 @@ const RPG_SPEED = 55;       // 로켓 속도 (m/s) — 실제로 날아가서 �
 const RPG_RADIUS = 2.5;     // 폭발 반경 (m)
 const MAX_SPLATS = 120;
 const SPLAT_SEC = 3;        // 물감 자국이 남아 있는 시간 (초)
+let splatSec = SPLAT_SEC;   // (큰 화면 중계는 stage가 더 길게 바꿈)
 // 다른 플레이어는 조금 과거 위치로 그려서 통신이 들쭉날쭉해도 부드럽게 이어 보이게 함.
 // 과거로 가는 폭은 사람마다 '평소' 통신 상태에 맞춰 자동으로 정함 (소식이 고르게 오면 30ms까지 줄고, 늘 들쭉날쭉해도 90ms까지만)
 // 가끔 한 번 크게 늦는 것(와이파이가 순간 끊김)에는 폭을 늘리지 않고, 그 순간만 마지막 속도로 이어 그림.
@@ -962,7 +963,7 @@ function fallText(short) {
 
 // 움직이는 다리: 펴짐/접힘 애니메이션, 접히기 직전 깜빡임, 남은 시간 표시
 function updateBridges(dt) {
-  if (!movingDecks.length) { if (els.brnote.style.display !== 'none') els.brnote.style.display = 'none'; return; }
+  if (!movingDecks.length) { if (els.brnote && els.brnote.style.display !== 'none') els.brnote.style.display = 'none'; return; }
   const secs = Math.ceil(bridgeLeft / 1000);
   for (const md of movingDecks) {
     md.k += ((bridgeOpen ? 1 : 0) - md.k) * Math.min(1, dt * 4);
@@ -971,6 +972,7 @@ function updateBridges(dt) {
     const warn = bridgeOpen && secs <= 3 && Math.floor(performance.now() / 250) % 2 === 0;
     md.m.material.emissive.set(warn ? '#7a2a10' : '#000000');
   }
+  if (!els.brnote) return; // 큰 화면 중계에는 이 글자가 없음
   if (els.brnote.style.display !== 'block') els.brnote.style.display = 'block';
   setText(els.brnote, bridgeOpen ? '다리 접힘까지 ' + secs + '초' : '다리 펴짐까지 ' + secs + '초');
   const brCls = 'ui brnote' + (bridgeOpen && secs <= 5 ? ' warn' : '') + (bridgeOpen ? '' : ' closed');
@@ -2096,7 +2098,7 @@ function addSplat(pos, n, color, big) {
   const quat = new THREE.Quaternion().setFromUnitVectors(Z_AXIS, _sn);
   quat.multiply(_rz.setFromAxisAngle(Z_AXIS, Math.random() * Math.PI * 2));
   const s = { pos: new THREE.Vector3(pos[0] + n[0] * 0.012, pos[1] + n[1] * 0.012, pos[2] + n[2] * 0.012), quat,
-    size: (0.2 + Math.random() * 0.16) * (big || 1), life: SPLAT_SEC, color: new THREE.Color(color), dirty: true };
+    size: (0.2 + Math.random() * 0.16) * (big || 1), life: splatSec, color: new THREE.Color(color), dirty: true };
   splats.push(s);
   splatsDirty = true;
   if (splats.length > MAX_SPLATS) { splats.shift(); for (const q of splats) q.dirty = true; } // 자리가 당겨졌으니 색을 다시 씀
@@ -2622,6 +2624,7 @@ function updateZone() {
   const [cx, cz, r, nx, nz, nr] = zn;
   zoneWall.visible = true; zoneWall.position.x = cx; zoneWall.position.z = cz; zoneWall.scale.set(Math.max(0.5, r), 1, Math.max(0.5, r));
   zoneNext.visible = nr > 0.5 && nr < r - 0.5; zoneNext.position.x = nx; zoneNext.position.z = nz; zoneNext.scale.set(nr, nr, 1);
+  if (!els.zonev) return; // 큰 화면 중계
   const outside = me.alive && !ended && Math.hypot(me.x - cx, me.z - cz) > r;
   els.zonev.classList.toggle('on', outside);
 }
@@ -3309,6 +3312,100 @@ export function stop() {
   if (root) root.hidden = true;
   if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
 }
+
+// ---------- 큰 화면 3D 중계 (host.html의 caster.js가 씀) ----------
+// 맵 · 캐릭터 · 탄환 · 아이템 · 깃발은 폰 게임과 똑같은 그림을 빌려 씀 → 여기서 고치면 중계 화면도 같이 바뀜.
+// 조작 · 내 총 · 점수 같은 폰 화면 부분은 켜지 않음. 언제 어디를 찍을지는 모두 caster.js가 정함.
+let castSnap = null;
+export const stage = {
+  get camera() { return camera; },
+  get renderer() { return renderer; },
+  get scene() { return scene; },
+  get world() { return world; },
+  get map() { return map; },
+  get theme() { return theme(); },
+  get shadows() { return shadows; },
+  // 한 번만: el 안에 그림판을 만들고, 맵과 상관없는 셰이더를 미리 만들어 둠
+  async init(el) {
+    maps = await (await fetch(new URL('./maps.json', import.meta.url))).json();
+    root = el;
+    api = { me: () => null, snap: () => castSnap, send() {} };
+    initRenderer();
+    for (const g of [gun, mgGun, launcher, pistolGun]) g.visible = false;
+    splatSec = 14;
+    scene.fog = new THREE.Fog(0x000000, 10, 100);
+    this.resize(1280, 720, 1);
+    warmSamples(true);
+    try { await renderer.compileAsync(scene, camera); } catch (e) { /* 그리면서 만들어짐 */ }
+    warmDraw();
+  },
+  resize(w, h, ratio) {
+    gw = Math.max(2, Math.round(w)); gh = Math.max(2, Math.round(h));
+    renderer.setDrawingBufferSize(gw, gh, ratio);
+    camera.aspect = gw / gh; camera.updateProjectionMatrix();
+  },
+  // 새 판: 맵과 깃발을 준비. decorate(world)는 맵을 새로 지었을 때만 부름 (중계용 바깥 땅)
+  begin(snap, decorate) {
+    castSnap = snap;
+    ctfMode = snap.mode === 'ctf'; teamMode = snap.mode === 'team' || ctfMode; trainMode = snap.mode === 'train'; brMode = snap.mode === 'br';
+    siteOn = !(snap.settings && snap.settings.site === false);
+    weaponMode = snap.weapon || 'normal'; sniper = false; lite = false; myTeam = null; zn = null; siteShown = null;
+    for (const [id, o] of others) { disposeGroup(o.group); others.delete(id); }
+    const next = maps[snap.map || (teamMode ? 'team' : 'ffa')];
+    if (map !== next || !world || worldLite !== lite) { map = next; buildWorld(); if (decorate) decorate(world, map); } else this.clearFx();
+    items.clear();
+    setupBr(); setupFlags(snap);
+    if (siteGroup) siteGroup.visible = snap.mode === 'team' && siteOn;
+    warmSamples(false); warmDraw();
+  },
+  snap(s) { castSnap = s; },
+  // 날아가던 탄환 · 폭발 · 물감을 모두 지움 (다시 보기로 건너뛸 때)
+  clearFx() {
+    clearPaint();
+    for (const b of booms.splice(0)) for (const m of [b.ball, b.ring]) { world.remove(m); m.material.dispose(); }
+    for (const t of tracers.splice(0)) { world.remove(t.line); t.line.geometry.dispose(); t.line.material.dispose(); }
+  },
+  avatar(info) {
+    let o = others.get(info.id);
+    if (!o) { o = makeAvatar(info); o.hp = 0; o.group.visible = false; others.set(info.id, o); }
+    return o;
+  },
+  guard(o, on, safe) { o.bubble.visible = on; if (on) o.bubble.material = safe ? BUBBLE.safe : BUBBLE.shield; },
+  drop(id) { const o = others.get(id); if (o) { disposeGroup(o.group); others.delete(id); } },
+  color: (info) => dispColor(info),
+  // 그 순간의 맵 상태 (위치 소식 한 장에 실려 온 것): 깃발, 아이템, RPG, 거점, 다리, 자기장
+  state(f) {
+    if (f.cf && flagObjs) { flagState = f.cf; carriers = new Set(f.cf.filter((q) => q[0] === 1).map((q) => q[3])); }
+    if (f.br) { bridgeOpen = !!f.br[0]; bridgeLeft = f.br[1]; }
+    if (f.zn) zn = f.zn;
+    if (siteMesh && f.site !== undefined && f.site !== siteShown) { siteShown = f.site; siteMesh.material.color.set(SITE_COLOR[f.site] || SITE_COLOR[0]); }
+    syncItems(f.it || null, f.rg || null);
+  },
+  get rpgHolder() { return rpgHolder; },
+  get rpgAll() { return weaponMode === 'rpg'; },
+  carrying: (id) => carriers.has(id),
+  fire: (m) => onFireMsg(m),
+  dropBall, explode, tracer: spawnTracer, splat: addSplat, inBush, onGround, rocketMesh,
+  supply(m) { if (m.ev === 'drop') supplyMark(m.x, m.z, m.ms || 10000); else { const s = supMarks.find((q) => Math.hypot(q.x - m.x, q.z - m.z) < 1); if (s) { s.landAt = 0; s.gone = performance.now() + 1500; } } },
+  cast: castWorld,
+  sound(name, x, z, base) { const w = where(x, z, base); SFX.play(name, w[0], w[1]); },
+  cut() { cullN = 0; }, // 화면이 다른 곳으로 뛰었음 → 큰 맵의 조각을 바로 다시 고름
+  // 움직이는 것들을 dt초만큼 진행 (느린 화면이면 dt가 작음)
+  tick(dt, tt) {
+    me.yaw = Math.atan2(camera.matrixWorld.elements[8], camera.matrixWorld.elements[10]); // 소리의 좌우를 정하는 데 씀 (where)
+    drawItems(tt);
+    if (rpgItem) { rpgItem.userData.spin.rotation.y = tt * 1.4; rpgItem.userData.spin.position.y = 0.9 + Math.sin(tt * 2.4) * 0.1; }
+    updateBooms(dt);
+    if (brMode) { updateZone(); updateSupplies(performance.now()); }
+    updateBridges(dt);
+    if (DECO) DECO.tick(dt, camera);
+    updateFlags(dt, tt * 1000);
+    cullChunks();
+    updateTracers(dt);
+    updateBalls(dt);
+  },
+  render() { renderer.render(scene, camera); },
+};
 
 // 테스트용
 export function debug() { return { me, api, renderer, scene, camera, avatars: others, shots: stats.shots, interp: Math.round(interpMs), quality, others: others.size, view: [...others.values()].map((o) => [o.id, o.x, o.z, o.yaw, Math.round(o.interp || 0)]), gw, gh, rotated, running, ended, splats: splats.length, balls: balls.length, items: [...items.values()].map((it) => [it.kind, it.x, it.z]), rpgItem: !!rpgItem, rpgHolder, booms: booms.length, site: siteGroup ? siteGroup.visible : null }; }
