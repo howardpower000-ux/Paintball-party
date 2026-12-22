@@ -7,6 +7,7 @@ import * as Deco from './mapdeco.js'; // 꾸민 맵(벚꽃 정원)의 그림
 import * as Roof from './roofdeco.js'; // 꾸민 맵(루프탑 라운지)의 그림
 import * as Site from './sitedeco.js'; // 꾸민 맵(고층 공사장)의 그림
 import * as School from './schooldeco.js'; // 꾸민 맵(3층 학교)의 그림
+import * as Kmla from './kmladeco.js'; // 꾸민 맵(민사고)의 그림
 
 // ----- 조작감 / 밸런스 숫자 -----
 const SPEED = 7.0;          // 이동 속도 (m/s)
@@ -377,6 +378,9 @@ const THEMES = {
   // 3층 학교: 맑은 가을 낮, 창문을 활짝 연 운동회 날. 여러 층. 실내 · 운동장 · 동네 · 하늘은 schooldeco.js가 그림 (sunPos를 바꾸면 거기 SUN · SHX · SHZ도)
   school: { sky: '#dfeaf0', fog: [95, 330], light: [2.0, 2.6], outer: '#efe9dc', kinds: {}, bush: ['#7f9a44', '#93a94e'],
     sun: '#ffefcf', hemi: ['#f6f9ff', '#d2bfa2'], sunPos: [9, 22, 14], deco: School },
+  // 민사고: 맑은 봄 아침. 여러 층. 다산관 · 충무관(기와지붕 건물 둘) · 소나무 쉼터 · 연못 · 학교 둘레는 kmladeco.js가 그림 (sunPos를 바꾸면 거기 SUN · SHX · SHZ도)
+  kmla: { sky: '#dbe9f3', fog: [95, 330], light: [2.0, 2.5], outer: '#d8d5ca', kinds: {}, bush: ['#5f8a44', '#6f9a4c'],
+    sun: '#fff0d8', hemi: ['#f3f8ff', '#c4b79c'], sunPos: [6, 22, 15], deco: Kmla },
 };
 // 꾸민 맵이면 그 맵의 그림 모듈 (THEMES의 deco). buildWorld가 정하고 step이 매 화면 tick을 부름
 let DECO = null;
@@ -616,6 +620,7 @@ function buildWorld() {
   hemi.intensity = TH.light[0]; sun.intensity = TH.light[1];
   sun.color.set(TH.sun || '#ffffff'); hemi.color.set(TH.hemi ? TH.hemi[0] : '#ffffff'); hemi.groundColor.set(TH.hemi ? TH.hemi[1] : '#8d93a6');
   sun.position.set(...(TH.sunPos || [12, 24, 7]));
+  if (DECO && DECO.end && DECO !== TH.deco) DECO.end();
   DECO = TH.deco || null;
   if (DECO) DECO.begin({ lite, map });
   worldLite = lite;
@@ -752,6 +757,7 @@ function buildWorld() {
   const bc = TH.bush || ['#58b85c', '#4aa653'];
   const bm = [lam(bc[0], !TH.bushSmooth), lam(bc[1], !TH.bushSmooth)]; // 루프탑 그라스 화단은 매끈하게 (각지면 바위처럼 보임)
   map.bushes.forEach((b, bi) => {
+    if (DECO && DECO.ownBush) { DECO.bushFlowers(world, b, bi); return; } // 덤불을 통째로 그리는 맵(민사고)
     const geo = new THREE.IcosahedronGeometry(1, 2);
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
@@ -2087,6 +2093,9 @@ let splatIM = null;
 const _sm = new THREE.Matrix4(), _sq = new THREE.Quaternion(), _sp = new THREE.Vector3(), _ss = new THREE.Vector3(), _sn = new THREE.Vector3(), _sc = new THREE.Color(), _rz = new THREE.Quaternion();
 function makeSplatLayer() {
   const mat = new THREE.MeshBasicMaterial({ color: '#ffffff', polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide });
+  // 자국의 깊이만 눈 쪽으로 0.14m 당김 (자리 · 크기는 그대로, 바닥 자국은 뺌)
+  if (DECO && DECO.splatPull) mat.onBeforeCompile = (s) => { s.vertexShader = s.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+  if (instanceMatrix[2].y < .5 * length(instanceMatrix[2].xyz)) { float d = length(mvPosition.xyz); vec4 q = projectionMatrix * vec4(mvPosition.xyz * (1. - min(.14, d * .5) / d), 1.); gl_Position.z = q.z / q.w * gl_Position.w; }`); };
   const im = new THREE.InstancedMesh(splatGeo, mat, MAX_SPLATS);
   im.count = 0; im.frustumCulled = false;
   im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -2771,7 +2780,7 @@ function renderFloor() {
   if (t === floorShown) return;
   floorShown = t;
   els.floorv.classList.toggle('on', n > 0);
-  if (n) { els.floorv.textContent = t; els.floorv.style.background = n === 1 && t === map.outName ? '#3f5f8a' : FLOOR_COLOR[n - 1]; }
+  if (n) { els.floorv.textContent = t; els.floorv.style.background = n === 1 && (t === map.outName || roomIn && roomIn[6]) ? '#3f5f8a' : FLOOR_COLOR[n - 1]; }
 }
 // 방이 있는 맵(학교)은 '2층 · 도서관', 건물 밖은 '운동장', 나머지는 '2층'. 문턱에서 이름이 깜빡이지 않게 방은 0.3m 들어가야 바뀜
 let roomIn = null;
@@ -2779,7 +2788,7 @@ function placeName(n) {
   if (!map.rooms) return n + '층';
   const at = (r, m) => r[5] === n - 1 && me.x > r[1] + m && me.x < r[2] - m && me.z > r[3] + m && me.z < r[4] - m;
   if (!roomIn || !map.rooms.includes(roomIn) || !at(roomIn, -0.3) || map.rooms.some((r) => r !== roomIn && at(r, 0.3))) roomIn = map.rooms.find((r) => at(r, 0)) || null;
-  return roomIn ? n + '층 · ' + roomIn[0] : n === 1 ? map.outName : n + '층';
+  return roomIn ? (roomIn[6] ? '' : n + '층 · ') + roomIn[0] : n === 1 ? map.outName : n + '층';
 }
 
 function renderHp() {
@@ -3274,6 +3283,8 @@ export async function prepare() {
   if (!running) warmDraw();
 }
 
+// 대기실에서 고른 맵의 그림을 미리 받아 둠 (민사고)
+export function premap(k, l) { const m = !running && prepared && maps && maps[k], d = m && THEMES[m.theme] && THEMES[m.theme].deco; if (d && d.preload) d.preload(l); }
 export async function start(a) {
   api = a;
   await init();

@@ -251,10 +251,11 @@
   function prepGame() {
     loadGame().then(function (mod) {
       if (!mod.prepare) return;
-      setTimeout(function () { if (!gameOn) mod.prepare().catch(function () {}); }, 600);
+      setTimeout(function () { if (!gameOn) mod.prepare().then(syncGame).catch(function () {}); }, 600);
     }).catch(function () {});
   }
   function syncGame() {
+    if (game && game.premap && snap.phase === 'lobby') game.premap(snap.map, !!(snap.settings && snap.settings.lite));
     var want = !!me && !editing && !stopped && snap.phase !== 'lobby';
     if (want && !gameOn) {
       gameOn = true;
