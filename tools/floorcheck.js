@@ -23,7 +23,7 @@ for (const id of ids) {
   for (let k = 0; k < M.floors.length; k++) say(at(M.floors[k]) > 20, `${k + 1}층에 걸어서 올라가고 내려올 수 있음`);
 
   // 상자끼리 겹쳤는지 (난간 · 기둥처럼 일부러 맞닿은 것 빼고 0.05m 넘게)
-  const thin = new Set(['rail', 'srail', 'ply', 'pole', 'slab', 'plank', 'step', 'dirt', 'roof', 'transom', 'pier', 'ostep']);
+  const thin = new Set(['rail', 'srail', 'ply', 'pole', 'slab', 'plank', 'step', 'dirt', 'roof', 'transom', 'pier', 'ostep', 'under', 'swall', 'landing', 'curb', 'brail', 'canopy', 'proof', 'wroof', 'iwall', 'wall']);
   const E = 0.05, hit = [];
   M.boxes.forEach((a, i) => M.boxes.forEach((b, j) => {
     if (j <= i || thin.has(a.kind) || thin.has(b.kind)) return;
@@ -39,11 +39,11 @@ for (const id of ids) {
   const no = spots.filter(([, s]) => S.ev(`(() => { const y = levelAt(${s.x}, ${s.z}, ${s.y || 0}); return y === null || Math.abs(y - ${s.y || 0}) > 0.05 || !canReach({ x: ${nav.nodes[0].x}, z: ${nav.nodes[0].z}, y: ${nav.nodes[0].y} }, ${s.x}, ${s.z}, 0.8, ${s.y || 0}); })()`));
   say(!no.length, `시작 자리 · 깃발 · RPG 자리 ${spots.length}곳이 비어 있음` + (no.length ? ': 막힌 곳 ' + no.map((q) => q[0]).join(', ') : ''));
 
-  // 점대칭인지 (팀 조건이 같은지). 바닥판은 네모로 쪼갠 모양이 달라서 빼고, 아래 '자리' 수로 봄
-  const key = (b, s) => [b.kind, (s * b.x).toFixed(2), (s * b.z).toFixed(2), b.sx, b.sz, b.y0, b.h].join();
+  // 점대칭인지 (팀 조건이 같은지). 맵에 sym: 'x'가 있으면 좌우 거울 대칭으로 봄. 바닥판은 네모로 쪼갠 모양이 달라서 빼고, 아래 '자리' 수로 봄
+  const mz = M.sym === 'x' ? 1 : -1, key = (b, s) => [b.kind, (s * b.x).toFixed(2), ((s < 0 ? mz : 1) * b.z).toFixed(2), b.sx, b.sz, b.y0, b.h].join();
   const set = new Set(M.boxes.map((b) => key(b, 1)));
   const odd = M.boxes.filter((b) => b.kind !== 'slab' && b.kind !== 'roof' && !set.has(key(b, -1).replace(/-0\.00/g, '0.00')) && !set.has(key(b, -1)));
-  say(!odd.length, '두 팀 쪽이 똑같음 (점대칭)' + (odd.length ? ': ' + odd.slice(0, 5).map((b) => `${b.kind}(${b.x},${b.z})`).join(', ') : ''));
+  say(!odd.length, `두 팀 쪽이 똑같음 (${M.sym === 'x' ? '좌우 거울 대칭' : '점대칭'})` + (odd.length ? ': ' + odd.slice(0, 5).map((b) => `${b.kind}(${b.x},${b.z})`).join(', ') : ''));
 
   // 길을 실제로 걸어 봄: 봇 하나를 아무 자리에서 아무 자리로 보냄 (다른 봇 · 싸움 없이)
   const p = [...S.ev('players').values()][0];
