@@ -81,6 +81,7 @@ class Occ {
     const visit = (node) => {
       for (const o of node.children) {
         if (o.userData.keep && !o.userData.solid) continue; // 물 · 하늘 · 꽃잎 · 유리 · 먼 도시 (solid: 학교 건물처럼 한 덩어리로 그린 벽 · 바닥)
+        if (o.isInstancedMesh && o.userData.solid) this.many(o); // 민사고의 소나무 · 덤불처럼 같은 모양을 여러 개 찍어 놓은 것
         if (o.isMesh && !o.isInstancedMesh && !(o.material.transparent)) {
           const P = o.geometry.attributes.position, I = o.geometry.index, n = I ? I.count : P.count, at = (i, out) => out.fromBufferAttribute(P, I ? I.getX(i) : i).applyMatrix4(o.matrixWorld);
           for (let i = 0; i < n; i += 3) this.tri(at(i, a), at(i + 1, b), at(i + 2, d));
@@ -89,6 +90,10 @@ class Occ {
       }
     };
     visit(world);
+  }
+  many(o) {
+    const P = o.geometry.attributes.position, I = o.geometry.index, n = I ? I.count : P.count, M = new THREE.Matrix4(), p = [V(), V(), V()];
+    for (let k = 0; k < o.count; k++) { o.getMatrixAt(k, M); M.premultiply(o.matrixWorld); for (let i = 0; i < n; i += 3) { for (let q = 0; q < 3; q++) p[q].fromBufferAttribute(P, I ? I.getX(i + q) : i + q).applyMatrix4(M); this.tri(...p); } }
   }
   tri(a, b, d) {
     if (Math.max(a.y, b.y, d.y) < 0.15 || Math.min(a.y, b.y, d.y) > TOP) return;

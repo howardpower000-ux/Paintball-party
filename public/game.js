@@ -7,6 +7,7 @@ import * as Deco from './mapdeco.js'; // 꾸민 맵(벚꽃 정원)의 그림
 import * as Roof from './roofdeco.js'; // 꾸민 맵(루프탑 라운지)의 그림
 import * as Site from './sitedeco.js'; // 꾸민 맵(고층 공사장)의 그림
 import * as School from './schooldeco.js'; // 꾸민 맵(3층 학교)의 그림
+import * as Kmla from './kmladeco.js'; // 꾸민 맵(민사고)의 그림
 
 // ----- 조작감 / 밸런스 숫자 -----
 const SPEED = 7.0;          // 이동 속도 (m/s)
@@ -377,6 +378,9 @@ const THEMES = {
   // 3층 학교: 맑은 가을 낮, 창문을 활짝 연 운동회 날. 여러 층. 실내 · 운동장 · 동네 · 하늘은 schooldeco.js가 그림 (sunPos를 바꾸면 거기 SUN · SHX · SHZ도)
   school: { sky: '#dfeaf0', fog: [95, 330], light: [2.0, 2.6], outer: '#efe9dc', kinds: {}, bush: ['#7f9a44', '#93a94e'],
     sun: '#ffefcf', hemi: ['#f6f9ff', '#d2bfa2'], sunPos: [9, 22, 14], deco: School },
+  // 민사고: 맑은 봄 아침. 여러 층. 다산관 · 충무관(기와지붕 건물 둘) · 소나무 쉼터 · 연못 · 학교 둘레는 kmladeco.js가 그림 (sunPos를 바꾸면 거기 SUN · SHX · SHZ도)
+  kmla: { sky: '#dbe9f3', fog: [95, 330], light: [2.0, 2.5], outer: '#d8d5ca', kinds: {}, bush: ['#5f8a44', '#6f9a4c'],
+    sun: '#fff0d8', hemi: ['#f3f8ff', '#c4b79c'], sunPos: [6, 22, 15], deco: Kmla },
 };
 // 꾸민 맵이면 그 맵의 그림 모듈 (THEMES의 deco). buildWorld가 정하고 step이 매 화면 tick을 부름
 let DECO = null;
@@ -752,6 +756,7 @@ function buildWorld() {
   const bc = TH.bush || ['#58b85c', '#4aa653'];
   const bm = [lam(bc[0], !TH.bushSmooth), lam(bc[1], !TH.bushSmooth)]; // 루프탑 그라스 화단은 매끈하게 (각지면 바위처럼 보임)
   map.bushes.forEach((b, bi) => {
+    if (DECO && DECO.ownBush) { DECO.bushFlowers(world, b, bi); return; } // 덤불을 통째로 그리는 맵(민사고)
     const geo = new THREE.IcosahedronGeometry(1, 2);
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {

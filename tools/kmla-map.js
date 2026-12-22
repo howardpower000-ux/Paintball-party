@@ -22,7 +22,7 @@ const W = 80, D = 44;
 const F = 3.6, SLAB = 0.3, CEIL = F - SLAB;
 const RISE = 0.3, RUN = 0.45, N = 12, FLIGHT = (N - 1) * RUN; // 계단 하나 = 4.95m
 const CX = 24;                                   // 건물 가운데 x. 아래에서 u = x - CX (u < 0 이 마당 쪽)
-const X0 = 13.5, X1 = 34.5, Z0 = -6.5, Z1 = 8, ZT = 5; // 본체: x, 뒤 · 앞 벽, 2층 앞벽(그 앞은 테라스)
+const X0 = 13.5, X1 = 34.5, Z0 = -6.5, Z1 = 8, ZT = 5, ZA = 3.6; // 본체: x, 뒤 · 앞 벽, 2층 앞벽(그 앞은 테라스), 3층 앞벽(지붕이 처마까지 내려오게 조금 안으로)
 const WX = 8, WZ0 = -2.5, WZ1 = 6.5;             // 날개채: 안쪽은 x 8 ~ 13.5, 바깥쪽은 34.5 ~ 40
 const HX = 4.5, HZ = -15.5, HTOP = 4.8;          // 뒤채(소강당): u ±4.5, z -15.5 ~ -6.5
 const RX = 4.8, RZ = -2.9;                       // 로비 옆벽(u ±4.8), 뒤 복도 벽(z -2.9)
@@ -58,10 +58,10 @@ function inner(ax, at, y, segs) {
   }
 }
 // 난간 한 줄. W 판 난간(엄폐) · B 가는 난간(몸만 막음) · O 뛰어내리는 곳
-function edge(ax, at, inward, y, segs) {
+function edge(ax, at, inward, y, segs, t = 0.14) {
   for (const [k, a, b] of segs) {
     if (k === 'O') { const c0 = r3(Math.min(at, at + inward * 0.5)), c1 = r3(Math.max(at, at + inward * 0.5)); half.deco.push(ax === 'x' ? { t: 'exit', ax, x0: c0, x1: c1, z0: a, z1: b, y, out: -inward } : { t: 'exit', ax, x0: a, x1: b, z0: c0, z1: c1, y, out: -inward }); continue; }
-    strip(ax, at, inward, k === 'W' ? 0.14 : 0.08, a, b, y, RAIL_H, k === 'W' ? 'para' : 'rail', k === 'B' ? { bars: true } : undefined);
+    strip(ax, at, inward, k === 'W' ? t : 0.08, a, b, y, RAIL_H, k === 'W' ? 'para' : 'rail', k === 'B' ? { bars: true } : undefined);
   }
 }
 // 계단: 아래 끝 at에서 dir(+1/-1) 쪽으로 n칸(마지막 칸 = 도착 바닥). 너비 [w0, w1]. rails: 난간을 붙일 쪽 ('a' = w0 쪽, 'b' = w1 쪽)
@@ -75,7 +75,7 @@ function stair(ax, at, dir, w0, w1, y, rails = 'ab', kind = 'step', n = N, full 
     const e = Math.min(rn - 1, i + 2), a = at + dir * (i - 1) * RUN, b = at + dir * e * RUN, lo = Math.min(a, b), hi = Math.max(a, b), y0 = y + i * RISE, h = RAIL_H + (e - i) * RISE;
     for (const s of rails) { const p0 = s === 'a' ? w0 : w1 - 0.08, p1 = p0 + 0.08; if (ax === 'x') span(lo, hi, p0, p1, y0, h, 'srail', { bars: true }); else span(p0, p1, lo, hi, y0, h, 'srail', { bars: true }); }
   }
-  half.deco.push({ t: 'stair', ax, at: r3(at), dir, w0, w1, y, n, rails, k: kind });
+  half.deco.push({ t: 'stair', ax, at: r3(at), dir, w0, w1, y, n, rn, rails, k: kind }); // rn: 난간이 있는 칸까지
 }
 const U = (...segs) => segs.map(([t, a, b]) => [t, r3(CX + a), r3(CX + b)]); // u로 적은 칸을 x로
 const P = (c) => ['P', c - 0.2, c + 0.2];
@@ -100,7 +100,7 @@ function slab(x0, x1, z0, z1, holes) {
 }
 for (const q of slab(X0, X1, Z0, Z1, HOLE2)) span(...q, F - SLAB, SLAB, 'slab');
 for (const q of slab(X0, X1, Z0, ZT, HOLE3)) span(...q, 2 * F - SLAB, SLAB, 'slab');
-span(X0, X1, Z0, ZT, 3 * F - SLAB + 0.2, SLAB, 'roof');                 // 큰 지붕 (그림은 기와지붕)
+span(X0, X1, Z0, ZA, 3 * F - SLAB + 0.2, SLAB, 'roof');                 // 큰 지붕 (그림은 기와지붕)
 span(WX, X0, WZ0, WZ1, F - SLAB, SLAB, 'slab');                         // 안쪽 날개채 옥상 (걸어 다님)
 span(X1, W / 2, WZ0, WZ1, F - SLAB, SLAB, 'slab');                      // 바깥쪽 날개채 지붕
 span(X1 + 2.1, W / 2, WZ0, WZ1, F, 1.8, 'wroof');                       //   · 계단참 말고는 기와지붕 (못 올라감)
@@ -120,10 +120,10 @@ facade('z', Z0, 1, F, U(cor[0], ['W', -10.1, 10.1], cor[1]));
 facade('x', X0, 1, F, [['S', Z0 + 0.4, -3], P(-2.8), ['D', -2.4, -0.6], P(-0.4), ['S', -0.2, 2.2], P(2.4), ['S', 2.6, ZT - 0.4]]);
 facade('x', X1, -1, F, [['W', Z0 + 0.4, -2.4], ['D', -2.4, -0.7], ['W', -0.7, ZT - 0.4]]);
 // 3층: 마당 쪽 합각 창만 트임. 나머지는 지붕 속이라 막힘
-facade('z', ZT, -1, 2 * F, U(cor[0], ['W', -10.1, 10.1], cor[1]), CEIL + 0.2);
+facade('z', ZA, -1, 2 * F, U(cor[0], ['W', -10.1, 10.1], cor[1]), CEIL + 0.2);
 facade('z', Z0, 1, 2 * F, U(cor[0], ['W', -10.1, 10.1], cor[1]), CEIL + 0.2);
-facade('x', X0, 1, 2 * F, [['W', Z0 + 0.4, -4.2], ['S', -4.2, -1.7], ['O', -1.7, 0.1], ['S', 0.1, 2.7], ['W', 2.7, ZT - 0.4]], CEIL + 0.2);
-facade('x', X1, -1, 2 * F, [['W', Z0 + 0.4, ZT - 0.4]], CEIL + 0.2);
+facade('x', X0, 1, 2 * F, [['W', Z0 + 0.4, -4.4], ['S', -4.4, -1.7], ['O', -1.7, 0.1], ['S', 0.1, 1.9], ['W', 1.9, ZA - 0.4]], CEIL + 0.2);
+facade('x', X1, -1, 2 * F, [['W', Z0 + 0.4, ZA - 0.4]], CEIL + 0.2);
 half.deco.push({ t: 'exit', ax: 'x', x0: X0, x1: X0 + 0.5, z0: -1.5, z1: -0.1, y: 2 * F, out: -1 });
 
 // ---------- 날개채 ----------
@@ -161,8 +161,8 @@ inner('x', CX - RX, F, [['W', RZ, -0.6], ['D', -0.6, 1.2], ['W', 1.2, 3.4], ['C'
 inner('x', CX + RX, F, [['W', RZ, 1.6], ['D', 1.6, 3.4], ['W', 3.4, ZT - WT]]);
 inner('z', RZ, F, U(['W', -10.25, -9.6], ['C', -9.6, -7.2], ['D', -7.2, -5.4], ['W', -5.4, -RX], ['W', RX, 7.4], ['D', 7.4, 9.2], ['W', 9.2, 10.25]));
 // 계단 구멍 · 아트리움 난간
-edge('x', CX - SX, -1, F, [['W', ZS0, -0.8], ['B', -0.8, ZS1]]); edge('x', CX + SX, 1, F, [['W', ZS0, -0.8], ['B', -0.8, ZS1]]);
-edge('z', ZS0, -1, F, [['W', CX - SX - 0.14, CX + SX + 0.14]]);
+edge('x', CX - SX, -1, F, [['W', ZS0, -0.8], ['B', -0.8, ZS1]], 0.08); edge('x', CX + SX, 1, F, [['W', ZS0, -0.8], ['B', -0.8, ZS1]], 0.08); // 얇게: 네 귀에서 봇이 0.01m 걸려 멈추던 것을 막음
+edge('z', ZS0, -1, F, [['W', CX - SX - 0.08, CX + SX + 0.08]]);
 edge('z', ZS1, 1, F, [['B', CX - SM - 0.1, CX + SM + 0.1]]);
 edge('x', CX - AX, -1, F, [['W', AZ0, ZT - WT]]); edge('x', CX + AX, 1, F, [['W', AZ0, ZT - WT]]);
 edge('z', AZ0, -1, F, [['B', CX - AX, CX - 0.8], ['O', CX - 0.8, CX + 0.8], ['B', CX + 0.8, CX + AX]]);
@@ -175,10 +175,10 @@ edge('x', X0, 1, F, [['B', WZ1, Z1]]); edge('x', X1, -1, F, [['B', WZ1, Z1]]);
 // ---------- 3층 안 ----------
 edge('z', RSZ[1], 1, 2 * F, [['B', UP1 + RUN, UP1 + FLIGHT], ['B', UP2 + RUN, UP2 + FLIGHT]]);
 edge('x', UP1 + RUN, -1, 2 * F, [['B', ...RSZ]]); edge('x', UP2 + RUN, -1, 2 * F, [['B', ...RSZ]]);
-for (const u of [-6.2, 0, 6.2]) for (const z of [-3.1, 2.2]) block(CX + u, z, 0.6, 0.6, 2 * F, CEIL + 0.2, 'pillar3');
+for (const u of [-6.2, 0, 6.2]) for (const z of [-3.1, 1.5]) block(CX + u, z, 0.6, 0.6, 2 * F, CEIL + 0.2, 'pillar3');
 
 // ---------- 소강당 ----------
-for (const s of [-1, 1]) facade('x', CX + s * HX, -s, 0, [['P', HZ, HZ + 0.4], ['W', HZ + 0.4, -12.4], ['D', -12.4, -10.6], ['S', -10.6, -7.4], ['W', -7.4, Z0]], HTOP);
+for (const s of [-1, 1]) facade('x', CX + s * HX, -s, 0, [['P', HZ, HZ + 0.4], ['W', HZ + 0.4, -12.3], ['D', -12.3, -10.6], ['S', -10.6, -7.4], ['W', -7.4, Z0]], HTOP);
 facade('z', HZ, 1, 0, U(['W', -HX + 0.4, HX - 0.4]), HTOP);
 span(CX - 2.7, CX + 2.7, HZ + WT, -13.3, 0, 0.8, 'stage'); span(CX - 1.6, CX + 1.6, -13.3, -12.6, 0, 0.4, 'stage');
 block(CX - 1.6, -14.6, 0.8, 0.6, 0.8, 1.05, 'podium');
@@ -186,7 +186,7 @@ for (const z of [-10.4, -8.8]) block(CX, z, 2.8, 0.5, 0, 0.88, 'pew');
 
 // ---------- 현관 · 돌다리 · 연못 ----------
 for (const u of [-3.9, -1.9, 1.9, 3.9]) block(CX + u, 11.6, 0.5, 0.5, 0, 3.3, 'col');
-span(CX - 4.4, CX + 4.4, Z1, 12.2, 3.3, 2.3, 'proof');
+for (const [u, y0, y1] of [[4.4, 3.3, 4.1], [3.4, 4.1, 4.65], [2.3, 4.65, 5.2], [1.2, 5.2, 5.75]]) span(CX - u, CX + u, Z1, 12.2, y0, y1 - y0, 'proof'); // 현관 지붕: 기와 비탈을 따라 네 단 (테라스에서 처마 너머로 쏠 수 있음)
 const BU = 1.6, BZ0 = 13.2, BZ1 = 18.8;
 for (const [z0, z1, h] of [[BZ0, 13.7, 0.3], [13.7, 14.2, 0.6], [14.2, 14.8, 0.9], [14.8, 17.2, 1.2], [17.2, 17.8, 0.9], [17.8, 18.3, 0.6], [18.3, BZ1, 0.3]]) {
   span(CX - BU, CX + BU, z0, z1, 0, h, 'bridge');
@@ -201,8 +201,8 @@ for (const s of [-1, 1]) { // 연못 (못 들어감: 둘레 돌턱 0.85m)
 
 // ---------- 건물 안 물건 ----------
 // 1층 로비 · 갈림 홀(자판기) · 도서관
-block(CX - 2.6, 4.6, 1.3, 1.3, 0, 0.75, 'table'); block(CX + 2.4, 3.6, 1.3, 1.3, 0, 0.75, 'table');
-span(X0 + 0.3, X0 + 1.0, -2.6, -0.4, 0, 1.95, 'vend', { look: ['atm_drink', 'woodcab'] }); block(17.4, 0.4, 0.9, 2.2, 0, 1.1, 'sofa', { look: ['grayseat', 'roundseat'] }); block(16.4, 6.0, 1.6, 0.8, 0, 0.8, 'table');
+block(CX - 2.6, 4.6, 1.3, 1.3, 0, 0.75, 'table'); block(CX + 2.4, 3.75, 1.3, 1.3, 0, 0.75, 'table');
+span(X0 + 0.3, X0 + 1.0, -2.6, -0.4, 0, 1.95, 'vend', { look: ['atm_drink', 'woodcab'] }); block(17.4, 0.4, 0.8, 2.2, 0, 1.1, 'sofa', { look: ['grayseat', 'roundseat'] }); block(16.4, 6.0, 1.6, 0.8, 0, 0.8, 'table');
 for (const z of [-0.9, 2.9]) block(31.7, z, 2.7, 0.5, 0, 1.95, 'shelf', { look: ['bookshelf', 'curtain'] });
 block(32.6, 6.2, 1.8, 0.9, 0, 0.78, 'table');
 span(CX - 1.6, CX + 1.6, -3.5, -3.05, 0, 1.2, 'mailbox', { look: ['bins7', 'bins6teal'] });
@@ -215,9 +215,9 @@ for (const [x, z] of [[16.4, 0.2], [16.4, 2.9]]) block(x, z, 2.2, 0.9, F, 0.85, 
 for (const [x, z] of [[30.6, 0], [32.8, 0], [30.6, 3.4], [32.8, 3.4]]) block(x, z, 1.1, 0.9, F, 0.75, 'desk', { look: ['desk', 'lab'] });
 block(X0 + 2.2, 7.2, 1.6, 0.8, F, 0.95, 'planter'); block(X1 - 2.2, 7.2, 1.6, 0.8, F, 0.95, 'planter');
 // 3층: 강당
-block(16.0, -1.9, 0.7, 1.7, 2 * F, 0.95, 'mat', { look: ['mat', 'desk3'] }); block(16.0, 1.5, 0.7, 1.7, 2 * F, 0.95, 'mat', { look: ['gigbag', 'bins6'] });
-block(21.0, 0.6, 1.9, 0.8, 2 * F, 1.0, 'chairs', { look: ['chairs', 'desk3'] }); block(27.2, -1.0, 0.7, 1.6, 2 * F, 1.2, 'piano', { look: ['piano', 'desk3'] }); block(31.6, 2.6, 1.4, 1.4, 2 * F, 1.0, 'drum', { look: ['drum', 'desk3'] });
-span(33.5, 34.2, 2.3, 4.3, 2 * F, 1.9, 'locker', { look: ['greencab', 'woodcab'] });
+block(16.0, -1.9, 0.7, 1.7, 2 * F, 0.95, 'mat', { look: ['mat', 'desk3'] }); block(16.0, 1.2, 0.7, 1.7, 2 * F, 0.95, 'mat', { look: ['gigbag', 'bins6'] });
+block(21.0, 0.6, 1.9, 0.8, 2 * F, 1.0, 'chairs', { look: ['chairs', 'desk3'] }); block(27.2, -1.0, 0.7, 1.6, 2 * F, 1.2, 'piano', { look: ['piano', 'desk3'] }); block(31.4, 1.0, 1.4, 1.4, 2 * F, 1.0, 'drum', { look: ['drum', 'desk3'] });
+span(33.5, 34.2, 1.2, 3.2, 2 * F, 1.9, 'locker', { look: ['greencab', 'woodcab'] });
 
 // ---------- 바깥 ----------
 block(10.6, -12.4, 2.6, 2.6, 0, 9, 'chimney');                          // 굴뚝
@@ -244,7 +244,7 @@ const mid = (z, sx, sz, y0, h, kind, extra) => axis.push(Object.assign({ x: 0, z
 mid(10.9, 1.8, 0.8, 0, 1.52, 'stele');                                  // 정초비
 mid(3.6, 0.16, 3.4, 0.86, 1.1, 'board');                                // 낙서 화이트보드 (아래는 뚫림)
 // 눈높이(1.6)보다 높은 것들로 맵 끝에서 끝까지 뚫리는 줄을 끊음. z -5.6 울타리는 두 건물 1층 뒤 복도를 꿰뚫던 줄을 막음
-mid(-5.6, 1.2, 4.4, 0, 1.95, 'hedge'); mid(-20.2, 4.4, 1.9, 0, 2.2, 'car', { c: 3 }); mid(-13.0, 2.2, 3.0, 0, 1.95, 'boxwood');
+mid(-5.6, 1.2, 4.4, 0, 1.95, 'hedge'); mid(-20.2, 4.4, 1.9, 0, 2.2, 'car', { c: 3 }); mid(-13.0, 2.0, 3.0, 0, 1.95, 'boxwood');
 mid(16.7, 1.0, 3.4, 0, 1.95, 'hedge');
 mid(20.8, 1.1, 1.1, 0, 1.95, 'pedestal');
 
@@ -256,7 +256,7 @@ R('충무관 뒤채', '소강당', CX - HX, CX + HX, HZ, Z0, 0); R('충무관 �
 R('충무관 계단', '다산관 계단', X0, X1, Z0, Z1, 0);
 R('충무관 테라스', '다산관 테라스', X0, X1, ZT, Z1, 1); R('로비 위 천막', '다산관 중앙 홀', CX - RX, CX + RX, RZ, ZT, 1); R('충무관 교실', '과학 연구실', CX + RX, X1, RZ, ZT, 1); R('충무관 2층 북쪽 방', '고래 문 실험실', X0, CX - RX, RZ, ZT, 1);
 R('충무관 날개채 옥상', '다산관 날개채 옥상', WX, X0, WZ0, WZ1, 1); R('충무관 2층 뒤 복도', '다산관 2층 뒤 복도', X0, W / 2, Z0, Z1, 1);
-R('충무관 강당', '벽화 복도', X0, X1, Z0, ZT, 2);
+R('충무관 강당', '벽화 복도', X0, X1, Z0, ZA, 2);
 R('세심교', '승창교', CX - 2, CX + 2, 13, 19, 0); R('충무관 연못', '다산관 연못', CX - 8, CX + 8, 12.6, 19, 0);
 
 // ---------- 뒤집어서 합치기 (좌우 거울: x → -x) ----------
