@@ -198,7 +198,7 @@
   .feed { display: flex; flex-direction: column; gap: 6px; min-height: 96px; justify-content: flex-end; }
   .feed div { font-size: clamp(13px, 1.1vw, 16px); font-weight: 700; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .feed div b { color: var(--text); }
-  .result { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; justify-content: safe center; gap: 16px; background: rgba(20,21,28,.86); text-align: center; padding: 20px 16px; overflow-y: auto; }
+  .result { position: absolute; inset: 0; z-index: 5; display: none; flex-direction: column; align-items: center; justify-content: center; justify-content: safe center; gap: 16px; background: rgba(20,21,28,.86); text-align: center; padding: 20px 16px; overflow-y: auto; }
   .result.on { display: flex; }
   .result .win { font-size: clamp(20px, 2.2vw, 32px); font-weight: 900; }
   .result > *:not(.confetti) { position: relative; }
@@ -209,7 +209,20 @@
   .result .start { margin: 0; padding: 0 32px; height: 60px; font-size: 22px; }
   .result .ghost { height: 60px; }
   .mapbox { position: relative; min-width: 0; min-height: 0; }
-  .mapbox canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .mapbox #map { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  /* 3D 중계 중에는 지도를 오른쪽 아래에 작게 (소리 단추 위). 다시 보기 중에는 숨김 */
+  .mapbox.cast3d #map { z-index: 2; inset: auto 20px 68px auto; width: clamp(200px, 21%, 380px); height: clamp(120px, 24%, 270px); border-radius: 16px; background: rgba(20,21,28,.72); transition: opacity .2s; }
+  .mapbox.cast3d.replay #map { opacity: 0; }
+  .mapbox .cast { display: none; }
+  .mapbox.cast3d .cast { display: block; }
+  .castbtns { position: absolute; right: 20px; top: 20px; z-index: 4; display: none; gap: 10px; }
+  .castbtns.on { display: flex; }
+  .castbtns button { height: 40px; padding: 0 16px; border-radius: 12px; border: 0; background: rgba(20,21,28,.78); color: #fff; font: 800 15px var(--font); cursor: pointer; }
+  .castbtns button:hover { background: #323546; }
+  .castbtns #castskip { display: none; background: #fff; color: #14151c; }
+  .castbtns.ended #castskip { display: block; }
+  .castnote { position: absolute; right: 20px; top: 70px; z-index: 4; display: none; max-width: 420px; padding: 9px 14px; border-radius: 12px; background: rgba(20,21,28,.86); color: #ffd84a; font-weight: 700; font-size: 15px; word-break: keep-all; }
+  .castnote.on { display: block; }
   .ghost { height: 46px; padding: 0 20px; border-radius: 14px; border: 2px solid var(--line); background: none; color: var(--text); font: 800 16px var(--font); cursor: pointer; }
   .ghost:hover { background: var(--panel); }
 
@@ -313,7 +326,10 @@
     <button class="ghost" id="back">대기실로 돌아가기</button>
   </div>
   <div class="mapbox">
+    <div class="cast" id="cast"></div>
     <canvas id="map"></canvas>
+    <div class="castbtns" id="castbtns"><button id="castskip">건너뛰기</button><button id="castmode">지도로 보기</button></div>
+    <div class="castnote" id="castnote"></div>
     <div class="result" id="result">
       <div class="confetti" id="confetti"></div>
       <div class="win" id="win"></div>
@@ -321,6 +337,7 @@
       <div class="list" id="final"></div>
       <div class="btns">
         <button class="start" id="again">한 판 더</button>
+        <button class="ghost" id="castreel" style="display:none">명장면 다시 보기</button>
         <button class="ghost" id="back2">대기실로</button>
       </div>
     </div>
@@ -465,7 +482,7 @@
     if (snap.phase === 'lobby' && snap.max <= 6 && sc.scrollHeight > sc.clientHeight + 1) box.classList.add(box.clientWidth >= 480 ? 'fit' : 'fit1'); // 좁은 창은 한 줄 그대로 촘촘하게
     more();
     fl.classList.remove('two');
-    if (snap.phase === 'result' && fl.scrollHeight > fl.clientHeight + 1) fl.classList.add('two');
+    if (snap.phase === 'result' && !reeling && fl.scrollHeight > fl.clientHeight + 1) fl.classList.add('two');
   }
   function more() { var sc = $('rscroll'); sc.classList.toggle('more', sc.scrollTop + sc.clientHeight < sc.scrollHeight - 2); }
   window.addEventListener('resize', fit);
@@ -482,7 +499,7 @@
   function renderBoard() {
     fillBoard($('board'));
     if (snap.mode === 'team' && snap.teamScore) showTeamScore([snap.teamScore.blue, snap.teamScore.red]);
-    var over = snap.phase === 'result';
+    var over = snap.phase === 'result' && !reeling; // 마지막 킬 · 명장면을 다 보여 준 뒤에
     var was = $('result').classList.contains('on');
     $('result').classList.toggle('on', over);
     if (!over) { $('confetti').textContent = ''; return; }
@@ -828,7 +845,8 @@
     var TH = { field: ['#6f7460', '#9cc47a'], yard: ['#55585d', '#8b8d8f'], garden: ['#5d7a4a', '#a9cf87'], ice: ['#8fa3b3', '#cfe6f2'],
       factory: ['#3a3d44', '#9d988f'], canyon: ['#8a6a48', '#d9b98a'], br: ['#4f6b3c', '#93bf6e'], blossom: ['#8c7a68', '#a6cf86'], rooftop: ['#3d3a4a', '#d3ccc2'] }[MAP.theme] || ['#4a5173', '#d6d1c2'];
     var field = MAP.theme === 'field', yard = MAP.theme === 'yard';
-    var pad = Math.max(20, Math.min(cw, ch) * 0.05);
+    var small = castOn && CAST && CAST.on, seenOnly = small ? CAST.mod.shown() : null; // 3D 중계의 작은 지도: 지금 화면에 드러난 사람만 (숨은 사람 자리가 새지 않게)
+    var pad = small ? 12 : Math.max(20, Math.min(cw, ch) * 0.05);
     var S = Math.min((cw - pad * 2) / MAP.w, (ch - pad * 2) / MAP.d);
     var ox = cw / 2, oy = ch / 2;
     var X = function (x) { return ox + x * S; }, Y = function (z) { return oy + z * S; };
@@ -1004,6 +1022,7 @@
     var k = 1 - Math.exp(-dt * 14);
     snap.players.forEach(function (p) {
       var o = pos[p.id];
+      if (small && !flagHolders[p.id] && !(seenOnly && seenOnly.has(p.id))) { if (o) { o.x = o.tx; o.z = o.tz; o.yaw = o.tyaw; } return; }
       if (!o || o.hp <= 0 || (o.inv && !flagHolders[p.id])) return; // 투명한 사람은 메인 화면에서도 숨김 (깃발을 든 사람은 보임)
       o.x += (o.tx - o.x) * k; o.z += (o.tz - o.z) * k; o.yaw += (o.tyaw - o.yaw) * k;
       var px = X(o.x), py = Y(o.z);
@@ -1011,7 +1030,7 @@
       g.beginPath(); g.moveTo(px, py); g.arc(px, py, Math.max(4.5 * S, bigMap ? 26 : 0), a - 0.5, a + 0.5); g.closePath();
       var pc = colorOf(p);
       g.globalAlpha = 0.28; g.fillStyle = pc; g.fill(); g.globalAlpha = 1;
-      var r = Math.max(7, 0.6 * S);
+      var r = Math.max(small ? 5 : 7, 0.6 * S);
       if (o.flash > 0) o.flash -= dt;
       g.beginPath(); g.arc(px, py, r, 0, Math.PI * 2); g.fillStyle = o.flash > 0 ? '#ffffff' : pc; g.fill();
       g.lineWidth = 3; g.strokeStyle = '#14151c'; g.stroke();
@@ -1019,6 +1038,7 @@
       if (holder === p.id) { g.beginPath(); g.arc(px, py, r + 5, 0, Math.PI * 2); g.lineWidth = 3; g.strokeStyle = '#ffc21a'; g.stroke(); }
       g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(a) * r * 1.5, py + Math.sin(a) * r * 1.5);
       g.lineWidth = 4; g.strokeStyle = '#14151c'; g.stroke();
+      if (small) return; // 작은 지도에서는 이름이 서로 겹쳐서 점만 (이름은 3D 화면에 있음)
       g.font = '800 ' + Math.max(13, 0.9 * S) + 'px ui-rounded, "Apple SD Gothic Neo", system-ui, sans-serif';
       g.textAlign = 'center'; g.textBaseline = 'bottom';
       g.lineWidth = 4; g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineJoin = 'round';
@@ -1032,6 +1052,107 @@
     });
   }
 
+  // 받은 소식을 화면에 적용
+  function handle(m) {
+    if (m.t === 'state') {
+      if (m.phase === 'game' && lastPhase === 'result') { paint = []; $('feed').textContent = ''; }
+      if (m.phase === 'game' && lastPhase !== 'game') SFX.play('start');
+      var ended = m.phase === 'result' && lastPhase === 'game' && castOn;
+      if (ended) reeling = true; // (결과판이 먼저 뜨지 않게)
+      lastPhase = m.phase; snap = m; render();
+      if (ended) reelStart(false);
+    }
+    else if (m.t === 'ranks') { ranks = m.list || []; if ($('ranks').classList.contains('on')) renderRanks(); }
+    else if (m.t === 'w') onWorld(m);
+    else if (m.t === 'shot' && m.k === 'rpg') onRocket(m);
+    else if (m.t === 'shot') onShot(m);
+    else if (m.t === 'item') onItem(m);
+    else if (m.t === 'fall') onFall(m);
+    else if (m.t === 'flag') onFlag(m);
+    else if (m.t === 'out') { var ov = byId(m.id); if (ov) feedLine([ov, ' 탈락 (' + m.place + '위) · 남은 ' + m.left + '명']); SFX.play('fall', 0.4); }
+    else if (m.t === 'zonek') { var zv = byId(m.id); if (zv) feedLine([zv, ' 자기장에 쓰러짐']); }
+    else if (m.t === 'sup') { if (m.ev === 'drop') { feedLine(['보급품이 떨어지고 있어요!']); SFX.play('alarm'); } else feedLine(['보급품 도착']); }
+  }
+
+  // ---------- 3D 중계 (caster.js) ----------
+  // 경기 중에는 서버 소식을 바로 화면에 쓰지 않고 CAST.mod.DELAY(4초)만큼 늦춰서 씀 → 점수판 · 시계 · 소리가 3D 중계와 맞고,
+  // 큰 화면을 훔쳐봐도 이미 지나간 자리만 보임. '지도로 보기'를 고르면 예전처럼 늦추지 않고 바로 씀
+  var CAST = null, castWant = true, castOn = false, reeling = false, livePhase = 'lobby', lateQ = [];
+  try { castWant = localStorage.getItem('pp_cast') !== 'map'; } catch (e) {}
+  function castLoad() { // 대기실에서 미리 받아 두고 준비
+    if (CAST) return;
+    CAST = { on: false, mod: null };
+    import('/caster.js').then(function (mod) {
+      $('castbtns').classList.add('on');
+      castShow(true); // (크기를 재려면 보이는 상태여야 함)
+      return mod.init($('cast'), { pin: /[?&]castpin=1/.test(location.search), onSlow: function () { castSet(false, true); } }).then(function () {
+        CAST.mod = mod; CAST.on = castWant; castShow(CAST.on);
+        window.__cast = mod;
+        if (livePhase === 'game' && CAST.on) castBegin(); // 준비되기 전에 이미 시작된 판
+      });
+    }).catch(function (e) { // 3D를 못 그리는 컴퓨터: 예전처럼 지도만
+      console.warn('3D 중계를 켤 수 없어요:', e); CAST = { on: false, mod: null, bad: true };
+      castShow(false); $('castbtns').classList.remove('on');
+    });
+  }
+  function castShow(on) { $('game').querySelector('.mapbox').classList.toggle('cast3d', on); $('castmode').textContent = on ? '지도로 보기' : '3D 중계 보기'; staticKey = ''; }
+  function castBegin() {
+    try { castOn = true; reeling = false; CAST.mod.begin(snap, performance.now()); }
+    catch (e) { console.error(e); castOn = false; CAST.on = false; castShow(false); }
+  }
+  function castSet(on, slow) { // 3D 중계 ↔ 지도
+    if (!CAST || !CAST.mod || CAST.on === on) return;
+    CAST.on = on; castShow(on);
+    if (!slow) { castWant = on; try { localStorage.setItem('pp_cast', on ? '3d' : 'map'); } catch (e) {} }
+    $('castnote').textContent = slow ? '이 컴퓨터에는 3D 중계가 버거워서 지도로 바꿨어요' : ''; $('castnote').classList.toggle('on', !!slow);
+    if (slow) setTimeout(function () { $('castnote').classList.remove('on'); }, 8000);
+    if (on) { if (livePhase === 'game') { flushLate(); castBegin(); } return; }
+    castOn = false; CAST.mod.stop(); flushLate(); reelEnd();
+  }
+  function flushLate() { var q = lateQ; lateQ = []; q.forEach(function (x) { handle(x[1]); }); }
+  function pump() { var now = performance.now(); while (lateQ.length && lateQ[0][0] <= now) handle(lateQ.shift()[1]); }
+  setInterval(pump, 30);
+  function onMsg(m) {
+    var now = performance.now();
+    if (m.t === 'state') {
+      var was = livePhase; livePhase = m.phase;
+      if (m.phase === 'lobby' || (m.phase === 'game' && was !== 'game')) { // 대기실로 · 새 판 시작: 밀린 것은 버리고 바로
+        lateQ = []; reeling = false; castOn = false; $('castbtns').classList.remove('ended');
+        if (CAST && CAST.mod) CAST.mod.stop();
+        if (m.phase === 'game' && lastPhase === 'game') { lastPhase = 'result'; setGame(false); } // (지난 판 끝이 아직 화면에 안 나왔을 때 새 판이 시작됨)
+        handle(m);
+        if (m.phase === 'game') { firstClock(); if (CAST && CAST.on) castBegin(); }
+        return;
+      }
+      if (m.phase === 'result' && castOn) $('castbtns').classList.add('ended'); // 이제 건너뛸 수 있음
+    }
+    if (m.t === 'ranks' || !castOn) return handle(m);
+    CAST.mod.push(m, now);
+    lateQ.push([now + CAST.mod.DELAY, m]);
+  }
+  // 새 판이 시작되고 첫 소식이 화면에 나오기까지 보일 시계 (지난 판의 0:00이 남지 않게)
+  function firstClock() {
+    var s = snap.mode === 'ctf' ? (snap.ctf && snap.ctf.sec) || 300 : snap.roundSec || 180;
+    if (snap.mode !== 'train') $('timer').textContent = snap.mode === 'br' ? snap.players.length + '명' : Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2);
+    $('timer').classList.remove('end');
+  }
+  // 결과가 화면에 나올 차례: 마지막 킬과 명장면을 보여 주고 나서 결과판
+  function reelStart(all) {
+    reeling = true; $('castbtns').classList.add('ended');
+    CAST.mod.finale(reelEnd, all);
+  }
+  function reelEnd() {
+    if (!reeling && !$('castbtns').classList.contains('ended')) return;
+    reeling = false; $('castbtns').classList.remove('ended');
+    $('castreel').style.display = CAST && CAST.on && CAST.mod.hasClips() ? '' : 'none';
+    renderBoard(); fit();
+  }
+  $('castmode').onclick = function () { castSet(!CAST.on); };
+  $('castskip').onclick = function () { castSkip(); };
+  $('castreel').onclick = function () { reelStart(true); renderBoard(); };
+  function castSkip() { if (!$('castbtns').classList.contains('ended')) return; flushLate(); if (reeling) CAST.mod.skip(); }
+  document.addEventListener('keydown', function (e) { if ((e.key === ' ' || e.key === 'Escape' || e.key === 'Enter') && $('castbtns').classList.contains('ended')) { e.preventDefault(); castSkip(); } });
+
   function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
 
   function connect() {
@@ -1040,21 +1161,7 @@
     ws.onmessage = function (ev) {
       var m;
       try { m = JSON.parse(ev.data); } catch (e) { return; }
-      if (m.t === 'state') {
-        if (m.phase === 'game' && lastPhase === 'result') { paint = []; $('feed').textContent = ''; }
-        if (m.phase === 'game' && lastPhase !== 'game') SFX.play('start');
-        lastPhase = m.phase; snap = m; render();
-      }
-      else if (m.t === 'ranks') { ranks = m.list || []; if ($('ranks').classList.contains('on')) renderRanks(); }
-      else if (m.t === 'w') onWorld(m);
-      else if (m.t === 'shot' && m.k === 'rpg') onRocket(m);
-      else if (m.t === 'shot') onShot(m);
-      else if (m.t === 'item') onItem(m);
-      else if (m.t === 'fall') onFall(m);
-      else if (m.t === 'flag') onFlag(m);
-      else if (m.t === 'out') { var ov = byId(m.id); if (ov) feedLine([ov, ' 탈락 (' + m.place + '위) · 남은 ' + m.left + '명']); SFX.play('fall', 0.4); }
-      else if (m.t === 'zonek') { var zv = byId(m.id); if (zv) feedLine([zv, ' 자기장에 쓰러짐']); }
-      else if (m.t === 'sup') { if (m.ev === 'drop') { feedLine(['보급품이 떨어지고 있어요!']); SFX.play('alarm'); } else feedLine(['보급품 도착']); }
+      onMsg(m);
     };
     ws.onclose = function () {
       $('net').classList.add('on');
@@ -1097,6 +1204,7 @@
   });
   // 와이파이가 바뀌면 주소도 바뀌므로 주기적으로 다시 확인
   setInterval(loadInfo, 15000);
+  setTimeout(castLoad, 600); // 첫 화면이 뜬 뒤에 3D 중계 준비
 
   window.__host = { snap: function () { return snap; }, pos: function () { return pos; }, send: function (m) { send(m); } }; // 테스트용
   render();
