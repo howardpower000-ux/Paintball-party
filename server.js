@@ -714,7 +714,8 @@ function inSite(p) {
 
 function placeAt(p, s) {
   p.x = s.x; p.z = s.z; p.pitch = 0;
-  p.yaw = Math.atan2(s.x, s.z); // 맵 가운데를 바라보게
+  if (nav && navCache.get(MAP) === nav && !walkableAt(s.x, s.z)) { const c = nearestWalk(...cellOf(s.x, s.z)); if (c) [p.x, p.z] = cellPos(c[0], c[1]); } // 상자 안에 찍힌 시작 자리(배틀로얄 컨테이너)면 바로 옆 빈자리로
+  p.yaw = Math.atan2(p.x, p.z); // 맵 가운데를 바라보게
   p.hp = MAX_HP; p.respawnAt = 0; p.regenAt = 0; p.shield = 0; p.invisUntil = 0; refill(p);
   if (!isBr()) { p.inv = { invis: 0, band: 0 }; sendInv(p); } // 부활하면 가진 물약은 없어짐 (배틀로얄은 부활 없음)
   p.safeUntil = Date.now() + SPAWN_SAFE_MS;
@@ -774,14 +775,16 @@ function addBots() {
 // ======================= AI 봇 =======================
 // 서버가 직접 움직이는 상대. 사람과 같은 총·데미지·속도 규칙을 따르고, 벽 너머를 보거나 백발백중으로 쏘지 않음.
 // 난이도는 "사람 같은 실수"의 정도로 조절: 반응 시간, 조준 오차, 미리 보고 쏘기, 헤드샷, 피하기, 시야, 후퇴.
+//   wise  (어려움부터) 쓰러진 길·상대가 있는 쪽을 피해 다른 길로, 깃발 도둑 길목 막기, 부시에서 상대가 다가올 때까지 참았다가 쏘기, 다치면 부시에 숨어 회복
+//   bush  돌아다니다가 가까운 부시에 숨어 기다리기로 마음먹을 확률
 const BOT_LEVELS = {
-  normal: { label: '보통', react: 650, sigma: 0.05, distK: 0.0011, lead: 0.45, head: 0.08, gap: 400, strafe: 0.35, fov: 100, hear: 16, retreat: 0, turn: 5, scope: 1500, keep: 0 },
-  hard: { label: '어려움', react: 380, sigma: 0.03, distK: 0.0007, lead: 0.8, head: 0.25, gap: 280, strafe: 0.75, fov: 125, hear: 26, retreat: 30, turn: 8, scope: 950, keep: 8 },
-  hell: { label: '지옥', react: 220, sigma: 0.017, distK: 0.00045, lead: 1.0, head: 0.5, gap: 215, strafe: 1.0, fov: 150, hear: 36, retreat: 40, turn: 12, scope: 650, keep: 9 },
+  normal: { label: '보통', react: 650, sigma: 0.05, distK: 0.0011, lead: 0.45, head: 0.08, gap: 400, strafe: 0.35, fov: 100, hear: 16, retreat: 0, turn: 5, scope: 1500, keep: 0, bush: 0.18 },
+  hard: { label: '어려움', react: 380, sigma: 0.03, distK: 0.0007, lead: 0.8, head: 0.25, gap: 280, strafe: 0.75, fov: 125, hear: 26, retreat: 30, turn: 8, scope: 950, keep: 8, wise: 1, bush: 0.35 },
+  hell: { label: '지옥', react: 220, sigma: 0.017, distK: 0.00045, lead: 1.0, head: 0.5, gap: 215, strafe: 1.0, fov: 150, hear: 36, retreat: 40, turn: 12, scope: 650, keep: 9, wise: 1, bush: 0.4 },
   // 지옥 위 세 단계: 숫자(반응·조준)는 사람이 낼 수 있는 범위 안에서 조금씩만 올리고, 대신 "잘하는 사람이 하는 행동"을 단계마다 더함.
   // 여전히 벽 너머는 못 보고, 등 뒤는 못 보고, 반응 시간과 조준 오차가 있음 → 뒤를 잡거나 엄폐물을 끼고 싸우면 이길 수 있음.
   //   aim   영리한 조준: 몸이 가려져 있으면 머리를 봄, 상대가 벽에 막힐 자리는 앞질러 보지 않음, 사라진 상대가 갔을 곳을 짐작 (2: 로켓은 발밑으로)
-  //   juke  영리한 피하기: 벽·물 쪽으로 피하지 않음, 맞으면 방향을 바꿈, 박자가 불규칙
+  //   juke  영리한 피하기: 맞으면 방향을 바꿈, 박자가 불규칙
   //   focus 표적 고르기: 나를 쏘는 상대·깃발 든 상대·싸우던 상대를 먼저
   //   hold  놓친 상대가 사라진 자리를 겨누고 기다림 → 거기서 다시 나오면 반응 시간이 이 배수로 줄어듦
   //   mem   놓친 상대를 기억하는 시간 (ms, 기본 5000)
@@ -789,9 +792,9 @@ const BOT_LEVELS = {
   //   heal  숨은 김에 체력이 70까지 찰 때까지 기다림 (길어도 11초, 거점 점령 팀전은 제외)
   //   flank 돌아 들어가기: 놓친 상대에게 곧장 가지 않고 옆으로 돌아갈 확률
   //   call  콜아웃: 본 적의 위치를 가까운 팀원 봇에게 알려 줌 (팀전·깃발 뺏기)
-  inferno: { label: '불지옥', react: 200, sigma: 0.015, distK: 0.0004, lead: 1.0, head: 0.55, gap: 205, strafe: 1.0, fov: 155, hear: 40, retreat: 40, turn: 13, scope: 600, keep: 9, aim: 1, juke: 1, focus: 1, hold: 0.8, mem: 6500 },
-  abyss: { label: '심연', react: 185, sigma: 0.0135, distK: 0.00036, lead: 1.0, head: 0.6, gap: 195, strafe: 1.0, fov: 160, hear: 44, retreat: 45, turn: 14, scope: 560, keep: 9, aim: 1, juke: 1, focus: 1, hold: 0.7, mem: 8000, cover: 1 },
-  god: { label: '신', react: 170, sigma: 0.012, distK: 0.00032, lead: 1.0, head: 0.65, gap: 185, strafe: 1.0, fov: 165, hear: 48, retreat: 50, turn: 15, scope: 520, keep: 9, aim: 2, juke: 1, focus: 1, hold: 0.6, mem: 10000, cover: 1, heal: 1, flank: 0.6, call: 1 },
+  inferno: { label: '불지옥', react: 200, sigma: 0.015, distK: 0.0004, lead: 1.0, head: 0.55, gap: 205, strafe: 1.0, fov: 155, hear: 40, retreat: 40, turn: 13, scope: 600, keep: 9, wise: 1, bush: 0.42, aim: 1, juke: 1, focus: 1, hold: 0.8, mem: 6500 },
+  abyss: { label: '심연', react: 185, sigma: 0.0135, distK: 0.00036, lead: 1.0, head: 0.6, gap: 195, strafe: 1.0, fov: 160, hear: 44, retreat: 45, turn: 14, scope: 560, keep: 9, wise: 1, bush: 0.45, aim: 1, juke: 1, focus: 1, hold: 0.7, mem: 8000, cover: 1 },
+  god: { label: '신', react: 170, sigma: 0.012, distK: 0.00032, lead: 1.0, head: 0.65, gap: 185, strafe: 1.0, fov: 165, hear: 48, retreat: 50, turn: 15, scope: 520, keep: 9, wise: 1, bush: 0.48, aim: 2, juke: 1, focus: 1, hold: 0.6, mem: 10000, cover: 1, heal: 1, flank: 0.6, call: 1 },
 };
 const BOT_NAMES = ['번개', '도토리', '망고', '콩떡', '호떡', '감자', '치즈', '모찌', '쿠키', '두부', '라떼', '젤리', '만두', '누룽지'];
 const BOT_SPEED = 7.0;        // 사람과 같은 이동 속도 (m/s)
@@ -909,49 +912,107 @@ function canSee(ax, az, bx, bz, by, ay = 0) {
 function inBushS(x, z) { return (MAP.bushes || []).some((bu) => Math.hypot(x - bu.x, z - bu.z) < bu.r * 0.85); }
 
 // ---------- 길찾기 격자 (1m 칸) ----------
+// 칸마다 설 자리(px, pz)와, 여덟 이웃 중 어디로 바로 걸어갈 수 있는지(link, 비트 하나씩)를 미리 구해 둠.
+// 배틀로얄(fine)은 문 폭이 1.6m인 집이 있어서, 칸 한가운데가 벽에 걸리면 같은 칸 안의 다른 자리를 설 자리로 씀 → 봇도 문으로 드나듦
+const DIR8 = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
+const FINE_R = 0.45; // 배틀로얄: 벽에서 이만큼(m) 떨어져 다님 (폰의 몸 반지름 0.4 + 여유)
+const navCache = new Map(); // 맵 → 격자 (같은 맵을 다시 하면 새로 만들지 않음)
+function boxNear(x, z, r) { // (x, z)에서 r 안에 몸을 막는 상자가 있는지 (2층 바닥·지붕은 지나가고, 계단은 막힘: 봇은 1층만 다님)
+  const { C, nx, nz, cells } = wgrid, ox = x + MAP.w / 2, oz = z + MAP.d / 2;
+  for (let cj = Math.max(0, Math.floor((oz - r) / C)); cj <= Math.min(nz - 1, Math.floor((oz + r) / C)); cj++)
+    for (let ci = Math.max(0, Math.floor((ox - r) / C)); ci <= Math.min(nx - 1, Math.floor((ox + r) / C)); ci++)
+      for (const b of cells[cj * nx + ci]) if (!(b.y0 >= 2) && x > b.x - b.sx / 2 - r && x < b.x + b.sx / 2 + r && z > b.z - b.sz / 2 - r && z < b.z + b.sz / 2 + r) return true;
+  return false;
+}
 function buildNav() {
   if (!wgrid) buildWorldGrid();
-  const CELL = MAP.w > 150 ? 2 : 1, W = Math.floor(MAP.w / CELL), D = Math.floor(MAP.d / CELL); // 큰 맵은 2m 칸 (계산량 1/4)
-  const ok = new Uint8Array(W * D);
-  const r = (MAP.playerR || 0.45) + 0.2;
+  if (navCache.has(MAP)) { nav = navCache.get(MAP); return; }
+  const CELL = 1, W = Math.floor(MAP.w / CELL), D = Math.floor(MAP.d / CELL), N = W * D, fine = !!MAP.br;
+  const ok = new Uint8Array(N), open = new Uint8Array(N), px = new Float32Array(N), pz = new Float32Array(N), link = new Uint8Array(N);
+  const r = fine ? FINE_R + 0.05 : (MAP.playerR || 0.45) + 0.2;
   const moving = (MAP.decks || []).filter((d) => d.kind === 'moving');
+  const spots = fine ? [[0, 0], [0.33, 0], [-0.33, 0], [0, 0.33], [0, -0.33], [0.33, 0.33], [-0.33, 0.33], [0.33, -0.33], [-0.33, -0.33]] : [[0, 0]];
   for (let j = 0; j < D; j++) for (let i = 0; i < W; i++) {
-    const x = -MAP.w / 2 + (i + 0.5) * CELL, z = -MAP.d / 2 + (j + 0.5) * CELL;
-    if (Math.abs(x) > MAP.w / 2 - r || Math.abs(z) > MAP.d / 2 - r) continue;
-    const onMoving = moving.some((d) => x >= d.x0 - 0.3 && x <= d.x1 + 0.3 && z >= d.z0 - 0.3 && z <= d.z1 + 0.3);
-    if (!onMoving && ![[0, 0], [0.35, 0], [-0.35, 0], [0, 0.35], [0, -0.35]].every(([a, c]) => onGround(x + a, z + c))) continue;
-    let blocked = false;
-    const gi = Math.floor((x + MAP.w / 2) / wgrid.C), gj = Math.floor((z + MAP.d / 2) / wgrid.C);
-    for (let dj = -1; dj <= 1 && !blocked; dj++) for (let di = -1; di <= 1 && !blocked; di++) {
-      const ci = gi + di, cj = gj + dj;
-      if (ci < 0 || cj < 0 || ci >= wgrid.nx || cj >= wgrid.nz) continue;
-      for (const b of wgrid.cells[cj * wgrid.nx + ci]) {
-        if (b.y0 >= 2) continue; // 2층 바닥·지붕은 지나감 (계단은 막힘: 봇은 1층만 다님)
-        if (x > b.x - b.sx / 2 - r && x < b.x + b.sx / 2 + r && z > b.z - b.sz / 2 - r && z < b.z + b.sz / 2 + r) { blocked = true; break; }
-      }
+    const k = j * W + i, cx = -MAP.w / 2 + (i + 0.5) * CELL, cz = -MAP.d / 2 + (j + 0.5) * CELL;
+    px[k] = cx; pz[k] = cz;
+    for (const [sx, sz] of spots) {
+      const x = cx + sx, z = cz + sz;
+      if (Math.abs(x) > MAP.w / 2 - r || Math.abs(z) > MAP.d / 2 - r) continue;
+      const onMoving = moving.some((d) => x >= d.x0 - 0.3 && x <= d.x1 + 0.3 && z >= d.z0 - 0.3 && z <= d.z1 + 0.3);
+      if (!onMoving && ![[0, 0], [0.35, 0], [-0.35, 0], [0, 0.35], [0, -0.35]].every(([a, c]) => onGround(x + a, z + c))) continue;
+      if (boxNear(x, z, r)) continue;
+      ok[k] = onMoving ? 2 : 1; px[k] = x; pz[k] = z; // 2 = 접히는 다리 (펴져 있을 때만 지나감)
+      break;
     }
-    if (!blocked) ok[j * W + i] = onMoving ? 2 : 1; // 2 = 접히는 다리 (펴져 있을 때만 지나감)
+    if (fine && ok[k] && !boxNear(cx, cz, 0.5 + r) && [[0.6, 0.6], [-0.6, 0.6], [0.6, -0.6], [-0.6, -0.6]].every(([a, c]) => onGround(cx + a, cz + c))) open[k] = 1; // 칸 전체가 트인 곳 (벽을 다시 따질 필요 없음)
   }
-  nav = { W, D, CELL, ok, zoneAll: navZones(W, D, ok, false), zoneFixed: navZones(W, D, ok, true) };
+  const clear = (a, c) => { // 두 칸의 설 자리 사이를 똑바로 걸을 수 있는지 (배틀로얄)
+    if (open[a] && open[c]) return true;
+    const n = Math.ceil(Math.hypot(px[c] - px[a], pz[c] - pz[a]) / 0.2);
+    for (let q = 1; q < n; q++) { const x = px[a] + (px[c] - px[a]) * q / n, z = pz[a] + (pz[c] - pz[a]) * q / n; if (boxNear(x, z, FINE_R) || !onGround(x, z)) return false; }
+    return true;
+  };
+  for (let j = 0; j < D; j++) for (let i = 0; i < W; i++) {
+    const k = j * W + i;
+    if (!ok[k]) continue;
+    for (let q = 0; q < 4; q++) {
+      const [di, dj] = DIR8[q], ni = i + di, nj = j + dj;
+      if (ni < 0 || nj < 0 || ni >= W || nj >= D) continue;
+      const n = nj * W + ni;
+      if (!ok[n] || (fine ? !clear(k, n) : di && dj && (!ok[j * W + ni] || !ok[nj * W + i]))) continue; // 모서리 끼어 지나가기 금지
+      link[k] |= 1 << q; link[n] |= 1 << (q + 4);
+    }
+  }
+  nav = { W, D, CELL, ok, px, pz, link, open, fine, pen: new Float32Array(N), penOn: false, zoneAll: navZones(W, D, ok, link, false), zoneFixed: navZones(W, D, ok, link, true) };
+  // 순찰용: 8m 네모마다 대표로 들를 자리 하나 (맵에서 가장 넓게 이어진 땅만)
+  const size = new Map(); for (const v of nav.zoneAll) if (v) size.set(v, (size.get(v) || 0) + 1);
+  nav.main = [...size].sort((a, c) => c[1] - a[1])[0][0];
+  const T = 8, tiles = new Map();
+  for (let k = 0; k < N; k++) {
+    if (nav.zoneAll[k] !== nav.main || ok[k] !== 1) continue;
+    const ti = Math.floor((px[k] + MAP.w / 2) / T), tj = Math.floor((pz[k] + MAP.d / 2) / T), key = tj * 64 + ti;
+    const d = Math.hypot(px[k] + MAP.w / 2 - (ti + 0.5) * T, pz[k] + MAP.d / 2 - (tj + 0.5) * T), t = tiles.get(key);
+    if (!t || d < t.d) tiles.set(key, { d, x: px[k], z: pz[k], id: tiles.has(key) ? t.id : tiles.size });
+  }
+  nav.tiles = [...tiles.values()];
+  // 숨을 수 있는 부시: 걸어 들어갈 수 있고, 가운데 가까이 설 수 있는 것
+  nav.bushes = [];
+  for (const bu of MAP.bushes || []) {
+    let at = null, bd = Infinity;
+    for (let q = 0; q < 17; q++) {
+      const rr = q ? bu.r * (q < 9 ? 0.25 : 0.45) : 0, x = bu.x + Math.cos(q * 0.785) * rr, z = bu.z + Math.sin(q * 0.785) * rr;
+      if (rr < bd && walkableAt(x, z) && zoneOf(x, z) === nav.main) { bd = rr; at = { x, z, r: bu.r, id: nav.bushes.length }; }
+    }
+    if (at) nav.bushes.push(at);
+  }
+  // 트인 정도(0~1): 사방으로 멀리까지 보이는 칸일수록 큼 → 영리한 봇은 벽·상자를 끼고 다님 (큰 배틀로얄 맵은 계산이 많아 뺌)
+  nav.expo = null;
+  if (!fine) {
+    const S = 2, ew = Math.ceil(W / S), ed = Math.ceil(D / S), e = new Float32Array(ew * ed);
+    for (let j = 0; j < ed; j++) for (let i = 0; i < ew; i++) {
+      const o = [-MAP.w / 2 + (i + 0.5) * S * CELL, 1, -MAP.d / 2 + (j + 0.5) * S * CELL];
+      for (let a = 0; a < 8; a++) e[j * ew + i] += Math.min(1, rayWorld(o, [Math.sin(a * 0.785), 0, Math.cos(a * 0.785)], 24) / 24) / 8;
+    }
+    nav.expo = new Float32Array(N);
+    for (let j = 0; j < D; j++) for (let i = 0; i < W; i++) nav.expo[j * W + i] = e[(j >> 1) * ew + (i >> 1)];
+  }
+  navCache.set(MAP, nav);
 }
 // 서로 걸어서 오갈 수 있는 칸끼리 같은 번호를 매김 (길 찾기와 같은 이동 규칙). fixedOnly: 접히는 다리를 못 건널 때의 번호.
 // 갈 수 없는 곳(상자·나무에 둘러싸인 빈칸 등)이 목표로 잡히면 예전엔 맵 전체를 다 뒤진 뒤에야 '길 없음'이 나와서
 // 큰 맵에서는 그때마다 서버가 4~10ms씩 멈칫했음(봇은 0.6초마다 다시 시도함). 이제 번호만 견줘서 바로 앎. 결과는 예전과 같음
-function navZones(W, D, ok, fixedOnly) {
+function navZones(W, D, ok, link, fixedOnly) {
   const zone = new Int32Array(W * D), stack = new Int32Array(W * D);
   let n = 0;
   for (let s = 0; s < W * D; s++) {
     if (zone[s] || !(fixedOnly ? ok[s] === 1 : ok[s] > 0)) continue;
     let sp = 0; stack[sp++] = s; zone[s] = ++n;
     while (sp) {
-      const cur = stack[--sp], ci = cur % W, cj = (cur - ci) / W;
-      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-        if (!di && !dj) continue;
-        const ni = ci + di, nj = cj + dj;
-        if (ni < 0 || nj < 0 || ni >= W || nj >= D) continue;
-        const nIdx = nj * W + ni;
+      const cur = stack[--sp], ln = link[cur];
+      for (let q = 0; q < 8; q++) {
+        if (!(ln & (1 << q))) continue;
+        const nIdx = cur + DIR8[q][1] * W + DIR8[q][0];
         if (zone[nIdx] || !(fixedOnly ? ok[nIdx] === 1 : ok[nIdx] > 0)) continue;
-        if (di && dj && (!ok[cj * W + ni] || !ok[nj * W + ci])) continue; // 모서리 끼어 지나가기 금지 (findPath와 같음)
         zone[nIdx] = n; stack[sp++] = nIdx;
       }
     }
@@ -959,17 +1020,40 @@ function navZones(W, D, ok, fixedOnly) {
   return zone;
 }
 function cellOf(x, z) { return [Math.floor((x + MAP.w / 2) / nav.CELL), Math.floor((z + MAP.d / 2) / nav.CELL)]; }
-function cellPos(i, j) { return [-MAP.w / 2 + (i + 0.5) * nav.CELL, -MAP.d / 2 + (j + 0.5) * nav.CELL]; }
+function cellPos(i, j) { const k = j * nav.W + i; return [nav.px[k], nav.pz[k]]; }
 function walk(i, j) { return i >= 0 && j >= 0 && i < nav.W && j < nav.D && nav.ok[j * nav.W + i] > 0; }
 function nearestWalk(i, j) {
   if (walk(i, j)) return [i, j];
   for (let r = 1; r < 8; r++) for (let a = -r; a <= r; a++) for (const [x, y] of [[i + a, j - r], [i + a, j + r], [i - r, j + a], [i + r, j + a]]) if (walk(x, y)) return [x, y];
   return null;
 }
+// (x, z)에서 가장 가까운 설 수 있는 칸. 배틀로얄에서는 벽 너머 칸이 잡히지 않게 바로 걸어갈 수 있는 칸을 먼저 고름
+function walkCell(x, z) {
+  const [i, j] = cellOf(x, z);
+  if (nav.fine && !walk(i, j)) {
+    let best = null, bd = Infinity;
+    for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) {
+      if (!walk(i + di, j + dj)) continue;
+      const [cx, cz] = cellPos(i + di, j + dj), d = Math.hypot(cx - x, cz - z);
+      if (d < bd && straight(x, z, cx, cz)) { bd = d; best = [i + di, j + dj]; }
+    }
+    if (best) return best;
+  }
+  return nearestWalk(i, j);
+}
+function zoneOf(x, z) { const c = walkCell(x, z); return c ? nav.zoneAll[c[1] * nav.W + c[0]] : 0; }
+// (x, z)까지 걸어서 near(m) 안으로 다가갈 수 있는지
+function canReach(p, x, z, near = 1) {
+  const c = walkCell(x, z), a = walkCell(p.x, p.z);
+  if (!c || !a) return false;
+  const k = c[1] * nav.W + c[0];
+  return nav.zoneAll[k] === nav.zoneAll[a[1] * nav.W + a[0]] && Math.hypot(nav.px[k] - x, nav.pz[k] - z) <= near;
+}
 let bridgeLeftMs = 0; // 움직이는 다리: 지금 상태가 바뀌기까지 남은 시간
 function walkableAt(x, z, fromX, fromZ) {
   const W = nav.W, i = Math.floor((x + MAP.w / 2) / nav.CELL), j = Math.floor((z + MAP.d / 2) / nav.CELL); // (cellOf · walk와 같은 계산. 길 다듬기가 아주 많이 불러서 배열을 만들지 않게 풀어 씀)
   if (i < 0 || j < 0 || i >= W || j >= nav.D) return false;
+  if (nav.fine) return nav.open[j * W + i] === 1 || (Math.abs(x) < MAP.w / 2 - FINE_R && Math.abs(z) < MAP.d / 2 - FINE_R && !boxNear(x, z, FINE_R) && onGround(x, z)); // 배틀로얄: 벽까지의 거리로 바로 따짐
   const kind = nav.ok[j * W + i];
   if (!kind) return false;
   if (kind === 2) { // 접히는 다리: 펴져 있고, 접히기까지 3초 넘게 남았을 때만 올라감 (이미 위에 있으면 내려가는 건 허용)
@@ -992,10 +1076,12 @@ function straight(ax, az, bx, bz) {
 // (혼자 연습에서는 이 서버가 폰 안에서 돌기 때문에 폰에서는 더 크게 느껴짐)
 let pathsThisTick = 0; const PATHS_PER_TICK = 2; // 한 박자에 길 찾기는 2번까지 (몰리면 다음 박자로 미룸 → 서버가 순간적으로 멈추지 않음)
 let heapF = new Float64Array(4096), heapI = new Int32Array(4096);
-function findPath(ax, az, bx, bz) {
-  const s = nearestWalk(...cellOf(ax, az)), g = nearestWalk(...cellOf(bx, bz));
+// spots: 되도록 피해 갈 곳 [{ x, z, r, w }] (가운데로 갈수록 한 걸음이 1 + w배로 멀게 느껴짐) → 봇마다 다른 길로 가고, 위험한 곳은 돌아감
+// hug: 트인 곳을 얼마나 싫어할지 (0이면 신경 안 씀)
+function findPath(ax, az, bx, bz, spots, hug) {
+  const s = walkCell(ax, az), g = walkCell(bx, bz);
   if (!s || !g) return null;
-  const W = nav.W, D = nav.D, N = W * D, ok = nav.ok, start = s[1] * W + s[0], goal = g[1] * W + g[0], gx = g[0], gz = g[1];
+  const W = nav.W, D = nav.D, N = W * D, ok = nav.ok, link = nav.link, pen = nav.pen, start = s[1] * W + s[0], goal = g[1] * W + g[0], gx = g[0], gz = g[1];
   if (!nav.buf || nav.buf.N !== N) nav.buf = { N, gs: new Float32Array(N), from: new Int32Array(N), closed: new Uint8Array(N) }; // 매번 새로 만들지 않고 다시 씀
   const { gs, from, closed } = nav.buf;
   pathsThisTick++;
@@ -1003,6 +1089,15 @@ function findPath(ax, az, bx, bz) {
   const zone = avoidMoving ? nav.zoneFixed : nav.zoneAll;
   if (zone[start] && zone[goal] && zone[start] !== zone[goal]) return null; // 걸어서는 못 가는 곳 (뒤져 볼 필요 없음)
   gs.fill(Infinity); from.fill(-1); closed.fill(0);
+  if (nav.penOn) { pen.fill(0); nav.penOn = false; }
+  if (hug && nav.expo) { const e = nav.expo; for (let k = 0; k < N; k++) pen[k] = e[k] * hug; nav.penOn = true; }
+  for (const q of spots || []) {
+    const c = cellOf(q.x, q.z), rc = Math.ceil(q.r / nav.CELL);
+    for (let j = Math.max(0, c[1] - rc); j <= Math.min(D - 1, c[1] + rc); j++) for (let i = Math.max(0, c[0] - rc); i <= Math.min(W - 1, c[0] + rc); i++) {
+      const k = 1 - Math.hypot(i - c[0], j - c[1]) * nav.CELL / q.r;
+      if (k > 0) { pen[j * W + i] += q.w * Math.min(1, k * 1.5); nav.penOn = true; }
+    }
+  }
   let hn = 0, hf = heapF, hi = heapI;
   const push = (f, idx) => {
     if (hn === hf.length) { heapF = new Float64Array(hn * 2); heapI = new Int32Array(hn * 2); heapF.set(hf); heapI.set(hi); hf = heapF; hi = heapI; }
@@ -1027,31 +1122,35 @@ function findPath(ax, az, bx, bz) {
     if (closed[cur]) continue;
     if (cur === goal) break;
     closed[cur] = 1;
-    const ci = cur % W, cj = (cur - ci) / W;
-    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-      if (!di && !dj) continue;
-      const ni = ci + di, nj = cj + dj;
-      if (ni < 0 || nj < 0 || ni >= W || nj >= D) continue;
-      const nIdx = nj * W + ni, kind = ok[nIdx];
-      if (!kind || (avoidMoving && kind === 2)) continue;
-      if (di && dj && (!ok[cj * W + ni] || !ok[nj * W + ci])) continue;
-      const cost = gs[cur] + (di && dj ? 1.414 : 1);
+    const ci = cur % W, cj = (cur - ci) / W, ln = link[cur];
+    for (let q = 0; q < 8; q++) {
+      if (!(ln & (1 << q))) continue;
+      const di = DIR8[q][0], dj = DIR8[q][1], ni = ci + di, nj = cj + dj, nIdx = nj * W + ni;
+      if (avoidMoving && ok[nIdx] === 2) continue;
+      const cost = gs[cur] + (di && dj ? 1.414 : 1) * (1 + pen[nIdx]);
       if (cost < gs[nIdx]) { gs[nIdx] = cost; from[nIdx] = cur; push(cost + h(ni, nj), nIdx); }
     }
   }
   if (from[goal] === -1 && goal !== start) return null;
-  const cells = [];
-  for (let c = goal; c !== -1; c = from[c]) { cells.push(cellPos(c % W, Math.floor(c / W))); if (c === start) break; }
-  cells.reverse();
+  const cells = [], at = [];
+  for (let c = goal; c !== -1; c = from[c]) { cells.push(cellPos(c % W, Math.floor(c / W))); at.push(gs[c]); if (c === start) break; }
+  cells.reverse(); at.reverse();
   // 지름길로 다듬기: 똑바로 갈 수 있는 점은 건너뜀
   const out = [];
   let cx = ax, cz = az, k = 0;
   while (k < cells.length) {
     let far = k;
-    for (let m = cells.length - 1; m > k; m--) if (straight(cx, cz, cells[m][0], cells[m][1])) { far = m; break; }
+    for (let m = cells.length - 1; m > k; m--) if (straight(cx, cz, cells[m][0], cells[m][1]) && (!nav.penOn || lineCost(cx, cz, cells[m][0], cells[m][1]) <= (at[m] - (k ? at[k - 1] : 0)) * 1.05 + 0.5)) { far = m; break; }
     out.push(cells[far]); cx = cells[far][0]; cz = cells[far][1]; k = far + 1;
   }
   return out;
+}
+// 똑바로 갔을 때의 비용 (피해 갈 곳을 가로지르는 지름길이면 비싸게 나옴)
+function lineCost(ax, az, bx, bz) {
+  const l = Math.hypot(bx - ax, bz - az) / nav.CELL, n = Math.max(1, Math.ceil(l));
+  let sum = 0;
+  for (let k = 1; k <= n; k++) { const [i, j] = cellOf(ax + (bx - ax) * k / n, az + (bz - az) * k / n); sum += 1 + (nav.pen[j * nav.W + i] || 0); }
+  return sum * l / n;
 }
 function randomWalkPoint(cx, cz, rad) {
   for (let t = 0; t < 30; t++) {
@@ -1247,7 +1346,7 @@ function huntGoal(p, L, now, foe) {
       const d = Math.hypot(gx - p.x, gz - p.z);
       if (d > 9 && p.hp >= 50 && Math.random() < L.flank) {
         const ang = Math.atan2(p.z - gz, p.x - gx) + (Math.random() < 0.5 ? -1 : 1) * (1.1 + Math.random() * 0.6), r = Math.min(12, d * 0.75);
-        const c = nearestWalk(...cellOf(gx + Math.cos(ang) * r, gz + Math.sin(ang) * r));
+        const c = walkCell(gx + Math.cos(ang) * r, gz + Math.sin(ang) * r);
         if (c) b.flank.pt = cellPos(c[0], c[1]);
       }
     }
@@ -1270,18 +1369,93 @@ function brGoal(p, L, now, foe) {
   const inZone = (x, zz) => !z || Math.hypot(x - z.cx, zz - z.cz) < z.r - 3;
   if (L.cover) { const g = coverGoal(p, L, now, foe); if (g) { if (inZone(g[0], g[1])) return g; b.cover = null; b.retreatUntil = 0; } }
   if (!foe) {
-    const want = items.filter((it) => !it.y && Math.hypot(it.x - p.x, it.z - p.z) < 45 && inZone(it.x, it.z) && (
+    const want = items.filter((it) => !it.y && Math.hypot(it.x - p.x, it.z - p.z) < 45 && inZone(it.x, it.z) && !badGoal(b, it.x, it.z, now) && (
       (WEAPON_ITEM[it.kind] && p.gun === 'pistol') || (it.kind === 'band' && p.inv && p.inv.band < CARRY_MAX) ||
       (it.kind === 'shield' && (p.shield || 0) <= 0) || (it.kind === 'invis' && p.inv && p.inv.invis < 1)));
-    if (want.length) { want.sort((a, c) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(c.x - p.x, c.z - p.z)); return [want[0].x, want[0].z]; }
+    const it = nearestItem(p, want);
+    if (it) return [it.x, it.z];
   }
   if (b.mem && now - b.mem.t < (L.mem || 5000)) return huntGoal(p, L, now, foe);
-  if (b.heard && now - b.heard.t < 6000 && inZone(b.heard.x, b.heard.z)) return [b.heard.x, b.heard.z];
-  if (!b.goal || Math.hypot(b.goal[0] - p.x, b.goal[1] - p.z) < 3 || now - b.goalAt > 15000 || !inZone(b.goal[0], b.goal[1])) {
-    b.goalAt = now;
-    return z ? randomWalkPoint(z.cx, z.cz, Math.max(4, z.r * 0.7)) : randomWalkPoint(0, 0, 100);
+  if (b.heard && now - b.heard.t < 6000 && !(b.amb && b.amb.at) && inZone(b.heard.x, b.heard.z)) return [b.heard.x, b.heard.z];
+  if (!foe) { const g = bushGoal(p, L, now, (q) => inZone(q.x, q.z) && (!z || !z.shrink || Math.hypot(q.x - z.next.x, q.z - z.next.z) < z.next.r)); if (g) return g; }
+  return patrolGoal(p, now, inZone);
+}
+// 가까운 순서로 보면서, 걸어서 주울 수 있는 첫 아이템 (갈 수 없는 곳에 있는 것을 붙들고 서 있지 않게)
+function nearestItem(p, list) {
+  list.sort((a, c) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(c.x - p.x, c.z - p.z));
+  return list.find((it) => canReach(p, it.x, it.z, PICKUP_R - 0.15)) || null;
+}
+const badGoal = (b, x, z, now) => !!b.bad && now < b.bad.until && Math.hypot(b.bad.x - x, b.bad.z - z) < 1.5; // 방금 길을 못 찾은 곳
+// 순찰: 맵 전체를 8m 네모로 나눠, 가 본 지 오래됐고 너무 멀지 않은 곳으로 (팀원이 가는 곳은 피해서 흩어짐)
+function patrolGoal(p, now, allow) {
+  const b = p.b, c = b.patrol;
+  b.roam = true;
+  if (c && Math.hypot(c.g[0] - p.x, c.g[1] - p.z) > 2.5 && now - c.at < 20000 && !badGoal(b, c.g[0], c.g[1], now) && (!allow || allow(c.g[0], c.g[1]))) return c.g;
+  let best = null, bs = -Infinity;
+  const half = Math.hypot(MAP.w, MAP.d) / 2;
+  for (let k = 0; k < 24; k++) {
+    const t = nav.tiles[Math.floor(Math.random() * nav.tiles.length)], d = Math.hypot(t.x - p.x, t.z - p.z);
+    if (d < 6 || (allow && !allow(t.x, t.z)) || badGoal(b, t.x, t.z, now)) continue;
+    let s = Math.min(60, (now - (b.seen.get(t.id) || now - 60000)) / 1000) - Math.abs(d - 18) * 0.8 - Math.hypot(t.x, t.z) / half * 14 + Math.random() * 18;
+    if (teamish()) for (const q of players.values()) if (q !== p && q.ai && q.b && q.b.goal && q.team === p.team && q.hp > 0 && Math.hypot(q.b.goal[0] - t.x, q.b.goal[1] - t.z) < 14) s -= 25;
+    if (s > bs) { bs = s; best = t; }
   }
-  return b.goal;
+  const z = !best && allow && zone ? zoneAt(now) : null;
+  b.patrol = { g: best ? [best.x, best.z] : z ? randomWalkPoint(z.cx, z.cz, Math.max(4, z.r * 0.6)) : randomWalkPoint(p.x, p.z, 12), at: now };
+  return b.patrol.g;
+}
+
+// ---------- 부시에 숨기 ----------
+// 부시 안에 있으면 쏘기 전까지 상대에게 안 보임(3.5m 안쪽 빼고). 사람이 숨는 것과 같은 규칙.
+//  기습: 돌아다니다가 가끔 가까운 부시에 들어가 웅크리고, 지나가는 상대가 가까이 오면 쏨. 들키거나, 쏘고 나면 다른 곳으로
+//  회복: 많이 다쳤는데 상대가 안 보이면 부시에서 체력이 찰 때까지 기다림 (어려움부터, 배틀로얄은 붕대가 있어야 하니 제외)
+function pickBush(p, now, maxD, allow) {
+  const b = p.b;
+  let best = null, bs = Infinity;
+  for (const q of nav.bushes) {
+    const d = Math.hypot(q.x - p.x, q.z - p.z);
+    if (d > maxD || (b.bushUsed.get(q.id) || 0) > now || (allow && !allow(q)) || badGoal(b, q.x, q.z, now)) continue;
+    if ([...players.values()].some((o) => o !== p && o.hp > 0 && ((o.ai && o.b && o.b.amb && o.b.amb.id === q.id && !isEnemy(p, o)) || (!o.ai && !isEnemy(p, o) && Math.hypot(o.x - q.x, o.z - q.z) < q.r)))) continue; // 우리 편이 이미 숨은 곳
+    const s = d + Math.random() * 10;
+    if (s < bs) { bs = s; best = q; }
+  }
+  return best;
+}
+function bushGoal(p, L, now, allow, always) {
+  const b = p.b, a = b.amb;
+  if (a) {
+    const inside = Math.hypot(a.x - p.x, a.z - p.z) < 0.9;
+    if (inside && !a.at) { a.at = now; a.until = now + (a.heal ? 14000 : 7000 + Math.random() * 8000); }
+    const healed = a.heal && p.hp >= 80;
+    if (b.hurtAt > a.from || healed || a.shot || now > (a.at ? a.until : a.from + 12000) || (allow && !allow(a))) { leaveBush(b, now); return null; }
+    b.hold = inside;
+    return [a.x, a.z];
+  }
+  if (!nav.bushes.length || carrying(p)) return null;
+  const heal = !!L.wise && !isBr() && p.hp <= 50 && now - (b.hurtAt || 0) < 9000;
+  if (!heal && !always) {
+    if (now < (b.bushAt || 0)) return null;
+    b.bushAt = now + 5000 + Math.random() * 4000; // 몇 초에 한 번씩만 마음먹어 봄 → 늘 숨어만 있지 않게
+    if (Math.random() > (L.bush || 0)) return null;
+    let n = 0, hid = 0; for (const q of players.values()) if (q.ai && q.hp > 0 && !q.out) { n++; if (q.b && q.b.amb) hid++; }
+    if (hid >= Math.max(1, Math.floor(n / 3))) return null; // 한꺼번에 다 숨으면 심심해짐
+  }
+  const q = pickBush(p, now, heal ? 24 : 30, allow);
+  if (!q) return null;
+  b.amb = { x: q.x, z: q.z, id: q.id, r: q.r, from: now, at: 0, until: 0, heal, shot: false };
+  b.path = null;
+  return [q.x, q.z];
+}
+function leaveBush(b, now) { if (!b.amb) return; b.bushUsed.set(b.amb.id, now + 45000); b.amb = null; b.hold = false; b.goal = null; }
+// 부시에 숨은 채로 상대를 봤을 때, 아직 쏘지 않고 참을지. 가까이 왔거나, 등을 보이거나, 멀어지기 시작하면 쏨
+function holdFire(p, foe, fd, L, now) {
+  const a = p.b.amb;
+  if (!a || !a.at || a.shot || !L.wise || p.b.hurtAt > a.from) return false;
+  if (!a.sawAt || a.sawId !== foe.id) { a.sawAt = now; a.sawId = foe.id; a.near = fd; }
+  a.near = Math.min(a.near, fd);
+  a.until = Math.max(a.until, now + 1500);
+  const away = Math.abs(angDiff(yawTo(p.x - foe.x, p.z - foe.z), foe.yaw || 0)) > 1.6; // 상대가 다른 쪽을 보고 있음
+  return !(fd < 14 || botWeapon(p) === 'snipe' || (away && fd < 30) || fd > a.near + 1.5 || now - a.sawAt > 3000);
 }
 function botGoal(p, L, now, foe) {
   const b = p.b;
@@ -1294,44 +1468,151 @@ function botGoal(p, L, now, foe) {
     b.retreatUntil = now + 3500;
     return [far.x, far.z];
   }
-  if (b.retreatUntil > now && p.hp < 80) return b.goal;
+  if (b.retreatUntil > now && p.hp < 80 && b.goal) return b.goal;
+  if (!foe && L.wise && !carrying(p) && (b.amb ? b.amb.heal : p.hp <= 50 && now - (b.hurtAt || 0) < 9000)) { const g = bushGoal(p, L, now); if (g) return g; } // 다쳤으면 부시에서 회복
   // 2) 깃발 뺏기
-  if (ctf) {
-    const mine = ctf.flags[p.team], theirs = ctf.flags[other(p.team)];
-    if (theirs.holder === p.id) return [mine.bx, mine.bz]; // 들고 있으면 곧장 우리 기지로 (우리 깃발이 없어도 찍으면 득점)
-    if (mine.state === 'carried') { const h = findPlayer(mine.holder); if (h) return [h.x, h.z]; } // 우리 깃발 쫓기 (깃발 든 사람은 모두에게 보임)
-    if (mine.state === 'dropped') return [mine.x, mine.z];                     // 떨어진 우리 깃발 되찾기
-    if (b.role === 'def') { if (!b.goal || Math.hypot(b.goal[0] - mine.bx, b.goal[1] - mine.bz) > 9 || Math.random() < 0.05) return randomWalkPoint(mine.bx, mine.bz, 7); return b.goal; }
-    if (theirs.state === 'carried') { const h = findPlayer(theirs.holder); if (h) return randomWalkPoint(h.x, h.z, 3); } // 깃발 든 팀원 호위
-    return [theirs.x, theirs.z];
-  }
-  // 3) 아이템 (체력이 적거나 보호막이 없을 때 가까운 것)
-  const want = items.filter((it) => Math.hypot(it.x - p.x, it.z - p.z) < 14 && (it.kind === 'shield' ? (p.shield || 0) <= 0 : p.hp < 70 || Math.random() < 0.3));
-  if (want.length && !foe) { want.sort((a, c) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(c.x - p.x, c.z - p.z)); return [want[0].x, want[0].z]; }
-  if (rpg && rpg.holder === undefined && Math.hypot(rpg.x - p.x, rpg.z - p.z) < 28) return [rpg.x, rpg.z];
+  if (ctf) return ctfGoal(p, L, now, foe);
+  // 3) 아이템 (보호막·투명 물약이 없을 때 가까운 것)
+  const it = !foe && nearItem(p, now, siteOn() ? 9 : 14);
+  if (it) return it;
+  if (rpg && rpg.holder === undefined && Math.hypot(rpg.x - p.x, rpg.z - p.z) < 28 && canReach(p, rpg.x, rpg.z)) return [rpg.x, rpg.z];
   // 4) 팀전: 거점 (거점을 끈 팀전은 개인전처럼 상대를 찾아다님)
-  if (siteOn() && MAP.site) {
-    const s = MAP.site;
-    if (!b.goal || !(b.goal[0] > s.x0 && b.goal[0] < s.x1 && b.goal[1] > s.z0 && b.goal[1] < s.z1) || Math.random() < 0.04) {
-      return randomWalkPoint((s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2, Math.min(s.x1 - s.x0, s.z1 - s.z0) / 2 - 0.5);
-    }
-    return b.goal;
-  }
-  // 5) 개인전: 마지막으로 본 곳 → 소리 난 곳 → 돌아다니기
+  if (siteOn() && MAP.site) return siteGoal(p, L, now, foe);
+  // 5) 개인전: 마지막으로 본 곳 → 소리 난 곳 → 부시에 숨기 → 돌아다니기
+  if (b.amb && b.amb.at && !foe) { const g = bushGoal(p, L, now); if (g) return g; } // 숨어 있을 땐 소리만 듣고 뛰쳐나가지 않음
   if (b.mem && now - b.mem.t < (L.mem || 5000)) return huntGoal(p, L, now, foe);
-  if (b.heard && now - b.heard.t < 6000) return [b.heard.x, b.heard.z];
-  if (!b.goal || Math.hypot(b.goal[0] - p.x, b.goal[1] - p.z) < 2 || now - b.goalAt > 12000) { b.goalAt = now; return randomWalkPoint(0, 0, Math.min(MAP.w, MAP.d) / 2 - 2); }
-  return b.goal;
+  if (!foe) { const g = bushGoal(p, L, now); if (g) return g; } // 소리를 들었을 때도 가끔은 뛰어가는 대신 부시에서 기다림
+  if (b.heard && now - b.heard.t < 6000 && Math.hypot(b.heard.x - p.x, b.heard.z - p.z) > 3) { b.roam = true; return [b.heard.x, b.heard.z]; }
+  return patrolGoal(p, now);
+}
+function nearItem(p, now, maxD) {
+  if (!items.length) return null;
+  const it = nearestItem(p, items.filter((q) => Math.hypot(q.x - p.x, q.z - p.z) < maxD && !badGoal(p.b, q.x, q.z, now) && (q.kind === 'shield' ? (p.shield || 0) <= 0 : !(p.inv && p.inv.invis > 0))));
+  return it ? [it.x, it.z] : null;
+}
+// 지키는 자리: 후보 몇 곳 중 옆에 기댈 것이 있고(사방이 트이지 않고) 팀원과 떨어진 곳. 몇 초마다 자리를 바꿈
+function postGoal(p, now, key, pick, minMs, maxMs) {
+  const b = p.b;
+  if (b.post && b.post.key === key && now < b.post.until) { b.hold = Math.hypot(b.post.x - p.x, b.post.z - p.z) < 1; return [b.post.x, b.post.z]; }
+  let best = null, bs = -Infinity;
+  for (let k = 0; k < 10; k++) {
+    const q = pick();
+    if (!q || !walkableAt(q[0], q[1]) || (k < 8 && b.post && Math.hypot(b.post.x - q[0], b.post.z - q[1]) < 2.5)) continue;
+    let walls = 0;
+    for (let a = 0; a < 8; a++) if (rayWorld([q[0], 1, q[1]], [Math.sin(a * 0.785), 0, Math.cos(a * 0.785)], 2.2) < 2.2) walls++;
+    let s = (walls >= 1 && walls <= 4 ? 4 : 0) + Math.random() * 3 + (q[2] || 0);
+    for (const o of players.values()) if (o !== p && o.hp > 0 && !isEnemy(p, o)) { const t = o.b && o.b.post ? o.b.post : o; s -= Math.max(0, 4 - Math.hypot(t.x - q[0], t.z - q[1])) * 1.5; }
+    if (s > bs) { bs = s; best = q; }
+  }
+  if (!best) best = [p.x, p.z];
+  b.post = { x: best[0], z: best[1], key, until: now + minMs + Math.random() * (maxMs - minMs) + Math.hypot(best[0] - p.x, best[1] - p.z) / BOT_SPEED * 1000 };
+  return [best[0], best[1]];
+}
+function siteGoal(p, L, now, foe) {
+  const b = p.b, s = MAP.site, cx = (s.x0 + s.x1) / 2, cz = (s.z0 + s.z1) / 2;
+  b.roam = !inSite(p); // 거점까지는 봇마다 다른 길로
+  if (!foe && b.mem && now - b.mem.t < 3500 && Math.hypot(b.mem.x - cx, b.mem.z - cz) < 14 && Math.hypot(b.mem.x - p.x, b.mem.z - p.z) > 2) return huntGoal(p, L, now, foe); // 거점 둘레에서 놓친 상대는 쫓아냄
+  return postGoal(p, now, 'site', () => { const q = [s.x0 + 0.6 + Math.random() * (s.x1 - s.x0 - 1.2), s.z0 + 0.6 + Math.random() * (s.z1 - s.z0 - 1.2)]; return q; }, 3500, 7500);
+}
+function ctfGoal(p, L, now, foe) {
+  const b = p.b, mine = ctf.flags[p.team], theirs = ctf.flags[other(p.team)];
+  const D = (x, z) => Math.hypot(x - p.x, z - p.z);
+  if (theirs.holder === p.id) { b.roam = !!L.wise; return [mine.bx, mine.bz]; } // 들고 있으면 우리 기지로 (우리 깃발이 없어도 찍으면 득점). 상대가 보였던 쪽은 피해 감
+  if (mine.state === 'dropped' && (b.role === 'def' || D(mine.x, mine.z) < 30)) return [mine.x, mine.z]; // 떨어진 우리 깃발 되찾기
+  if (mine.state === 'carried') { // 우리 깃발 쫓기 (깃발 든 사람은 모두에게 보임)
+    const h = findPlayer(mine.holder);
+    if (h) {
+      // 도둑은 자기 기지로 가야 하니까, 내가 그 기지에 더 가까우면 뒤쫓지 않고 앞에서 막음
+      if (L.wise && D(theirs.bx, theirs.bz) < Math.hypot(h.x - theirs.bx, h.z - theirs.bz) - 4) { if (theirs.state === 'base' && D(theirs.x, theirs.z) > 1) return [theirs.x, theirs.z]; if (D(theirs.bx, theirs.bz) > 6) return [theirs.bx, theirs.bz]; }
+      return [h.x + (h.vx || 0) * 0.5, h.z + (h.vz || 0) * 0.5];
+    }
+  }
+  const it = !foe && nearItem(p, now, 8);
+  if (it) return it;
+  // 같이 밀기: 상대가 절반 넘게 쓰러져 있으면 수비수도 이때 같이 공격
+  let foes = 0, down = 0;
+  for (const q of players.values()) if (q.connected && !q.benched && isEnemy(p, q)) { foes++; if (q.hp <= 0) down++; }
+  const rush = L.wise && foes > 1 && down * 2 >= foes && mine.state === 'base';
+  if (b.role === 'def' && !rush) {
+    if (!foe && b.mem && now - b.mem.t < 4000 && Math.hypot(b.mem.x - mine.bx, b.mem.z - mine.bz) < 20) return huntGoal(p, L, now, foe);
+    if (b.amb || (!foe && Math.random() < 0.5)) { const g = bushGoal(p, L, now, (q) => Math.hypot(q.x - mine.bx, q.z - mine.bz) < 20 && canSee(q.x, q.z, mine.bx, mine.bz, 1)); if (g) return g; } // 깃발이 보이는 부시가 있으면 거기서 지키기도 함
+    const ex = theirs.bx - mine.bx, ez = theirs.bz - mine.bz, el = Math.hypot(ex, ez) || 1;
+    return postGoal(p, now, 'def', () => { // 깃발이 보이는 둘레 자리 (상대가 오는 쪽을 조금 더 좋아함)
+      const a = Math.random() * 6.283, r = 3 + Math.random() * 7, x = mine.bx + Math.cos(a) * r, z = mine.bz + Math.sin(a) * r;
+      return walkableAt(x, z) && canSee(x, z, mine.bx, mine.bz, 1) ? [x, z, (Math.cos(a) * ex + Math.sin(a) * ez) / el * 2] : null;
+    }, 4500, 9000);
+  }
+  if (theirs.state === 'carried') { const h = findPlayer(theirs.holder); if (h) { const a = p.id * 2.4; return [h.x + Math.cos(a) * 2.5, h.z + Math.sin(a) * 2.5]; } } // 깃발 든 팀원 호위
+  b.roam = true;
+  return [theirs.x, theirs.z];
 }
 
 function newBrain(p, now) {
-  return { path: null, goal: null, goalAt: 0, planAt: 0, target: null, fireAt: 0, strafe: 1, strafeAt: 0, stuckAt: now, sx: p.x, sz: p.z, role: 'att', aimStart: 0, retreatUntil: 0 };
+  return { path: null, goal: null, planAt: 0, target: null, fireAt: 0, strafe: 1, strafeAt: 0, stuckAt: now, sx: p.x, sz: p.z, role: 'att', aimStart: 0, retreatUntil: 0,
+    graves: [], known: new Map(), seen: new Map(), bushUsed: new Map(), bushAt: now + Math.random() * 6000, amb: null, post: null, route: null, look: null, hold: false, roam: false, patrol: null, bad: null, jam: 0 };
+}
+const HUG = 3; // 트인 곳을 피하는 정도 (0: 신경 안 씀. 크게 하면 벽을 따라 멀리 돌아감)
+// 길 고르기: 같은 목표라도 봇마다, 판마다 다른 길로 (가는 길 중간에 '피해 갈 곳'을 아무 데나 두엇 찍어 둠).
+// 어려움부터는 얼마 전에 쓰러진 자리, 깃발을 들었을 땐 방금 상대를 본 자리도 피해 감
+function routeSpots(p, L, g, now) {
+  const b = p.b, d = Math.hypot(g[0] - p.x, g[1] - p.z);
+  if (!b.roam || d < 8) { if (!b.roam) b.route = null; return null; }
+  if (!b.route || Math.hypot(b.route.x - g[0], b.route.z - g[1]) > 8) {
+    const pts = [], dx = (g[0] - p.x) / d, dz = (g[1] - p.z) / d, r = Math.min(13, 4 + d * 0.13);
+    for (let k = 0; k < (d > 14 ? 3 : 1); k++) { const u = (0.2 + Math.random() * 0.6) * d, v = (Math.random() - 0.5) * 0.7 * d; pts.push({ x: p.x + dx * u - dz * v, z: p.z + dz * u + dx * v, r, w: 0.6 + Math.random() * 1.2 }); }
+    b.route = { x: g[0], z: g[1], pts };
+  }
+  const out = b.route.pts.slice();
+  if (L.wise) {
+    for (const q of b.graves) if (now - q.t < 25000 && Math.hypot(q.x - g[0], q.z - g[1]) > 8) out.push({ x: q.x, z: q.z, r: 8, w: 2 });
+    if (carrying(p)) for (const q of b.known.values()) if (now - q.t < 6000) out.push({ x: q.x, z: q.z, r: 12, w: 3 });
+  }
+  return out;
+}
+// 상대가 안 보일 때 어디를 볼지. 서 있으면 멀리까지 트인 쪽을 차례로 훑고, 걸을 땐 앞을 보다가 가끔 옆을 살핌
+function lookYaw(p, now, fwd) {
+  const b = p.b;
+  if (!b.look || now > b.look.until || b.look.move !== (fwd !== null)) {
+    const move = fwd !== null, glance = move && b.look && !b.look.side;
+    let yaw = p.yaw, best = -1;
+    if (!move || glance) for (let k = 0; k < 6; k++) {
+      const off = move ? (Math.random() < 0.5 ? -1 : 1) * (0.4 + Math.random() * 0.6) : (Math.random() - 0.5) * 6.283, a = move ? fwd + off : p.yaw + off;
+      const s = rayWorld([p.x, 1.4, p.z], [-Math.sin(a), 0, -Math.cos(a)], 28) * (0.55 + Math.random() * 0.45) - (!move && Math.abs(off) < 0.5 ? 8 : 0);
+      if (s > best) { best = s; yaw = move ? off : a; }
+    }
+    b.look = { move, side: glance, yaw, until: now + (move ? (glance ? 300 + Math.random() * 350 : 1300 + Math.random() * 2200) : 800 + Math.random() * 1200) };
+  }
+  if (fwd === null) return b.look.yaw;
+  return b.look.side ? fwd + b.look.yaw : fwd;
+}
+// 다른 사람과 몸이 겹치지 않게 조금씩 비켜 섬 (피하는 방향)
+function sidestep(p) {
+  let x = 0, z = 0;
+  for (const q of players.values()) {
+    if (q === p || q.hp <= 0 || !q.connected || q.benched || q.out) continue;
+    const dx = p.x - q.x, dz = p.z - q.z;
+    if (Math.abs(dx) > 1.2 || Math.abs(dz) > 1.2 || (q.y || 0) > 1.5) continue;
+    const d = Math.hypot(dx, dz);
+    if (d >= 1.2) continue;
+    const k = (1.2 - d) / 1.2 * 1.5;
+    if (d < 0.05) { x += Math.cos(p.id) * k; z += Math.sin(p.id) * k; } else { x += dx / d * k; z += dz / d * k; }
+  }
+  return [x, z];
+}
+// 길의 다음 점으로 가는 방향 (닿은 점은 지움). 길이 없거나 다 왔으면 null
+function pathDir(p, b) {
+  while (b.path && b.path.length) {
+    const w = b.path[0], l = Math.hypot(w[0] - p.x, w[1] - p.z);
+    if (l >= 0.5) return [(w[0] - p.x) / l, (w[1] - p.z) / l];
+    b.path.shift();
+  }
+  return null;
 }
 function botThink(p, now, dt) {
   const L = BOT_LEVELS[p.lvl || botLevel];
   if (!p.b) p.b = newBrain(p, now);
   const b = p.b;
-  if (p.hp <= 0 || p.out) { b.path = null; b.target = null; b.cover = null; b.lost = null; b.flank = null; return; }
+  if (p.hp <= 0 || p.out) { b.path = null; b.goal = null; b.target = null; b.foeId = null; b.cover = null; b.lost = null; b.flank = null; b.mem = null; b.heard = null; b.post = null; b.route = null; b.amb = null; b.hold = false; b.patrol = null; return; }
   // 볼 수 있는 적 중 가장 가까운 상대 (보는 계산은 0.15초마다, 그 사이엔 같은 상대를 따라감)
   let foe = null, fd = Infinity, fw = Infinity;
   if (now >= (b.seeAt || 0)) {
@@ -1342,11 +1623,11 @@ function botThink(p, now, dt) {
       if (Math.abs(t.x - p.x) > sightR || Math.abs(t.z - p.z) > sightR) continue;
       if (!botSees(p, t, L, now)) continue;
       const d = Math.hypot(t.x - p.x, t.z - p.z);
-      let w = d;
+      b.known.set(t.id, { x: t.x, z: t.z, t: now });
+      let w = b.target === t.id ? d * 0.8 : d; // 싸우던 상대를 조금 먼저 (거리가 비슷한 둘 사이에서 왔다 갔다 하지 않게)
       if (L.focus) { // 가까운 순서가 기본이지만, 나를 쏘는 상대·깃발 든 상대·싸우던 상대를 먼저
         if (b.hurtBy === t.id && now - b.hurtAt < 2500) w *= 0.6;
         if (carrying(t)) w *= 0.5;
-        if (b.target === t.id) w *= 0.8;
       }
       if (w < fw) { fw = w; fd = d; foe = t; }
     }
@@ -1380,16 +1661,17 @@ function botThink(p, now, dt) {
     b.target = null;
   }
   // 바라보는 방향: 적 > 맞은 쪽 > 소리 난 쪽 > 가는 방향
-  let wantYaw = p.yaw;
+  let wantYaw = p.yaw, calm = false; // calm: 급할 것 없이 둘러보는 중 (고개를 천천히 돌림)
   if (foe) wantYaw = yawTo(foe.x - p.x, foe.z - p.z);
   else if (b.hurtAt && now - b.hurtAt < 1500 && b.heard) wantYaw = yawTo(b.heard.x - p.x, b.heard.z - p.z);
   else if (b.heard && now - b.heard.t < 1200) wantYaw = yawTo(b.heard.x - p.x, b.heard.z - p.z);
   else if (b.cover && b.lost && now - b.lost.t < 12000 && Math.hypot(b.cover.x - p.x, b.cover.z - p.z) < 1.5 && Math.hypot(b.lost.x - p.x, b.lost.z - p.z) > 1.5) wantYaw = yawTo(b.lost.x - p.x, b.lost.z - p.z); // 숨은 자리에서는 상대가 따라 들어올 모서리를 겨눔
   else if (L.hold && b.mem && now - b.mem.t < 2500) wantYaw = yawTo(b.mem.x - p.x, b.mem.z - p.z); // 놓친 상대가 사라진 자리를 겨눔
-  else if (b.path && b.path.length) wantYaw = yawTo(b.path[0][0] - p.x, b.path[0][1] - p.z);
-  const turn = L.turn * dt, dy = angDiff(wantYaw, p.yaw);
+  else { const w = b.path && b.path.length && !b.hold ? b.path[0] : null; calm = true; wantYaw = lookYaw(p, now, w ? yawTo(w[0] - p.x, w[1] - p.z) : null); }
+  const turn = (calm ? Math.min(L.turn, b.hold ? 3.2 : 6) : L.turn) * dt, dy = angDiff(wantYaw, p.yaw);
   p.yaw += Math.max(-turn, Math.min(turn, dy));
-  p.pitch = 0;
+  const wantPitch = foe ? Math.atan2((foe.y || 0) + BOT_CHEST - BOT_EYE, Math.max(1, fd)) : 0;
+  p.pitch += Math.max(-turn, Math.min(turn, wantPitch - p.pitch));
   // 길 정하기 (0.6초마다, 목표가 바뀌면 다시)
   if (L.cover) { // 체력이 후퇴선 아래로 떨어지거나 장전이 시작되면 바로 다시 판단 (엄폐를 늦지 않게)
     const weak = p.hp <= L.retreat || p.reloadUntil > now;
@@ -1398,10 +1680,14 @@ function botThink(p, now, dt) {
   }
   if (now >= b.planAt && pathsThisTick < PATHS_PER_TICK) {
     b.planAt = now + 600 + Math.random() * 300;
-    const g = botGoal(p, L, now, foe);
-    if (g && (!b.goal || Math.hypot(g[0] - b.goal[0], g[1] - b.goal[1]) > 1.5 || !b.path || !b.path.length)) {
-      b.goal = g; b.goalAt = b.goalAt || now;
-      b.path = findPath(p.x, p.z, g[0], g[1]);
+    for (const t of nav.tiles) if (Math.abs(t.x - p.x) < 6 && Math.abs(t.z - p.z) < 6) b.seen.set(t.id, now);
+    b.hold = false; b.roam = false;
+    const was = b.goal, g = botGoal(p, L, now, foe);
+    if (g && b.hold && Math.hypot(g[0] - p.x, g[1] - p.z) < 1) { b.goal = g; b.path = null; } // 지키는 자리에 다 왔음
+    else if (g && (!was || Math.hypot(g[0] - was[0], g[1] - was[1]) > 1.5 || !b.path || !b.path.length)) {
+      b.goal = g;
+      b.path = Math.hypot(g[0] - p.x, g[1] - p.z) < 0.6 ? null : findPath(p.x, p.z, g[0], g[1], routeSpots(p, L, g, now), L.wise && b.roam ? HUG : 0);
+      if (b.path === null && Math.hypot(g[0] - p.x, g[1] - p.z) > 2) { b.bad = { x: g[0], z: g[1], until: now + 10000 }; b.goal = null; b.post = null; if (b.amb) leaveBush(b, now); } // 갈 수 없는 곳: 한동안 잊음
     }
   }
   // 움직이기: 싸울 때는 거리 유지 + 옆으로 피하기, 아니면 길 따라가기
@@ -1409,49 +1695,56 @@ function botThink(p, now, dt) {
   const carryMul = carrying(p) ? 0.85 : 1;
   const atCover = b.cover && Math.hypot(b.cover.x - p.x, b.cover.z - p.z) < 1; // 숨은 자리까지 들켰으면 가만히 서 있지 않고 싸움
   const fighting = foe && !carrying(p) && (!(b.retreatUntil > now) || atCover);
-  if (fighting) {
+  const lurk = foe && b.amb && b.amb.at && !(b.hurtAt > b.amb.from) && !(b.amb.shot && now - b.amb.shot > 2600); // 부시에 숨어서 노리는 중: 움직이지 않음 (쏘기 시작한 뒤에도 잠깐은 그 자리에서)
+  if (foe && b.amb && !lurk && (b.amb.shot || b.hurtAt > b.amb.from)) leaveBush(b, now);
+  const way = pathDir(p, b);
+  if (lurk) { /* 가만히 */ } else if (fighting) {
     const tx = (foe.x - p.x) / (fd || 1), tz = (foe.z - p.z) / (fd || 1);
     if (now > b.strafeAt) { b.strafeAt = now + (L.juke ? 350 + Math.random() * 800 : 600 + Math.random() * 900); b.strafe = Math.random() < 0.5 ? -1 : 1; b.dodge = Math.random() < L.strafe; }
-    if (L.juke) {
-      if (b.hurtAt && b.hurtAt !== b.jukeAt && now - b.hurtAt < 250) { b.jukeAt = b.hurtAt; b.dodge = true; if (Math.random() < 0.6) b.strafe = -b.strafe; } // 맞으면 방향을 바꿈
-      const sx = -tz * b.strafe * 1.3, sz = tx * b.strafe * 1.3; // 피할 쪽이 벽·물·낭떠러지면 반대쪽으로
-      if (!walkableAt(p.x + sx, p.z + sz, p.x, p.z) && walkableAt(p.x - sx, p.z - sz, p.x, p.z)) b.strafe = -b.strafe;
+    if (L.juke && b.hurtAt && b.hurtAt !== b.jukeAt && now - b.hurtAt < 250) { b.jukeAt = b.hurtAt; b.dodge = true; if (Math.random() < 0.6) b.strafe = -b.strafe; } // 맞으면 방향을 바꿈
+    if (b.dodge) { // 피할 쪽이 벽·물·낭떠러지면 반대쪽으로. 양쪽 다 막혔으면 옆으로는 안 움직임 (벽에 대고 비비지 않게)
+      const free = (k) => walkableAt(p.x - tz * k * 1.1, p.z + tx * k * 1.1, p.x, p.z);
+      if (!free(b.strafe)) { if (free(-b.strafe)) b.strafe = -b.strafe; else b.dodge = false; }
     }
-    if (b.dodge) { mx += -tz * b.strafe; mz += tx * b.strafe; }
-    const keep = L.keep;
-    if (keep && fd < keep) { mx -= tx * 0.8; mz -= tz * 0.8; }
-    else if (fd > 22 && b.path && b.path.length) { const w = b.path[0]; const l = Math.hypot(w[0] - p.x, w[1] - p.z) || 1; mx += (w[0] - p.x) / l; mz += (w[1] - p.z) / l; }
-    else if (siteOn() || ctf) { if (b.path && b.path.length) { const w = b.path[0]; const l = Math.hypot(w[0] - p.x, w[1] - p.z) || 1; mx += (w[0] - p.x) / l * 0.7; mz += (w[1] - p.z) / l * 0.7; } }
-  } else if (b.path && b.path.length) {
-    const w = b.path[0];
-    const l = Math.hypot(w[0] - p.x, w[1] - p.z);
-    if (l < 0.5) b.path.shift();
-    else { mx = (w[0] - p.x) / l; mz = (w[1] - p.z) / l; }
-  }
+    const push = !!ctf && !!way && b.role === 'att' && !b.amb && fd > 2.5; // 깃발 공격수: 서서 싸우지 않고, 지그재그로 피하며 깃발로 밀고 들어감
+    if (b.dodge) { const k = push ? 0.6 : 1; mx += -tz * b.strafe * k; mz += tx * b.strafe * k; }
+    const kd = botWeapon(p), keep = !L.keep ? 0 : kd === 'snipe' ? L.keep + 8 : kd === 'rpg' ? L.keep + 1 : L.keep; // 저격총은 더 멀리서
+    if (push) { mx += way[0]; mz += way[1]; }
+    else if (keep && fd < keep) { mx -= tx * 0.8; mz -= tz * 0.8; }
+    else if (fd > 22 && way) { mx += way[0]; mz += way[1]; }
+    else if ((siteOn() || ctf) && way) { mx += way[0] * 0.8; mz += way[1] * 0.8; }
+  } else if (way && !b.hold) { mx = way[0]; mz = way[1]; }
+  if (!lurk && !(b.amb && b.amb.at)) { const [sx, sz] = sidestep(p); if (sx || sz) { const l = Math.hypot(mx, mz); if (l > 1) { mx /= l; mz /= l; } mx += sx; mz += sz; } }
   const ml = Math.hypot(mx, mz);
   b.moving = ml > 0.1;
-  if (ml > 0.01) {
-    const step = BOT_SPEED * carryMul * dt / ml;
+  if (ml > 0.05) {
+    const step = BOT_SPEED * carryMul * dt / Math.max(1, ml);
     const nx = p.x + mx * step, nz = p.z + mz * step;
-    if (walkableAt(nx, nz, p.x, p.z)) { p.x = nx; p.z = nz; }
-    else if (walkableAt(nx, p.z, p.x, p.z)) p.x = nx;
-    else if (walkableAt(p.x, nz, p.x, p.z)) p.z = nz;
-    else { b.strafe = -b.strafe; b.path = null; b.planAt = 0; } // 막혔으면 (다리가 접혔으면 다른 다리로) 길을 다시 찾음
+    if (walkableAt(nx, nz, p.x, p.z)) { p.x = nx; p.z = nz; b.jam = 0; }
+    else if (Math.abs(nx - p.x) > 0.02 && walkableAt(nx, p.z, p.x, p.z)) p.x = nx;
+    else if (Math.abs(nz - p.z) > 0.02 && walkableAt(p.x, nz, p.x, p.z)) p.z = nz;
+    else if (++b.jam > 6 && !fighting) { // 계속 막히면 가장 가까운 설 수 있는 칸으로 빠져나옴
+      const c = nearestWalk(...cellOf(p.x, p.z)), q = c && cellPos(c[0], c[1]), l = q ? Math.hypot(q[0] - p.x, q[1] - p.z) : 0, k = Math.min(l, BOT_SPEED * dt) / (l || 1);
+      if (l > 0.05 && nav.ok[c[1] * nav.W + c[0]] === 1) { p.x += (q[0] - p.x) * k; p.z += (q[1] - p.z) * k; } else b.jam = 0;
+      b.path = null;
+    } else { b.strafe = -b.strafe; b.path = null; b.planAt = Math.min(b.planAt, now + 100); } // 막혔으면 (다리가 접혔으면 다른 다리로) 길을 다시 찾음
   }
   // 싸우는 중 상대가 너무 멀면 다가감
   // 끼어서 못 움직이면 다른 곳으로
   if (now - b.stuckAt > 2500) {
-    if (Math.hypot(p.x - b.sx, p.z - b.sz) < 0.6 && !fighting && !b.cover) { b.goal = randomWalkPoint(p.x, p.z, 10); b.path = findPath(p.x, p.z, b.goal[0], b.goal[1]); }
+    if (Math.hypot(p.x - b.sx, p.z - b.sz) < 0.6 && !fighting && !b.cover && !b.hold && !lurk) { b.goal = randomWalkPoint(p.x, p.z, 10); b.post = null; b.patrol = null; b.path = findPath(p.x, p.z, b.goal[0], b.goal[1]); }
     b.stuckAt = now; b.sx = p.x; b.sz = p.z;
   }
   // 쏘기: 발견하고 반응 시간이 지났고, 대충 그쪽을 보고 있을 때
   const wk = botWeapon(p);
   const range = wk === 'snipe' ? BOT_SIGHT : wk === 'pistol' ? 30 : wk === 'mg' ? 38 : 42; // 너무 먼 상대에게는 쏘지 않음 (저격 제외)
   if (foe && fd <= range && now >= b.fireAt && Math.abs(angDiff(yawTo(foe.x - p.x, foe.z - p.z), p.yaw)) < 0.25 && now >= p.safeUntil - 1000) {
+    if (holdFire(p, foe, fd, L, now)) return;
     const kind = botWeapon(p);
     if (kind === 'snipe' && now - b.aimStart < L.scope) return; // 저격은 조준경을 보고 쏨
     if (kind === 'rpg' && fd < 3) return;                        // 너무 가까우면 로켓을 쏘지 않음
     if (botShoot(p, foe, L, now)) {
+      if (b.amb && b.amb.at && !b.amb.shot) b.amb.shot = now;
       const gap = kind === 'mg' ? (b.burst = (b.burst || 0) + 1) % 10 === 0 ? 350 + Math.random() * 250 : 75
         : kind === 'rpg' ? RPG_MIN_MS + 150 + Math.random() * 300
         : kind === 'snipe' ? 1100 + Math.random() * 500
@@ -1463,6 +1756,7 @@ function botThink(p, now, dt) {
   }
 }
 
+let botTurn = 0;
 function botsTick(now, dt) {
   // 모든 사람의 속도 (미리 보고 쏘기용)
   for (const p of players.values()) {
@@ -1474,10 +1768,10 @@ function botsTick(now, dt) {
   }
   if (!nav) return;
   pathsThisTick = 0;
-  for (const p of players.values()) {
-    if (!p.ai || p.benched || p.out) continue;
-    botThink(p, now, dt);
-  }
+  // 먼저 움직이는 봇이 늘 유리하지 않게, 박자마다 시작하는 차례를 바꿈
+  const list = [...players.values()].filter((p) => p.ai && !p.benched && !p.out);
+  botTurn++;
+  for (let k = 0; k < list.length; k++) botThink(list[(k + botTurn) % list.length], now, dt);
 }
 
 function toLobby() {
@@ -1576,6 +1870,7 @@ function endGame(who) {
 
 function kill(target, now) {
   target.hp = 0;
+  if (target.ai && target.b) { const g = target.b.graves; g.push({ x: target.x, z: target.z, t: now }); if (g.length > 2) g.shift(); } // 쓰러진 자리를 기억 (다음엔 다른 길로)
   target.deaths++;
   target.respawnAt = now + (dummy(target) ? BOT_RESPAWN_MS : RESPAWN_MS);
   if (rpg && rpg.holder === target.id) { rpg = null; sendAll({ t: 'item', k: 'rpg', ev: 'gone', by: target.id }); }
