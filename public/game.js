@@ -620,6 +620,7 @@ function buildWorld() {
   hemi.intensity = TH.light[0]; sun.intensity = TH.light[1];
   sun.color.set(TH.sun || '#ffffff'); hemi.color.set(TH.hemi ? TH.hemi[0] : '#ffffff'); hemi.groundColor.set(TH.hemi ? TH.hemi[1] : '#8d93a6');
   sun.position.set(...(TH.sunPos || [12, 24, 7]));
+  if (DECO && DECO.end && DECO !== TH.deco) DECO.end();
   DECO = TH.deco || null;
   if (DECO) DECO.begin({ lite, map });
   worldLite = lite;
@@ -2092,6 +2093,9 @@ let splatIM = null;
 const _sm = new THREE.Matrix4(), _sq = new THREE.Quaternion(), _sp = new THREE.Vector3(), _ss = new THREE.Vector3(), _sn = new THREE.Vector3(), _sc = new THREE.Color(), _rz = new THREE.Quaternion();
 function makeSplatLayer() {
   const mat = new THREE.MeshBasicMaterial({ color: '#ffffff', polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide });
+  // 자국의 깊이만 눈 쪽으로 0.14m 당김 (자리 · 크기는 그대로, 바닥 자국은 뺌)
+  if (DECO && DECO.splatPull) mat.onBeforeCompile = (s) => { s.vertexShader = s.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+  if (instanceMatrix[2].y < .5 * length(instanceMatrix[2].xyz)) { float d = length(mvPosition.xyz); vec4 q = projectionMatrix * vec4(mvPosition.xyz * (1. - min(.14, d * .5) / d), 1.); gl_Position.z = q.z / q.w * gl_Position.w; }`); };
   const im = new THREE.InstancedMesh(splatGeo, mat, MAX_SPLATS);
   im.count = 0; im.frustumCulled = false;
   im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -2776,7 +2780,7 @@ function renderFloor() {
   if (t === floorShown) return;
   floorShown = t;
   els.floorv.classList.toggle('on', n > 0);
-  if (n) { els.floorv.textContent = t; els.floorv.style.background = n === 1 && t === map.outName ? '#3f5f8a' : FLOOR_COLOR[n - 1]; }
+  if (n) { els.floorv.textContent = t; els.floorv.style.background = n === 1 && (t === map.outName || roomIn && roomIn[6]) ? '#3f5f8a' : FLOOR_COLOR[n - 1]; }
 }
 // 방이 있는 맵(학교)은 '2층 · 도서관', 건물 밖은 '운동장', 나머지는 '2층'. 문턱에서 이름이 깜빡이지 않게 방은 0.3m 들어가야 바뀜
 let roomIn = null;
@@ -2784,7 +2788,7 @@ function placeName(n) {
   if (!map.rooms) return n + '층';
   const at = (r, m) => r[5] === n - 1 && me.x > r[1] + m && me.x < r[2] - m && me.z > r[3] + m && me.z < r[4] - m;
   if (!roomIn || !map.rooms.includes(roomIn) || !at(roomIn, -0.3) || map.rooms.some((r) => r !== roomIn && at(r, 0.3))) roomIn = map.rooms.find((r) => at(r, 0)) || null;
-  return roomIn ? n + '층 · ' + roomIn[0] : n === 1 ? map.outName : n + '층';
+  return roomIn ? (roomIn[6] ? '' : n + '층 · ') + roomIn[0] : n === 1 ? map.outName : n + '층';
 }
 
 function renderHp() {
@@ -3279,6 +3283,8 @@ export async function prepare() {
   if (!running) warmDraw();
 }
 
+// 대기실에서 고른 맵의 그림을 미리 받아 둠 (민사고)
+export function premap(k, l) { const m = !running && prepared && maps && maps[k], d = m && THEMES[m.theme] && THEMES[m.theme].deco; if (d && d.preload) d.preload(l); }
 export async function start(a) {
   api = a;
   await init();

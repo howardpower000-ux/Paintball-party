@@ -40,7 +40,7 @@ const OT = {
 };
 // ───────── 만들기 도구 (원본 그대로) ─────────
 export class Builder { constructor() { this.b = {}; this.M = new THREE.Matrix4(); this.st = []; }
-  buf(k) { return this.b[k] ??= { p: [], n: [], c: [], u: [], l: [], i: [], v: 0 }; }
+  buf(k) { return this.b[k] || (this.b[k] = { p: [], n: [], c: [], u: [], l: [], i: [], v: 0 }); }
   at(x, y, z, r, f) { this.st.push(this.M.clone()); this.M.multiply(new THREE.Matrix4().makeRotationY(r).setPosition(x, y, z)); f(this); this.M = this.st.pop(); return this; }
   vert(B, p, n, c, u, l) { const a = V(...p).applyMatrix4(this.M), q = V(...n).transformDirection(this.M); B.p.push(a.x, a.y, a.z); B.n.push(q.x, q.y, q.z); B.c.push(...c); B.u.push(...u); B.l.push(...l); return B.v++; }
   quad(k, a, b, c, d, col, uv = [[0, 0], [1, 0], [1, 1], [0, 1]], l = [0, 1]) { const B = this.buf(k), n = V(...b).sub(V(...a)).cross(V(...d).sub(V(...a))); if (n.lengthSq() < 1e-9) n.copy(V(...c).sub(V(...b)).cross(V(...d).sub(V(...b)))); n.normalize(); const N = [n.x, n.y, n.z], C = Array.isArray(col) ? col : Col(col), i = [a, b, c, d].map((p, j) => this.vert(B, p, N, C, uv[j], l)); B.i.push(i[0], i[1], i[2], i[0], i[2], i[3]); return this; }
@@ -310,7 +310,7 @@ function outMat() {
     void main(){ vec3 n=normalize(vN),V=normalize(cameraPosition-vP); if(!gl_FrontFacing) n=-n; vec3 tx=texture(uT,vec3(vU,vK.x)).rgb, base=tx*vC.rgb; float sh=shd(vP,n);
       if(vK.z>1.5){ gl_FragColor=vec4(out3(base),1.); return; }
       if(vK.z>.5){ vec3 F0=mix(vec3(.04),base,.55); float f=p5(1.-max(dot(n,V),0.)); vec3 R=reflect(-V,n); vec3 c=base*.45*(SUNC*max(dot(n,uSun),0.)*sh+amb(n))+mix(skyc(R),vec3(.153,.159,.08),smoothstep(.02,-.12,R.y))*(F0+(1.-F0)*f*.8)*.42; float s=pow(max(dot(R,uSun),0.),220.)*sh; gl_FragColor=vec4(out3(c+SUNC*s*.8),1.); return; }
-      ${LITE ? '' : `if(vK.y>0.){ float l=tx.g; vec2 dh=vec2(dFdx(l),dFdy(l))*vK.y; vec3 sx=dFdx(vP),sy=dFdy(vP); vec3 r1=cross(sy,n),r2=cross(n,sx); float d=dot(sx,r1); float fd=length(sx)+length(sy); n=normalize(mix(normalize(abs(d)*n-sign(d)*(dh.x*r1+dh.y*r2)*.55),n,smoothstep(.02,.12,fd))); }`}
+      ${LITE ? '' : `if(vK.y>0.){ vec2 ux=dFdx(vU),uy=dFdy(vU); vec2 dh=(vec2(textureGrad(uT,vec3(vU+ux,vK.x),ux,uy).g,textureGrad(uT,vec3(vU+uy,vK.x),ux,uy).g)-tx.g)*vK.y; vec3 sx=dFdx(vP),sy=dFdy(vP); vec3 r1=cross(sy,n),r2=cross(n,sx); float d=dot(sx,r1); float fd=length(sx)+length(sy); n=normalize(mix(normalize(abs(d)*n-sign(d)*(dh.x*r1+dh.y*r2)*.55),n,smoothstep(.02,.12,fd))); }`}
       vec3 c=base*(SUNC*max(dot(n,uSun),0.)*sh+amb(n)); float f=p5(1.-max(dot(n,V),0.)); c+=skyc(reflect(-V,n))*(.012+f*.10)*(vK.y>2.?1.:.4)*(.4+.6*sh);
       gl_FragColor=vec4(out3(c),1.); }` });
 }
@@ -328,7 +328,7 @@ export function skirtMat() {
 }
 // 나뭇잎 카드 (가운데가 뚫린 그림). inst: 인스턴스마다 색
 export function leafMat(kind, front) {
-  return new THREE.ShaderMaterial({ side: front ? THREE.FrontSide : THREE.DoubleSide, uniforms: { ...outUni(), uMap: { value: TX[kind] ??= leafT(kind) } },
+  return new THREE.ShaderMaterial({ side: front ? THREE.FrontSide : THREE.DoubleSide, uniforms: { ...outUni(), uMap: { value: TX[kind] || (TX[kind] = leafT(kind)) } },
     vertexShader: 'attribute vec3 color; varying vec3 vP,vN,vC; varying vec2 vU; void main(){ mat4 M=modelMatrix; vC=color;\n#ifdef USE_INSTANCING\nM=M*instanceMatrix;\n#endif\n#ifdef USE_INSTANCING_COLOR\nvC*=instanceColor;\n#endif\nvU=uv; vec4 w=M*vec4(position,1.); vP=w.xyz; vN=normalize(mat3(M)*normal); gl_Position=projectionMatrix*viewMatrix*w; }',
     fragmentShader: 'uniform sampler2D uMap; varying vec3 vP,vN,vC; varying vec2 vU;\n' + FILM + amb() + 'uniform vec3 uSun;\n' + 'void main(){ vec4 t=texture2D(uMap,vU); if(t.a<.42) discard; vec3 n=normalize(vN); gl_FragColor=vec4(out3(t.rgb*vC*(SUNC*max(dot(n,uSun),0.)+amb(n))),1.); }' });
 }
@@ -412,6 +412,8 @@ export function begin(lite) {
   seeded(3, () => { TX.out = arrayTex(ol.map((t) => OT[t]), LITE ? 256 : 512, 'out'); });
   TX.noise = (() => { const n = 256, c = cv(n), g = c.getContext('2d'), d = g.createImageData(n, n); seeded(5, () => { for (let i = 0; i < n * n; i++) { const v = 110 + rnd() * 90 + (rnd() < .06 ? 50 : 0); d.data.set([v, v, v, 255], i * 4); } }); g.putImageData(d, 0, 0); const o = cv(n); o.getContext('2d').drawImage(c, 0, 0); for (let i = 0; i < 8; i++) { g.globalAlpha = .05 / (.65 + .05 * i); const q = i * .785, m = i % 2 ? 2 : 1.2; g.drawImage(o, Math.cos(q) * m, Math.sin(q) * m); } return texOf(c, true, false); })();
 }
+// 대기실에서 미리: 무늬 묶음을 그려 둠 (begin · finishIn이 다시 씀)
+export function prewarm(lite) { if (TX || DONE.has('out' + (lite ? 256 : 512))) return; LITE = !!lite; const a = [...new Set(Object.keys(OM).map((k) => OM[k][0]))], b = [...new Set(Object.keys(IM).filter((k) => !/^sg\d/.test(k)).map((k) => IM[k][0] || 'plain'))]; seeded(3, () => arrayTex(a.map((t) => OT[t]), LITE ? 256 : 512, 'out')); seeded(4, () => arrayTex(b.map((t) => IT[t]), LITE ? 128 : 256, b.join())); }
 export const dim = () => TX && TX.dim.value;
 export const newIB = (i, k, H) => { const b = new IB(PAPER, k, H); b.bi = i; return b; };
 // 바깥 덩어리들 [이름별 Builder 목록] → 메시
@@ -435,7 +437,8 @@ export function shadowOnce(casters, world, box = [-46, 46, -1, 15, -27, 27]) {
   const [ax, bx, ay, by, az, bz] = box, sun = TX.sun.value, cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); cam.position.copy(sun).multiplyScalar(80); cam.lookAt(0, 0, 0); cam.updateMatrixWorld(true);
   const inv = cam.matrixWorldInverse, b = new THREE.Box3(); for (const x of [ax, bx]) for (const y of [ay, by]) for (const z of [az, bz]) b.expandByPoint(V(x, y, z).applyMatrix4(inv)); Object.assign(cam, { left: b.min.x, right: b.max.x, bottom: b.min.y, top: b.max.y, near: -b.max.z - 1, far: -b.min.z + 1 }); cam.updateProjectionMatrix();
   const n = LITE ? 1024 : 2048; let done = false; const tx = TX;
-  trigger.onBeforeRender = (r) => { if (done) return; done = true; trigger.visible = false;
+  let hook = false;
+  trigger.onBeforeRender = (r) => { if (done) return; done = true; trigger.visible = false; if (!hook) { hook = true; r.domElement.addEventListener('webglcontextrestored', () => { if (TX === tx) { tx.shOn.value = 0; tx.sh.value = null; done = false; trigger.visible = true; } }); }
     const rt = new THREE.WebGLRenderTarget(n, n, { depthBuffer: true, generateMipmaps: false }); rt.depthTexture = new THREE.DepthTexture(n, n, THREE.UnsignedIntType); rt.depthTexture.compareFunction = THREE.LessEqualCompare; rt.depthTexture.minFilter = rt.depthTexture.magFilter = THREE.LinearFilter;
     const sc = new THREE.Scene(), solid = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false }); for (const c of casters) { let m; if (c.isInstancedMesh) { m = new THREE.InstancedMesh(c.geometry, new THREE.MeshBasicMaterial({ map: c.material.uniforms.uMap.value, alphaTest: .42, side: THREE.DoubleSide, colorWrite: false }), c.count); m.instanceMatrix = c.instanceMatrix; } else m = new THREE.Mesh(c.geometry, solid); m.matrixAutoUpdate = false; m.matrix.copy(c.matrix); m.frustumCulled = false; sc.add(m); }
     const old = r.getRenderTarget(), ac = r.autoClear; r.autoClear = true; r.setRenderTarget(rt); r.render(sc, cam); r.setRenderTarget(old); r.autoClear = ac;
