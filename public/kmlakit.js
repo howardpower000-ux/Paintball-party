@@ -21,6 +21,12 @@ export const Col = (c) => { let q = colC.get(c); if (!q) { _co.set(c); q = [_co.
 export const cv = (w, h = w) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 export const texOf = (c, rep, srgb = true) => { const t = new THREE.CanvasTexture(c); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; if (rep) t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
 export const path = (g, P, close = true) => { g.beginPath(); P.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); if (close) g.closePath(); };
+// 가장자리를 번지게 그리기: 작게 그렸다가 두 번에 나눠 키움 (사파리 · 아이폰은 그림판의 filter가 안 돼서)
+export function softly(g, r, al, f) {
+  const W = g.canvas.width, H = g.canvas.height, k = Math.max(1, r * 1.3), big = cv(Math.ceil(W / k) + 1, Math.ceil(H / k) + 1), a = big.getContext('2d'), j = Math.max(1, k / 3), mid = cv(Math.ceil(W / j) + 3, Math.ceil(H / j) + 3), b = mid.getContext('2d');
+  a.scale(1 / k, 1 / k); f(a); b.imageSmoothingQuality = 'high'; b.drawImage(big, 0, 0, big.width * k / j, big.height * k / j);
+  g.save(); g.globalAlpha = al; g.imageSmoothingQuality = 'high'; g.drawImage(mid, 0, 0, mid.width * j, mid.height * j); g.restore(); big.width = mid.width = 1;
+}
 const paint = (n, f, h = n) => { const c = cv(n, h), g = c.getContext('2d', { willReadFrequently: true }); f(g, n, h); return c; };
 
 // ───────── 바깥 무늬 (원본 그대로) ─────────
@@ -373,7 +379,7 @@ function bakeLight(F) {
     let sm = 0, n = 0; for (let o = 0; o < E.length; o++) if (inn[o] && !oc[o]) { sm += E[o]; n++; }
     const gain = f.ibs.some((q) => q[0].lights.length) ? (f.lum ?? .66) / Math.max(1e-4, sm / Math.max(1, n)) : 1, be = blur(E, Math.round(1.6 * k)), by = blur(Y, Math.round(2.2 * k));
     for (let o = 0; o < E.length; o++) { E[o] = (E[o] * .55 + be[o] * .45) * gain; Y[o] = Math.min(1.1, Y[o] * .5 + by[o] * .4); } grow(E); grow(Y);
-    ag.filter = 'none'; ag.fillStyle = '#fff'; ag.fillRect(0, 0, 9999, 9999); const kp = kx * kk, rect = (s, e) => ag.fillRect((s[0] - x0 - e) * kp, (s[2] - z0 - e) * kp, (s[1] - s[0] + 2 * e) * kp, (s[3] - s[2] + 2 * e) * kp);
+    ag.fillStyle = '#fff'; ag.fillRect(0, 0, 9999, 9999); const kp = kx * kk, rect = (s, e) => ag.fillRect((s[0] - x0 - e) * kp, (s[2] - z0 - e) * kp, (s[1] - s[0] + 2 * e) * kp, (s[3] - s[2] + 2 * e) * kp);
     ag.shadowColor = 'rgba(0,0,0,.6)'; ag.fillStyle = 'rgba(0,0,0,.35)'; ag.shadowBlur = .9 * kp; for (const s of f.low) rect(s, .04); ag.shadowBlur = 0; ag.shadowColor = 'transparent'; const ad = ag.getImageData(0, 0, Tx, Tz).data;
     const sam = (A, i, j) => { const u = clamp((i + .5) / kk - .5, 0, nx - 1.001), v = clamp((j + .5) / kk - .5, 0, nz - 1.001), a = u | 0, c = v | 0, p = u - a, g = v - c, o = c * nx + a; return (A[o] * (1 - p) + A[o + 1] * p) * (1 - g) + (A[o + nx] * (1 - p) + A[o + nx + 1] * p) * g; };
     for (let j = 0; j < Tz; j++) for (let i = 0; i < Tx; i++) { const o = ((f.k * Tz + j) * Tx * 2 + f.i * Tx + i) * 4; out[o] = Math.min(255, sam(E, i, j) * 255 / IRS); out[o + 1] = Math.min(255, sam(Y, i, j) * 255 / IRS); out[o + 2] = ad[(j * Tx + i) * 4]; out[o + 3] = 255; }
@@ -404,7 +410,7 @@ export function begin(lite) {
   const dim = { value: new THREE.Vector2(1, 1) }, ol = [...new Set(KO.map((k) => OM[k][0]))];
   TX = { sh: { value: null }, sm: { value: new THREE.Matrix4() }, sun: { value: V(6, 22, 15).normalize() }, shOn: { value: 0 }, dim, okp: Object.fromEntries(KO.map((k) => [k, [ol.indexOf(OM[k][0]), OM[k][1], OM[k][2], 0]])) };
   seeded(3, () => { TX.out = arrayTex(ol.map((t) => OT[t]), LITE ? 256 : 512, 'out'); });
-  TX.noise = (() => { const n = 256, c = cv(n), g = c.getContext('2d'), d = g.createImageData(n, n); seeded(5, () => { for (let i = 0; i < n * n; i++) { const v = 110 + rnd() * 90 + (rnd() < .06 ? 50 : 0); d.data.set([v, v, v, 255], i * 4); } }); g.putImageData(d, 0, 0); g.globalAlpha = .4; g.filter = 'blur(1.4px)'; g.drawImage(c, 0, 0); return texOf(c, true, false); })();
+  TX.noise = (() => { const n = 256, c = cv(n), g = c.getContext('2d'), d = g.createImageData(n, n); seeded(5, () => { for (let i = 0; i < n * n; i++) { const v = 110 + rnd() * 90 + (rnd() < .06 ? 50 : 0); d.data.set([v, v, v, 255], i * 4); } }); g.putImageData(d, 0, 0); const o = cv(n); o.getContext('2d').drawImage(c, 0, 0); for (let i = 0; i < 8; i++) { g.globalAlpha = .05 / (.65 + .05 * i); const q = i * .785, m = i % 2 ? 2 : 1.2; g.drawImage(o, Math.cos(q) * m, Math.sin(q) * m); } return texOf(c, true, false); })();
 }
 export const dim = () => TX && TX.dim.value;
 export const newIB = (i, k, H) => { const b = new IB(PAPER, k, H); b.bi = i; return b; };

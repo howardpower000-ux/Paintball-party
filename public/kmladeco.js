@@ -182,7 +182,7 @@ export function paintGround(g, map, x0, x1, S) {
   seeded(17, () => {
     g.fillStyle = '#8b9550'; g.fillRect(0, 0, W, H); // 원본 풀밭 색과 얼룩 (절반 크기)
     for (let i = 0; i < 420; i++) { const r = rr(1.4, 6) * S; g.fillStyle = ['#98a350', '#7e8c47', '#a19a5c', '#8d8a52', '#a6ab5a'][i % 5]; g.globalAlpha = 0.2; g.beginPath(); g.ellipse(rnd() * W, rnd() * H, r, r * rr(0.4, 1), rr(0, 3), 0, 7); g.fill(); }
-    const blob = (P, col, al, bl = 0.5) => { g.save(); g.filter = `blur(${(bl * S).toFixed(1)}px)`; g.globalAlpha = al; g.fillStyle = col; g.beginPath(); P.forEach(([x, z], i) => (i ? g.lineTo(X(x), Z(z)) : g.moveTo(X(x), Z(z)))); g.fill(); g.restore(); };
+    const blob = (P, col, al, bl = 0.5) => K.softly(g, bl * S, al, (q) => { q.fillStyle = col; q.beginPath(); P.forEach(([x, z], i) => (i ? q.lineTo(X(x), Z(z)) : q.moveTo(X(x), Z(z)))); q.fill(); });
     g.globalAlpha = 1; blob([[-40, -16], [40, -16], [40, 13], [-40, 13]], '#9a9058', 0.55, 2);
     blob([[-7.6, 2.6], [-2, 2], [5, 2.4], [7.7, 4], [8, 12], [6.6, 18.4], [0, 19], [-6.6, 18.4], [-8, 12]], '#a4875a', 0.85, 0.8); blob([[-6, 6], [2, 4], [6.4, 8], [4, 16], [-4, 16.4]], '#8f6a48', 0.5, 1.2); blob([[-7.4, -9], [7.4, -9], [7.4, 2], [-7.4, 2]], '#a98f62', 0.6, 0.7); // 소나무 밑 흙
     for (let i = 0; i < 2600; i++) { const a = rnd() * 6.283, q = Math.sqrt(rnd()); g.fillStyle = pk(['rgba(92,58,38,.5)', 'rgba(70,44,30,.4)', 'rgba(150,112,72,.45)']); g.save(); g.translate(X(Math.cos(a) * q * 8), Z(10.4 + Math.sin(a) * q * 8.6)); g.rotate(rnd() * 3.1); g.fillRect(-3, -0.6, 6, 1.2); g.restore(); }
@@ -193,8 +193,8 @@ export function paintGround(g, map, x0, x1, S) {
     for (const s of [1, -1]) { slab(s * 11.6, s * 38, 8, 9.6, '#bdb9ae'); slab(s * 19.4, s * 28.6, 8, 13.3, '#c9c5ba', 1.2); slab(s * 22.2, s * 25.8, 18.7, 19.1); slab(s * 18.4, s * 40, -9.0, -6.4, '#bdb9ae'); slab(s * 7.4, s * 13.6, -8.2, -2.4, '#bdb9ae'); slab(s * 7.4, s * 12.8, 6.4, 12.6, '#bdb9ae'); slab(s * 34.4, s * 40, 6.4, 8.2, '#bdb9ae'); slab(s * 5.9, s * 8, -2.4, 6.4, '#bdb9ae'); }
     g.fillStyle = '#f1f1ee'; for (let x = -39; x <= 39; x += 2.6) g.fillRect(X(x) - 1.6, Z(-21.9), 3.2, 4.6 * S); // 주차선
     rect('#175840', 21, 27, 8.4, 12.55); rect('#d9b222', 21.2, 26.8, 12.7, 12.86); // 충무관 현관: 초록 깔개와 노란 점자블록
-    g.filter = `blur(${(0.5 * S).toFixed(1)}px)`; g.fillStyle = 'rgba(30,28,20,.42)'; for (const s of [1, -1]) for (const [a, b, p, q] of [[X0, X1, Z0, Z1], [WX, X0, WZ0, WZ1], [X1, 40, WZ0, WZ1], [CX - HX, CX + HX, HZ, Z0]]) g.fillRect(X(Math.min(s * a, s * b) - 0.3), Z(p - 0.3), (b - a + 0.6) * S, (q - p + 0.6) * S); // 건물이 땅에 닿는 그늘
-    for (const b of map.boxes) if (b.y0 < 0.05 && ['hedge', 'boxwood', 'trunk', 'chimney', 'car', 'statue', 'pedestal', 'stele', 'picnic'].includes(b.kind)) g.fillRect(X(b.x - b.sx / 2 - 0.1), Z(b.z - b.sz / 2 - 0.1), (b.sx + 0.2) * S, (b.sz + 0.2) * S); g.filter = 'none';
+    K.softly(g, 0.5 * S, 0.42, (q) => { q.fillStyle = '#1e1c14'; for (const s of [1, -1]) for (const [a, b, p, e] of [[X0, X1, Z0, Z1], [WX, X0, WZ0, WZ1], [X1, 40, WZ0, WZ1], [CX - HX, CX + HX, HZ, Z0]]) q.fillRect(X(Math.min(s * a, s * b) - 0.3), Z(p - 0.3), (b - a + 0.6) * S, (e - p + 0.6) * S); // 건물이 땅에 닿는 그늘
+    for (const b of map.boxes) if (b.y0 < 0.05 && ['hedge', 'boxwood', 'trunk', 'chimney', 'car', 'statue', 'pedestal', 'stele', 'picnic'].includes(b.kind)) q.fillRect(X(b.x - b.sx / 2 - 0.1), Z(b.z - b.sz / 2 - 0.1), (b.sx + 0.2) * S, (b.sz + 0.2) * S); });
   });
 }
 
