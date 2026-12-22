@@ -30,7 +30,7 @@
     if (m.t === 'fail') return fail('게임 파일을 불러오지 못했어요. 인터넷 연결을 확인하고 다시 열어 주세요. (' + m.msg + ')');
     if (!s) return;
     if (m.t === 'open') { s.readyState = 1; if (s.onopen) s.onopen({ type: 'open' }); }
-    else if (m.t === 'msg') { if (s.onmessage) s.onmessage({ type: 'message', data: m.data }); }
+    else if (m.t === 'msg') { hear(m.data); if (s.onmessage) s.onmessage({ type: 'message', data: m.data }); }
     else if (m.t === 'close') { s.readyState = 3; delete socks[m.id]; if (s.onclose) s.onclose({ type: 'close', code: 1000 }); }
   };
   worker.onerror = function (e) { fail('게임 서버가 멈췄어요. (' + (e.message || '오류') + ')'); };
@@ -59,6 +59,27 @@
   LocalSocket.prototype.addEventListener = function (type, fn) { var k = 'on' + type, prev = this[k]; this[k] = function (ev) { if (prev) prev.call(this, ev); fn.call(this, ev); }; };
   window.WebSocket = LocalSocket;
 
+  // ---------- 배경음악 ----------
+  // 폰 여러 대가 같이 하는 게임에서는 큰 화면만 음악을 틂(폰마다 틀면 박자가 어긋남). 혼자 연습은 이 기기가 직접 틂.
+  // 연주기 bgm.js · 악보 bgm-songs.js · 언제 무슨 곡인지 bgm-game.js. 소리를 켜고 끄는 것은 sfx.js가 같이 함
+  var bgmSnap = null, bgmW = null, bgmAt = 0;
+  function hear(data) { // 서버 소식 엿듣기: 상태는 늘, 움직임은 0.4초에 한 번만 (느린 폰이 버벅이지 않게)
+    if (typeof data !== 'string') return;
+    var st = data.lastIndexOf('{"t":"state"', 0) === 0, now = Date.now();
+    if (!st && (now - bgmAt < 400 || data.lastIndexOf('{"t":"w"', 0) !== 0)) return;
+    try { if (st) bgmSnap = JSON.parse(data); else { bgmW = JSON.parse(data); bgmAt = now; } } catch (e) { return; }
+    if (window.BgmGame) BgmGame.update(bgmSnap, bgmW, true);
+  }
+  function music() { // 게임 화면의 스크립트가 다 켜진 뒤에: 준비 + 대기실에 버튼
+    if (!window.BGM) return;
+    BGM.setup({ key: 'pp_bgm', trim: 0.8, lite: true, pauseHidden: true, first: ['lobby', 'play', 'play2'] });
+    var b = document.createElement('button'); b.type = 'button'; b.className = $('sound').className; b.id = 'music';
+    $('sound').parentNode.insertBefore(b, $('sound').nextSibling);
+    b.addEventListener('click', function () { if (window.SFX) SFX.unlock(); }); BGM.button(b);
+    if (bgmSnap) BgmGame.update(bgmSnap, bgmW, true);
+  }
+  function addScript(src) { return new Promise(function (ok) { var s = document.createElement('script'); s.src = src; s.onload = s.onerror = ok; document.body.appendChild(s); }); } // 못 받아도 게임은 그대로
+
   // ---------- 닉네임 자동 참가 ----------
   // play.html에는 허브(런처)가 정해 준 닉네임으로 바로 들어가는 길이 있음 → 그 길을 그대로 씀 (처음이면 '나', 바꾸면 그 이름)
   var nick = ''; try { nick = localStorage.getItem('pp_name') || ''; } catch (e) { /* 저장 못 씀 */ }
@@ -66,7 +87,7 @@
 
   // ---------- 2) 폰 화면(play.html) 불러와 붙이기 ----------
   // GitHub Pages는 받은 파일을 10분쯤 기억해 둠 → 게임 파일을 먼저 '새것인지 확인'하며 받아 두면 아래 불러오기도 새 파일을 씀
-  ['game.js', 'gunskins.js', 'avatar.js', 'mapdeco.js', 'roofdeco.js', 'sfx.js', 'emblems.js', 'maps.json'].forEach(function (f) { fetch(f, { cache: 'no-cache' }).catch(function () {}); });
+  ['game.js', 'gunskins.js', 'avatar.js', 'mapdeco.js', 'roofdeco.js', 'sfx.js', 'emblems.js', 'maps.json', 'bgm.js', 'bgm-songs.js', 'bgm-game.js'].forEach(function (f) { fetch(f, { cache: 'no-cache' }).catch(function () {}); });
 
   function runScript(old) {
     return new Promise(function (resolve, reject) {
@@ -94,6 +115,9 @@
     tidy();
     return scripts.reduce(function (p, s) { return p.then(function () { return runScript(s); }); }, Promise.resolve());
   }).then(function () {
+    return addScript('bgm.js').then(function () { return addScript('bgm-songs.js'); }).then(function () { return addScript('bgm-game.js'); });
+  }).then(function () {
+    music();
     $('solo-open').click(); // '혼자 하기' 칸을 처음부터 펼쳐 둠
     document.documentElement.classList.add('practice-on');
   }).catch(function (err) {
