@@ -31,6 +31,7 @@
     if (!init()) return;
     if (ctx.state !== 'running') ctx.resume();
     if (window.BGM) { BGM.mute(muted); BGM.start(ctx); } // 배경음악(bgm.js)이 있는 화면이면 같이 켬. 폰(play.html)에는 없음
+    if (ctx.state === 'running') return; // 이미 켜져 있으면 할 일 없음 (화면을 누를 때마다 불림)
     var b = ctx.createBuffer(1, 1, 22050), s = ctx.createBufferSource();
     s.buffer = b; s.connect(ctx.destination); s.start(0);
   }

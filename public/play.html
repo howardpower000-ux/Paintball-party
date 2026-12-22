@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#14151c">
 <title>Paintball Party</title>
+<link rel="modulepreload" href="vendor/three.module.min.js"><link rel="modulepreload" href="game.js">
 <style>
   :root {
     --bg: #14151c; --panel: #1f212c; --line: #323546; --text: #f4f2ea; --dim: #9a9cae;
@@ -23,6 +24,8 @@
   .s2 { width: 60vmin; height: 56vmin; background: #2f8bff; bottom: -22vmin; left: -22vmin; transform: rotate(-30deg); }
   .s3 { width: 26vmin; height: 24vmin; background: #ffc21a; bottom: 16vmin; right: -9vmin; transform: rotate(50deg); }
 
+  /* 게임 중에는 뒤에 가려진 대기실을 아예 치움: 안 보여도 뱃지 · 점점점이 계속 움직여서 폰이 매 화면마다 그것까지 계산함 */
+  #game:not([hidden]) ~ main { display: none; }
   main {
     position: relative; height: 100%; height: 100dvh; display: flex; flex-direction: column;
     align-items: center; gap: 22px; overflow-y: auto;
@@ -254,8 +257,16 @@
       setTimeout(function () { if (!gameOn) mod.prepare().then(syncGame).catch(function () {}); }, 600);
     }).catch(function () {});
   }
+  // 대기실에서 맵을 미리 지어 둠. 혼자 하기 칸을 열어 뒀으면 거기서 고른 맵을, 아니면 큰 화면에서 고른 맵을
+  var prepSent = null;
+  function premap() {
+    if (!game || !game.premap || !me || editing || snap.phase !== 'lobby') return;
+    var solo = !$('solo-box').hidden && soloCfg.map;
+    if (solo && prepSent !== soloCfg.map) { prepSent = soloCfg.map; send({ t: 'prep', map: soloCfg.map }); } // 서버도 봇이 다닐 길을 미리 계산하게
+    if (solo) game.premap(soloCfg.map, soloCfg.lite); else game.premap(snap.map, !!(snap.settings && snap.settings.lite));
+  }
   function syncGame() {
-    if (game && game.premap && snap.phase === 'lobby') game.premap(snap.map, !!(snap.settings && snap.settings.lite));
+    premap();
     var want = !!me && !editing && !stopped && snap.phase !== 'lobby';
     if (want && !gameOn) {
       gameOn = true;
@@ -537,6 +548,7 @@
     $('so-n').parentNode.parentNode.style.display = train ? 'none' : '';
     var mine = soloCfg.mode === 'ffa' || soloCfg.mode === 'br' ? '' : '나 포함 ' + Math.ceil((soloCfg.n + 1) / 2) + ' 대 ' + Math.floor((soloCfg.n + 1) / 2);
     $('so-teams').textContent = mine;
+    premap();
   }
   $('solo-open').addEventListener('click', function () { soloOpen = !soloOpen; renderSolo(); });
   $('so-minus').addEventListener('click', function () { soloCfg.n = Math.max(1, soloCfg.n - 1); soloSave(); renderSolo(); });
