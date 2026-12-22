@@ -19,7 +19,7 @@ const YEL = '#f2b61f', STEEL = '#8b939c', TEAM = (x) => (x < 0 ? '#2f6fd0' : '#d
 function rnd(seed) { let s = Math.abs(Math.round(seed)) % 2147483646 + 1; return () => (s = (s * 16807) % 2147483647) / 2147483647; }
 function mat(key, make) { let m = cache.get(key); if (!m) { m = make(); cache.set(key, m); } return m; }
 const _c = new THREE.Color();
-const dim = (c) => '#' + _c.set(c).multiply(new THREE.Color(0.5, 0.53, 0.62)).getHexString(); // 지붕 밑(그늘) 색
+const dim = (c) => '#' + _c.set(c).multiply(new THREE.Color(0.62, 0.64, 0.71)).getHexString(); // 지붕 밑(그늘) 색
 const lam = (c) => { const k = TINT ? dim(c) : c; return mat('l' + k, () => new THREE.MeshLambertMaterial({ color: k })); };
 function canvasTex(w, h, draw, clamp) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
