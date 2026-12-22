@@ -270,15 +270,15 @@ const kcPos = new THREE.Vector3(), kcLook = new THREE.Vector3();
 let nextHeart = 0, spectAt = 0;
 const SFX = window.SFX || { play() {}, unlock() {} };
 // 소리 방향: 내 위치·시선 기준으로 [볼륨, 좌우]
-function where(x, z, base) {
-  const dx = x - camera.position.x, dz = z - camera.position.z;
-  const d = Math.hypot(dx, dz) || 0.001;
+function where(x, z, base, y) { // y: 소리 난 높이 (여러 층 맵에서 위아래 층 소리가 바로 옆처럼 들리지 않게)
+  const dx = x - camera.position.x, dz = z - camera.position.z, dy = y === undefined ? 0 : y - camera.position.y;
+  const d = Math.hypot(dx, dz, dy) || 0.001;
   const rx = Math.cos(me.yaw), rz = -Math.sin(me.yaw);
   const pan = ((dx * rx + dz * rz) / d) * 0.85;
   return [(base == null ? 1 : base) / (1 + d / 7), pan, d];
 }
 let firing = 0, recoil = 0, bob = 0, fireCd = 0, deadUntil = 0, hitUntil = 0, ended = false;
-let tapUntil = 0, lastDt = 0.016;
+let tapUntil = 0, lastDt = 0.016, landDip = 0;
 // 서버 시각 ↔ 내 시각 맞추기 (상대 움직임을 서버 시각 기준으로 이어 그림)
 let clockOff = Infinity, lateRun = 0, interpMs = 0;
 let teamSig = '', ctfSig = '';
@@ -365,6 +365,10 @@ const THEMES = {
   // 루프탑 라운지: 해 질 녘. 안개는 지평선 복숭아빛, 해는 남남서에서 낮고 따뜻하게. 유리 난간·풀·도시는 roofdeco.js가 그림
   rooftop: { sky: '#eeaa92', fog: [70, 330], light: [1.25, 1.9], outer: '#d6d0c6', kinds: {}, bush: ['#97a55e', '#899852'],
     sun: '#ffc58f', hemi: ['#ffd8c8', '#5b5470'], sunPos: [-9, 14, 22], bushSmooth: true, deco: Roof },
+  // 고층 공사장: 맑은 아침. 여러 층 (map.floors)
+  highrise: { sky: '#bcdcf2', fog: [90, 300], light: [1.45, 1.7], outer: '#e8ebee', bush: ['#7f9a4e', '#728d45'],
+    sun: '#fff0d8', hemi: ['#f3f8ff', '#8c8378'], sunPos: [14, 26, 12],
+    kinds: { slab: '#b9b6af', col: '#a5a29b', stub: '#a5a29b', step: '#d98a2b', srail: '#e7b32a', rail: '#e7b32a', ply: '#c79a5b', plank: '#c9a368', pole: '#6d7681', office: '#e9edf0', brick: '#b4553c', pipes: '#8f979f', cmu: '#9aa0a3', bags: '#d8cdb4', rebar: '#7b4a34', spool: '#a9793f', tank: '#2f86c9', crate: '#b98a4e', hoard: '#3f7fc0', dirt: '#9a7450', digger: '#eab020', jersey: '#ef7d2f', truck: '#e0a21e', toilet: '#3aa39a' } },
 };
 // 꾸민 맵이면 그 맵의 그림 모듈 (THEMES의 deco). buildWorld가 정하고 step이 매 화면 tick을 부름
 let DECO = null;
@@ -672,6 +676,7 @@ function buildWorld() {
     const st = map.site;
     siteGroup = new THREE.Group();
     siteGroup.userData.keep = true; // 색이 바뀌는 거점은 합치지 않음
+    siteGroup.position.y = st.y || 0; // 거점이 2층에 있는 맵
     world.add(siteGroup);
     siteMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(st.x1 - st.x0, st.z1 - st.z0),
@@ -702,7 +707,7 @@ function buildWorld() {
     else m = new THREE.Mesh(new THREE.BoxGeometry(b.sx, b.h, b.sz), b.color ? cachedMat('box' + b.color + b.kind, () => lam(b.color, b.kind === 'rock')) : (mats[b.kind] || mats.tall));
     m.position.set(b.x, b.y0 + b.h / 2, b.z);
     world.add(m);
-    addSolid(b.x, b.z, b.sx, b.sz, b.y0, b.h);
+    if (!b.bars) addSolid(b.x, b.z, b.sx, b.sz, b.y0, b.h); // bars: 파이프 난간 (몸만 막고 탄환은 사이로 지나감)
   }
   const H = map.wallH, T = 0.6;
   const wallAt = (x, z, sx, sz) => {
@@ -989,7 +994,8 @@ function buildBushGrid() {
     }
   }
 }
-function inBush(x, z) {
+function inBush(x, z, y) {
+  if (y > 1.5) return false; // 위층 · 다리 위는 부시 밖
   const list = bushGrid ? bushGrid.get(Math.floor(x / BUSH_CELL) * 4096 + Math.floor(z / BUSH_CELL)) : map.bushes;
   if (!list) return false;
   for (const b of list) { const dx = x - b.x, dz = z - b.z, r = b.r * 0.8; if (dx * dx + dz * dz < r * r) return true; }
@@ -1380,29 +1386,28 @@ function setupFlags(snap) {
   flagObjs = {};
   for (const t of ['blue', 'red']) {
     const f = makeFlag(t), b = snap.ctf.bases[t];
-    f.bx = b[0]; f.bz = b[1];
-    f.group.position.set(b[0], groundY(b[0], b[1]), b[1]);
-    f.base.position.set(b[0], groundY(b[0], b[1]) + 0.03, b[1]);
+    f.bx = b[0]; f.bz = b[1]; f.by = b[2] || 0; // (세 번째: 깃발이 있는 층 높이)
+    f.group.position.set(b[0], f.by, b[1]);
+    f.base.position.set(b[0], f.by + 0.03, b[1]);
     scene.add(f.group, f.base);
     flagObjs[t] = f;
   }
-  flagState = [[0, flagObjs.blue.bx, flagObjs.blue.bz, 0, 0], [0, flagObjs.red.bx, flagObjs.red.bz, 0, 0]];
+  flagState = ['blue', 'red'].map((t) => [0, flagObjs[t].bx, flagObjs[t].bz, 0, 0, flagObjs[t].by]);
 }
 function removeFlags() {
   if (!flagObjs) return;
   for (const t in flagObjs) { const f = flagObjs[t]; scene.remove(f.group, f.base); disposeGroup(f.group); disposeGroup(f.base); }
   flagObjs = null; flagState = null; carriers = new Set(); iCarry = false;
 }
-function groundY(x, z) { return 0; }
 function updateFlags(dt, now) {
   if (!flagObjs || !flagState) return;
   const my = api.me();
   ['blue', 'red'].forEach((t, i) => {
     const f = flagObjs[t], st = flagState[i];
-    let x = st[1], z = st[2], y = 0, show = true;
+    let x = st[1], z = st[2], y = st[5] || 0, show = true;
     if (st[0] === 1) {
       if (my && st[3] === my.id) { show = false; x = me.x; z = me.z; }
-      else { const o = others.get(st[3]); if (o) { x = o.group.position.x; z = o.group.position.z; y = 0.6; if (o.hp <= 0) show = false; } }
+      else { const o = others.get(st[3]); if (o) { x = o.group.position.x; z = o.group.position.z; y = o.group.position.y + 0.6; if (o.hp <= 0) show = false; } }
     }
     f.group.visible = show;
     f.group.position.set(x, y, z);
@@ -1883,9 +1888,9 @@ function castPlayers(ox, oy, oz, dx, dy, dz, maxT) {
   return hit === null ? null : { id: hit, t: best, head: hy >= HEAD_Y };
 }
 
-function aimRay() {
+function aimRay() { // 눈(카메라)이 있는 높이에서 나감. 2층에 있으면 그만큼 위에서
   const cp = Math.cos(me.pitch);
-  return { ox: me.x, oy: map.eye, oz: me.z, dx: -Math.sin(me.yaw) * cp, dy: Math.sin(me.pitch), dz: -Math.cos(me.yaw) * cp };
+  return { ox: me.x, oy: map.eye + me.viewY - landDip, oz: me.z, dx: -Math.sin(me.yaw) * cp, dy: Math.sin(me.pitch), dz: -Math.cos(me.yaw) * cp };
 }
 
 function muzzleFrom(r, fwd) {
@@ -1974,6 +1979,17 @@ function hitPreview(id) {
   hitUntil = Math.max(hitUntil, performance.now() + 140);
 }
 
+// 폭발이 그 사람에게 닿는지: 여러 층 맵에서는 바닥판 · 벽이 막아 줌 (위층에서 터진 로켓에 아래층 사람이 맞지 않게). 다른 맵은 예전 그대로
+function blastHits(at, b, o) {
+  if (!map.floors) return true;
+  const ox = at[0] - b.dx * 0.15, oy = at[1] - b.dy * 0.15, oz = at[2] - b.dz * 0.15;
+  for (const h of [1, 1.6, 0.3]) {
+    const dx = o.x - ox, dy = (o.y || 0) + h - oy, dz = o.z - oz, l = Math.hypot(dx, dy, dz);
+    if (l < 0.3 || castWorld(ox, oy, oz, dx / l, dy / l, dz / l).t >= l - 0.2) return true;
+  }
+  return false;
+}
+
 // 내 탄환을 한 프레임씩 날려 보면서, 지나간 구간에 사람이 있었는지 확인
 function updateShots(dt) {
   for (let i = shots.length - 1; i >= 0; i--) {
@@ -1994,7 +2010,7 @@ function updateShots(dt) {
       const hits = [];
       for (const [id, o] of others) {
         if (o.hp <= 0 || (teamMode && o.team === myTeam && !ff) || (trainMode && !o.bot) || (p && p.id === id)) continue;
-        if (Math.hypot(o.x - at[0], o.z - at[2]) <= RPG_RADIUS + HIT_R && at[1] - (o.y || 0) > -1 && at[1] - (o.y || 0) < HIT_H + RPG_RADIUS) hits.push(id);
+        if (Math.hypot(o.x - at[0], o.z - at[2]) <= RPG_RADIUS + HIT_R && at[1] - (o.y || 0) > -1 && at[1] - (o.y || 0) < HIT_H + RPG_RADIUS && blastHits(at, b, o)) hits.push(id);
       }
       api.send({ t: 'boom', pid: b.pid, e: r3(at), n: normal, direct: p ? p.id : null, hits, vt: p ? viewT(p.id) : hits.length ? viewT(hits[0]) : undefined });
       disposeMesh(b.mesh);
@@ -2020,7 +2036,7 @@ function onFireMsg(m) {
   if (m.k === 'rpg') spawnRocket(from, to, color, null, m.pid);
   else spawnBall(from, to, color, w.n, m.pid, m.k === 'mg' ? MG_SPEED : BALL_SPEED, m.k === 'mg' ? 0.7 : 1);
   balls[balls.length - 1].by = m.id;
-  const snd = where(m.o[0], m.o[2], m.k === 'rpg' ? 0.9 : m.k === 'mg' ? 0.4 : 0.6);
+  const snd = where(m.o[0], m.o[2], m.k === 'rpg' ? 0.9 : m.k === 'mg' ? 0.4 : 0.6, m.o[1]);
   SFX.play(m.k === 'rpg' ? 'rpg' : m.k === 'mg' ? 'mg' : 'shot', snd[0], snd[1]);
 }
 
@@ -2143,7 +2159,7 @@ function spawnRocket(from, to, color, normal, pid) {
 }
 
 function explode(pos, color, normal) {
-  const w = where(pos[0], pos[2], 1.1);
+  const w = where(pos[0], pos[2], 1.1, pos[1]);
   SFX.play('boom', w[0], w[1]);
   const sph = fxGeo('boom', () => new THREE.SphereGeometry(1, 18, 12));
   const ball = new THREE.Mesh(sph, new THREE.MeshBasicMaterial({ color: '#ffb02e', transparent: true, opacity: 0.85 }));
@@ -2193,7 +2209,7 @@ function updateBalls(dt) {
       if (b.rocket) disposeMesh(b.mesh);
       else if (b.normal) {
         addSplat(b.to, b.normal, b.color, b.size || 1);
-        const w = where(b.to[0], b.to[2], 0.5);
+        const w = where(b.to[0], b.to[2], 0.5, b.to[1]);
         if (w[2] < 16) SFX.play('splat', w[0], w[1]);
       }
       balls.splice(i, 1);
@@ -2246,11 +2262,12 @@ function step(dt, now) {
     else if (fl > -Infinity || me.y > 0.05) {
       me.vy -= 22 * dt; me.y += me.vy * dt;
       const land = Math.max(fl, -Infinity);
-      if (me.y <= land) { me.y = land; me.vy = 0; }
+      if (me.y <= land) { if (me.vy < -8) { landDip = Math.min(0.42, -me.vy * 0.028); SFX.play('step', 1); } me.y = land; me.vy = 0; } // 높은 데서 뛰어내리면 쿵 하고 무릎을 굽힘 (다치지는 않음)
       if (me.y < 0) me.y = 0;
     }
   }
   me.viewY += (me.y - me.viewY) * Math.min(1, dt * 16);
+  if (landDip > 0) landDip = Math.max(0, landDip - dt * (0.6 + landDip * 4));
   // 발밑이 비면 떨어짐 (걷다가 빠지거나, 서 있던 다리가 접힐 때)
   if (me.alive && !ended && !me.falling && me.y < 0.05 && !onGround(me.x, me.z)) { me.falling = true; me.fallY = 0; me.fallV = 0; lastSend = 0; SFX.play('fall'); }
   // 떨어진다고 봤는데 서버는 살려 두었고 지금은 발밑이 있으면(다리가 막 펴진 순간 등) 다시 올려놓음 → 떨어지는 화면에 갇히지 않음
@@ -2274,7 +2291,7 @@ function step(dt, now) {
   els.shoot.classList.toggle('cool', sniper && !special() && fireCd > 0);
   recoil = Math.max(0, recoil - dt * 7);
 
-  camera.position.set(me.x, map.eye + me.viewY + me.fallY + (moving ? Math.sin(bob) * 0.035 : 0), me.z);
+  camera.position.set(me.x, map.eye + me.viewY + me.fallY - landDip + (moving ? Math.sin(bob) * 0.035 : 0), me.z);
   camera.rotation.set(me.pitch, me.yaw, 0);
   // 킬캠: 죽은 동안 나를 잡은 사람 어깨 뒤에서 그 사람이 보는 쪽을 보여줌
   if (brOut && !ended && (killcam === null || !others.get(killcam) || others.get(killcam).hp <= 0) && now > (spectAt || 0)) { spectAt = now + 700; nextSpectate(1); }
@@ -2289,7 +2306,7 @@ function step(dt, now) {
     camera.position.copy(kcPos);
     camera.lookAt(kcLook);
     setText(els.kc, '상대 체력 ' + kco.hp + (kco.shield > 0 ? ' +' + kco.shield : ''));
-  } else { kcPos.copy(camera.position); kcLook.set(me.x - Math.sin(me.yaw) * 5, map.eye, me.z - Math.cos(me.yaw) * 5); }
+  } else { kcPos.copy(camera.position); kcLook.set(me.x - Math.sin(me.yaw) * 5, map.eye + me.viewY, me.z - Math.cos(me.yaw) * 5); }
   if (me.reload > 0) {
     me.reload -= dt;
     if (me.reload <= 0) { me.reload = 0; me.mag = magSize(); }
@@ -2352,7 +2369,7 @@ function step(dt, now) {
       if (moved < 1) o.stepAcc = (o.stepAcc || 0) + moved;
       if (o.stepAcc > 1.9) {
         o.stepAcc = 0;
-        const w = where(o.x, o.z, 0.55);
+        const w = where(o.x, o.z, 0.55, (o.y || 0) + map.eye);
         if (w[2] < 14) SFX.play('step', w[0], w[1]);
       }
     }
@@ -2376,7 +2393,7 @@ function step(dt, now) {
     o.bubble.visible = (o.shield > 0 || guard) && !o.invis;
     if (o.bubble.visible) o.bubble.material = guard ? BUBBLE.safe : BUBBLE.shield;
     // 부시에 숨은 적은 닉네임도 숨김 (아군은 계속 보임)
-    o.label.visible = !ally && !(inBush(o.x, o.z)) && !(killcam === o.id && !me.alive);
+    o.label.visible = !ally && !(inBush(o.x, o.z, o.y)) && !(killcam === o.id && !me.alive);
     // 아군만: 화살표 + 닉네임 (팀 색)
     if (ally && o.hp > 0) {
       if (!o.marker || o.markerTeam !== o.team) {
@@ -2394,7 +2411,7 @@ function step(dt, now) {
   shadows.end();
   interpMs = interpN ? interpSum / interpN : 0;
   updateBalls(dt);
-  const hidden = me.alive && !ended && inBush(me.x, me.z);
+  const hidden = me.alive && !ended && inBush(me.x, me.z, me.y);
   if (hidden !== hiding) { hiding = hidden; els.hide.classList.toggle('on', hidden); vig.bush.target = hidden ? 1 : 0; }
 
   if (!me.alive) {
@@ -2930,7 +2947,7 @@ function syncItems(list, rg) {
   const ground = rg && rg[0] === 0;
   if (ground && !rpgItem) { rpgItem = makeRpgItem(); world.add(rpgItem); }
   if (!ground && rpgItem) { world.remove(rpgItem); disposeMesh(rpgItem); rpgItem = null; }
-  if (ground) rpgItem.position.set(rg[1], 0, rg[2]);
+  if (ground) rpgItem.position.set(rg[1], rg[3] || 0, rg[2]);
   rpgHolder = rg && rg[0] === 1 ? rg[1] : null;
   const my = api.me();
   const mine = rpgHolder !== null && my && rpgHolder === my.id ? rg[2] : 0;
@@ -2995,7 +3012,7 @@ function applySpawn(m) {
   me.hp = 100; me.shield = 0; me.invis = false; me.mag = magSize(); me.reload = 0; fireCd = 0;
   if (!brMode) { inv.invis = 0; renderInv(); }
   vig.invis.target = 0; vig.invis.v = 0;
-  me.falling = false; me.fallY = 0; me.fallV = 0; me.y = 0; me.vy = 0; me.viewY = 0;
+  me.falling = false; me.fallY = 0; me.fallV = 0; me.y = m.y || 0; me.vy = 0; me.viewY = me.y; landDip = 0; // (여러 층 맵은 위층에서 시작하기도 함)
   revive();
   renderAmmo(); renderHp();
 }
@@ -3092,7 +3109,7 @@ export function onMessage(m) {
     if (!mine && shooter) {
       if (m.sn) {
         spawnTracer(m.o, m.e, dispColor(shooter), m.n);
-        const w = where(m.o[0], m.o[2], 1);
+        const w = where(m.o[0], m.o[2], 1, m.o[1]);
         SFX.play('snipe', w[0], w[1]);
       } else dropBall(m.pid, m.id); // 날아가던 탄환이 누군가에게 맞음
     }
@@ -3174,7 +3191,7 @@ function warmDraw() {
 function warmUp() {
   warmSamples(false);
   // 시작하는 자리 · 방향으로 그려야 첫 화면에 보일 땅 조각의 모양 · 무늬가 여기서 올라감 (첫 화면에서 올리면 그때 멈칫함)
-  if (me.spawned) { camera.position.set(me.x, map.eye, me.z); camera.rotation.set(me.pitch, me.yaw, 0); }
+  if (me.spawned) { camera.position.set(me.x, map.eye + me.viewY, me.z); camera.rotation.set(me.pitch, me.yaw, 0); }
   cullN = 0; cullChunks();
   warmDraw();
 }
