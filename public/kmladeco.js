@@ -375,7 +375,8 @@ export function tick(dt, camera) {
   for (const i of [0, 1]) { const on = side(p.x) === i && inside(p.x, p.z, p.y), k = live.dim[i], t = on ? 1 : 0.42; live.dim[i] = Math.abs(t - k) < 0.004 ? t : k + (t - k) * Math.min(1, dt * 5); }
   K.dim().set(live.dim[0], live.dim[1]);
   // 그리는 차례: 가까운 것부터 (가려진 곳의 색을 계산하지 않아서 폰이 덜 바쁨). 실내면 그 층 → 그 건물 → 나머지, 바깥이면 가까운 건물 겉 → 실내
-  const s = side(p.x), k = floorOf(p.y - 0.3), inn = inside(p.x, p.z, p.y), key = s * 8 + (inn ? 4 : 0) + k; if (key === live.key) return; live.key = key;
+  const s = side(p.x), k = floorOf(p.y - 0.3), inn = inside(p.x, p.z, p.y), far = !inn ? -1 : p.y > 8.5 ? 0 : p.y < 3.3 ? 2 : -1, key = s * 8 + (inn ? 4 : 0) + k + far * 100; if (key === live.key) return; live.key = key;
+  for (const r of live.rooms) r.mesh.visible = !(r.i === s && r.k === far); // far: 여기서는 절대 안 보이는 같은 건물의 층 (3층에 서면 1층, 1층에 서면 3층)
   for (const r of live.rooms) r.mesh.renderOrder = r.i === s && inn ? -9 + Math.abs(r.k - k) : r.i === s ? -4 : -3;
   live.shell.forEach((m, i) => { m.renderOrder = (inn ? -6 : -8) + (i === s ? 0 : 1); });
 }
