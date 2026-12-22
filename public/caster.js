@@ -80,7 +80,7 @@ class Occ {
     const a = V(), b = V(), d = V();
     const visit = (node) => {
       for (const o of node.children) {
-        if (o.userData.keep) continue; // 물 · 하늘 · 꽃잎 · 유리 · 먼 도시
+        if (o.userData.keep && !o.userData.solid) continue; // 물 · 하늘 · 꽃잎 · 유리 · 먼 도시 (solid: 학교 건물처럼 한 덩어리로 그린 벽 · 바닥)
         if (o.isMesh && !o.isInstancedMesh && !(o.material.transparent)) {
           const P = o.geometry.attributes.position, I = o.geometry.index, n = I ? I.count : P.count, at = (i, out) => out.fromBufferAttribute(P, I ? I.getX(i) : i).applyMatrix4(o.matrixWorld);
           for (let i = 0; i < n; i += 3) this.tri(at(i, a), at(i + 1, b), at(i + 2, d));

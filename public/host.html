@@ -848,7 +848,7 @@
     if (!MAPS) return;
     MAP = MAPS[snap.map || (teamish() ? 'team' : 'ffa')];
     var TH = { field: ['#6f7460', '#9cc47a'], yard: ['#55585d', '#8b8d8f'], garden: ['#5d7a4a', '#a9cf87'], ice: ['#8fa3b3', '#cfe6f2'],
-      factory: ['#3a3d44', '#9d988f'], canyon: ['#8a6a48', '#d9b98a'], br: ['#4f6b3c', '#93bf6e'], blossom: ['#8c7a68', '#a6cf86'], rooftop: ['#3d3a4a', '#d3ccc2'], highrise: ['#6d5a44', '#cbb087'] }[MAP.theme] || ['#4a5173', '#d6d1c2'];
+      factory: ['#3a3d44', '#9d988f'], canyon: ['#8a6a48', '#d9b98a'], br: ['#4f6b3c', '#93bf6e'], blossom: ['#8c7a68', '#a6cf86'], rooftop: ['#3d3a4a', '#d3ccc2'], highrise: ['#6d5a44', '#cbb087'], school: ['#a9583f', '#dfbf92'] }[MAP.theme] || ['#4a5173', '#d6d1c2'];
     var field = MAP.theme === 'field', yard = MAP.theme === 'yard';
     var small = castOn && CAST && CAST.on, seenOnly = small ? CAST.mod.shown() : null; // 3D 중계의 작은 지도: 지금 화면에 드러난 사람만 (숨은 사람 자리가 새지 않게)
     var pad = small ? 12 : Math.max(20, Math.min(cw, ch) * 0.05);
@@ -893,7 +893,9 @@
     }
     // 꾸민 맵(벚꽃 정원): 마당·돌길·섬 바닥, 연못 물, 다리, 팔각정
     // 꾸민 맵(루프탑 라운지): 나무 데크·현무암·오크 바닥, 수영장, 퍼걸러·카바나·차양 테두리
+    // 꾸민 맵(3층 학교): 보도블록·잔디·농구 코트·실내 바닥
     (MAP.deco || []).forEach(function (p) {
+      if (p.t === 'area') { g.fillStyle = p.c; g.fillRect(X(p.x0), Y(p.z0), (p.x1 - p.x0) * S, (p.z1 - p.z0) * S); }
       if (p.t === 'floor') { g.fillStyle = p.s === 'deck' ? '#a5764f' : p.s === 'dark' ? '#5a5754' : '#c49c6e'; g.fillRect(X(p.x0), Y(p.z0), (p.x1 - p.x0) * S, (p.z1 - p.z0) * S); }
       if (p.t === 'pool') { g.fillStyle = '#38b8cf'; g.fillRect(X(p.x0), Y(p.z0), (p.x1 - p.x0) * S, (p.z1 - p.z0) * S); }
     });
@@ -947,16 +949,21 @@
       g.fillStyle = b.color || KC[b.kind] || KC.tall;
       rrect(X(b.x - b.sx / 2), Y(b.z - b.sz / 2), b.sx * S, b.sz * S, 2); g.fill();
     });
-    // 여러 층 맵(고층 공사장): 아래층부터 차례로. 위층 바닥판은 비치게 덮어서 아래가 보이고, 위로 갈수록 밝음
+    // 여러 층 맵(고층 공사장·3층 학교): 아래층부터 차례로. 위층 바닥판은 비치게 덮어서 아래가 보이고, 위로 갈수록 밝음
     function drawFloors() {
       var FC = { pipes: '#9aa0a5', cmu: '#8d9396', brick: '#a94c36', bags: '#d9cdb2', rebar: '#7a4a30', spool: '#b98a4e', crate: '#c79a5b', tank: '#2f86c9', office: '#eef1f3', dirt: '#95704c', digger: '#eab020', truck: '#d99a1c',
-        jersey: '#ef6a2a', toilet: '#2f9c95', hoard: '#eef1f2', ply: '#b98347', col: '#6f6d68', stub: '#6f6d68' };
+        jersey: '#ef6a2a', toilet: '#2f9c95', hoard: '#eef1f2', ply: '#b98347', col: '#6f6d68', stub: '#6f6d68',
+        pier: '#8f8576', sill: '#a89d8c', ipier: '#8f8576', iwall: '#8f8576', isill: '#c9a676', para: '#c9a676', shoes: '#a97840', shelf: '#a97840', trophy: '#7a4c26', desk1: '#2b8a57', desk: '#d9a866', mtable: '#e2a75c', rtable: '#d9a866', ltable: '#5b7f8c',
+        lockers: '#e07a2e', notice: '#7a4c26', sofa: '#dc7f35', counter: '#c9854a', vend: '#2f6fd0', lowshelf: '#a97840', pingpong: '#2c7c6a', podium: '#7a4c26', piano: '#24262b', amp: '#33363c', drum: '#c2347a', oplanter: '#8b6a3e', iplanter: '#4aa653', obench: '#8b6a3e', ibench: '#8b6a3e',
+        bus: '#f2b61d', bed: '#5f9a4a', statue: '#5d8a78', bins: '#4d7f9c', car: '#7f8fa0', net: '#f4f6f7', mats: '#2f6fd0', vault: '#c08a4c', balls: '#e07a2e', shed: '#8f989c', mural: '#35508f', jungle: '#d8433b', stand: '#c08a4c', hoop: '#33363c', bboard: '#f4f6f7', ptable: '#c98f4e' };
+      var HIDE = { slab: 1, plank: 1, pole: 1, srail: 1, roof: 1, transom: 1, ihead: 1, trunk: 1 }; // 바닥판·머리 위에 있는 것
       var area = function (b) { g.fillRect(X(b.x - b.sx / 2), Y(b.z - b.sz / 2), b.sx * S, b.sz * S); };
       MAP.floors.forEach(function (fy, fi) {
         if (fi) { g.fillStyle = fi === 1 ? 'rgba(214,212,205,.42)' : 'rgba(255,255,255,.34)'; MAP.boxes.forEach(function (b) { if ((b.kind === 'slab' || b.kind === 'plank') && Math.abs(b.y0 + b.h - fy) < 0.05) area(b); }); }
         MAP.boxes.forEach(function (b) {
-          if (b.kind === 'slab' || b.kind === 'plank' || b.kind === 'pole' || b.kind === 'srail' || b.y0 < fy - 0.05 || b.y0 >= fy + 3.5) return;
-          if (b.kind === 'step') { g.fillStyle = Math.round((b.y0 - fy) / 0.3) % 2 ? '#f0b429' : '#7f8790'; area(b); return; }
+          if (b.kind === 'trunk' && !fi) { g.globalAlpha = 0.55; g.beginPath(); g.arc(X(b.x), Y(b.z), 1.7 * S, 0, Math.PI * 2); g.fillStyle = '#e0912f'; g.fill(); g.globalAlpha = 1; return; } // 단풍나무
+          if (HIDE[b.kind] || b.y0 < fy - 0.05 || b.y0 >= fy + 3.5) return;
+          if (b.kind === 'step' || b.kind === 'ostep') { g.fillStyle = Math.round((b.y0 - fy) / 0.3) % 2 ? '#f0b429' : '#7f8790'; area(b); return; }
           if (b.kind === 'rail') { g.fillStyle = 'rgba(214,150,20,.8)'; g.fillRect(X(b.x) - Math.max(1.5, b.sx * S) / 2, Y(b.z) - Math.max(1.5, b.sz * S) / 2, Math.max(1.5, b.sx * S), Math.max(1.5, b.sz * S)); return; }
           g.fillStyle = b.color || FC[b.kind] || '#7d8494';
           if (b.kind === 'col' && fi) return; // (기둥은 1층에서 한 번만)

@@ -6,6 +6,7 @@ import { makeCharacter, makeShadows } from './avatar.js';
 import * as Deco from './mapdeco.js'; // 꾸민 맵(벚꽃 정원)의 그림
 import * as Roof from './roofdeco.js'; // 꾸민 맵(루프탑 라운지)의 그림
 import * as Site from './sitedeco.js'; // 꾸민 맵(고층 공사장)의 그림
+import * as School from './schooldeco.js'; // 꾸민 맵(3층 학교)의 그림
 
 // ----- 조작감 / 밸런스 숫자 -----
 const SPEED = 7.0;          // 이동 속도 (m/s)
@@ -373,6 +374,9 @@ const THEMES = {
   // 고층 공사장: 맑은 아침. 여러 층(map.floors). 콘크리트 · 비계 · 크레인 · 아파트 · 구름은 sitedeco.js가 그림 (sunPos를 바꾸면 거기 SUN · SHX · SHZ도)
   highrise: { sky: '#d6e6f1', fog: [95, 330], light: [1.75, 2.1], outer: '#e8ebee', kinds: {}, bush: ['#7f9a4e', '#728d45'],
     sun: '#fff0d8', hemi: ['#f3f8ff', '#a59a8c'], sunPos: [14, 26, 12], deco: Site },
+  // 3층 학교: 맑은 가을 낮, 창문을 활짝 연 운동회 날. 여러 층. 실내 · 운동장 · 동네 · 하늘은 schooldeco.js가 그림 (sunPos를 바꾸면 거기 SUN · SHX · SHZ도)
+  school: { sky: '#dfeaf0', fog: [95, 330], light: [2.0, 2.6], outer: '#efe9dc', kinds: {}, bush: ['#7f9a44', '#93a94e'],
+    sun: '#ffefcf', hemi: ['#f6f9ff', '#d2bfa2'], sunPos: [9, 22, 14], deco: School },
 };
 // 꾸민 맵이면 그 맵의 그림 모듈 (THEMES의 deco). buildWorld가 정하고 step이 매 화면 tick을 부름
 let DECO = null;
@@ -2763,10 +2767,19 @@ let floorShown = null;
 function floorNo(y) { let n = 1; for (let i = 1; i < map.floors.length; i++) if (y > map.floors[i] - 0.6) n = i + 1; return n; }
 function renderFloor() {
   const n = map && map.floors ? floorNo(me.y) : 0;
-  if (n === floorShown) return;
-  floorShown = n;
+  const t = n ? placeName(n) : '';
+  if (t === floorShown) return;
+  floorShown = t;
   els.floorv.classList.toggle('on', n > 0);
-  if (n) { els.floorv.textContent = n + '층'; els.floorv.style.background = FLOOR_COLOR[n - 1]; }
+  if (n) { els.floorv.textContent = t; els.floorv.style.background = n === 1 && t === map.outName ? '#3f5f8a' : FLOOR_COLOR[n - 1]; }
+}
+// 방이 있는 맵(학교)은 '2층 · 도서관', 건물 밖은 '운동장', 나머지는 '2층'. 문턱에서 이름이 깜빡이지 않게 방은 0.3m 들어가야 바뀜
+let roomIn = null;
+function placeName(n) {
+  if (!map.rooms) return n + '층';
+  const at = (r, m) => r[5] === n - 1 && me.x > r[1] + m && me.x < r[2] - m && me.z > r[3] + m && me.z < r[4] - m;
+  if (!roomIn || !map.rooms.includes(roomIn) || !at(roomIn, -0.3) || map.rooms.some((r) => r !== roomIn && at(r, 0.3))) roomIn = map.rooms.find((r) => at(r, 0)) || null;
+  return roomIn ? n + '층 · ' + roomIn[0] : n === 1 ? map.outName : n + '층';
 }
 
 function renderHp() {

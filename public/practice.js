@@ -87,7 +87,7 @@
 
   // ---------- 2) 폰 화면(play.html) 불러와 붙이기 ----------
   // GitHub Pages는 받은 파일을 10분쯤 기억해 둠 → 게임 파일을 먼저 '새것인지 확인'하며 받아 두면 아래 불러오기도 새 파일을 씀
-  ['game.js', 'gunskins.js', 'avatar.js', 'mapdeco.js', 'roofdeco.js', 'sitedeco.js', 'sfx.js', 'emblems.js', 'maps.json', 'bgm.js', 'bgm-songs.js', 'bgm-game.js'].forEach(function (f) { fetch(f, { cache: 'no-cache' }).catch(function () {}); });
+  ['game.js', 'gunskins.js', 'avatar.js', 'mapdeco.js', 'roofdeco.js', 'sitedeco.js', 'schooldeco.js', 'sfx.js', 'emblems.js', 'maps.json', 'bgm.js', 'bgm-songs.js', 'bgm-game.js'].forEach(function (f) { fetch(f, { cache: 'no-cache' }).catch(function () {}); });
 
   function runScript(old) {
     return new Promise(function (resolve, reject) {
