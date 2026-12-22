@@ -727,7 +727,7 @@
       var o = pos[a[0]];
       if (!o) o = pos[a[0]] = { x: a[1], z: a[2], yaw: a[3] };
       if (Math.abs(a[1] - o.x) + Math.abs(a[2] - o.z) > 6) { o.x = a[1]; o.z = a[2]; o.yaw = a[3]; }
-      o.tx = a[1]; o.tz = a[2]; o.tyaw = a[3]; o.hp = a[5]; o.sh = a[6] || 0; o.inv = !!(a[7] & 1);
+      o.tx = a[1]; o.tz = a[2]; o.tyaw = a[3]; o.y = a[11] || 0; o.hp = a[5]; o.sh = a[6] || 0; o.inv = !!(a[7] & 1);
       seen[a[0]] = true;
     });
     Object.keys(pos).forEach(function (id) { if (!seen[id]) delete pos[id]; });
@@ -848,7 +848,7 @@
     if (!MAPS) return;
     MAP = MAPS[snap.map || (teamish() ? 'team' : 'ffa')];
     var TH = { field: ['#6f7460', '#9cc47a'], yard: ['#55585d', '#8b8d8f'], garden: ['#5d7a4a', '#a9cf87'], ice: ['#8fa3b3', '#cfe6f2'],
-      factory: ['#3a3d44', '#9d988f'], canyon: ['#8a6a48', '#d9b98a'], br: ['#4f6b3c', '#93bf6e'], blossom: ['#8c7a68', '#a6cf86'], rooftop: ['#3d3a4a', '#d3ccc2'] }[MAP.theme] || ['#4a5173', '#d6d1c2'];
+      factory: ['#3a3d44', '#9d988f'], canyon: ['#8a6a48', '#d9b98a'], br: ['#4f6b3c', '#93bf6e'], blossom: ['#8c7a68', '#a6cf86'], rooftop: ['#3d3a4a', '#d3ccc2'], highrise: ['#6d5a44', '#cbb087'] }[MAP.theme] || ['#4a5173', '#d6d1c2'];
     var field = MAP.theme === 'field', yard = MAP.theme === 'yard';
     var small = castOn && CAST && CAST.on, seenOnly = small ? CAST.mod.shown() : null; // 3D 중계의 작은 지도: 지금 화면에 드러난 사람만 (숨은 사람 자리가 새지 않게)
     var pad = small ? 12 : Math.max(20, Math.min(cw, ch) * 0.05);
@@ -941,12 +941,29 @@
       core: '#8d8a86', slat: '#6b4a34', cwall: '#5f8a52', bar: '#3d2f27', steel: '#1f2024', coping: '#e2dbcf', lounger: '#f0ece4', daybed: '#efe8dc',
       sofa: '#c9bfb0', ctable: '#6b4a34', fire: '#e0763c', plinth: '#f2f0ec', rplanter: '#e6e2dc', tplanter: '#4a4b4e' };
     for (var kk in KK) KC[kk] = KK[kk];
-    MAP.boxes.forEach(function (b) {
+    if (MAP.floors) drawFloors(); else MAP.boxes.forEach(function (b) {
       if (b.kind === 'roof') { g.globalAlpha = 0.22; g.fillStyle = '#3d4350'; g.fillRect(X(b.x - b.sx / 2), Y(b.z - b.sz / 2), b.sx * S, b.sz * S); g.globalAlpha = 1; return; }
       if (b.kind === 'trunk') return;
       g.fillStyle = b.color || KC[b.kind] || KC.tall;
       rrect(X(b.x - b.sx / 2), Y(b.z - b.sz / 2), b.sx * S, b.sz * S, 2); g.fill();
     });
+    // 여러 층 맵(고층 공사장): 아래층부터 차례로. 위층 바닥판은 비치게 덮어서 아래가 보이고, 위로 갈수록 밝음
+    function drawFloors() {
+      var FC = { pipes: '#9aa0a5', cmu: '#8d9396', brick: '#a94c36', bags: '#d9cdb2', rebar: '#7a4a30', spool: '#b98a4e', crate: '#c79a5b', tank: '#2f86c9', office: '#eef1f3', dirt: '#95704c', digger: '#eab020', truck: '#d99a1c',
+        jersey: '#ef6a2a', toilet: '#2f9c95', hoard: '#eef1f2', ply: '#b98347', col: '#6f6d68', stub: '#6f6d68' };
+      var area = function (b) { g.fillRect(X(b.x - b.sx / 2), Y(b.z - b.sz / 2), b.sx * S, b.sz * S); };
+      MAP.floors.forEach(function (fy, fi) {
+        if (fi) { g.fillStyle = fi === 1 ? 'rgba(214,212,205,.42)' : 'rgba(255,255,255,.34)'; MAP.boxes.forEach(function (b) { if ((b.kind === 'slab' || b.kind === 'plank') && Math.abs(b.y0 + b.h - fy) < 0.05) area(b); }); }
+        MAP.boxes.forEach(function (b) {
+          if (b.kind === 'slab' || b.kind === 'plank' || b.kind === 'pole' || b.kind === 'srail' || b.y0 < fy - 0.05 || b.y0 >= fy + 3.5) return;
+          if (b.kind === 'step') { g.fillStyle = Math.round((b.y0 - fy) / 0.3) % 2 ? '#f0b429' : '#7f8790'; area(b); return; }
+          if (b.kind === 'rail') { g.fillStyle = 'rgba(214,150,20,.8)'; g.fillRect(X(b.x) - Math.max(1.5, b.sx * S) / 2, Y(b.z) - Math.max(1.5, b.sz * S) / 2, Math.max(1.5, b.sx * S), Math.max(1.5, b.sz * S)); return; }
+          g.fillStyle = b.color || FC[b.kind] || '#7d8494';
+          if (b.kind === 'col' && fi) return; // (기둥은 1층에서 한 번만)
+          rrect(X(b.x - b.sx / 2), Y(b.z - b.sz / 2), b.sx * S, b.sz * S, 2); g.fill();
+        });
+      });
+    }
     // 부시, 나무
     MAP.bushes.forEach(function (b) {
       g.globalAlpha = 0.6; g.beginPath(); g.arc(X(b.x), Y(b.z), b.r * S, 0, Math.PI * 2); g.fillStyle = MAP.theme === 'ice' ? '#a3955a' : MAP.theme === 'rooftop' ? '#97a55e' : '#4aa653'; g.fill(); g.globalAlpha = 1;
@@ -1043,6 +1060,10 @@
       if (holder === p.id) { g.beginPath(); g.arc(px, py, r + 5, 0, Math.PI * 2); g.lineWidth = 3; g.strokeStyle = '#ffc21a'; g.stroke(); }
       g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(a) * r * 1.5, py + Math.sin(a) * r * 1.5);
       g.lineWidth = 4; g.strokeStyle = '#14151c'; g.stroke();
+      if (MAP.floors) { // 몇 층에 있는지 점 안에 숫자로 (폰의 층 표시와 같음: 바닥에서 0.6m 아래부터 그 층)
+        var fn = 1; for (var fi = 1; fi < MAP.floors.length; fi++) if (o.y > MAP.floors[fi] - 0.6) fn = fi + 1;
+        if (fn > 1) { g.font = '900 ' + Math.round(r * 1.5) + 'px ui-rounded, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = 3; g.strokeStyle = '#14151c'; g.strokeText(fn, px, py + 1); g.fillStyle = '#fff'; g.fillText(fn, px, py + 1); }
+      }
       if (small) return; // 작은 지도에서는 이름이 서로 겹쳐서 점만 (이름은 3D 화면에 있음)
       g.font = '800 ' + Math.max(13, 0.9 * S) + 'px ui-rounded, "Apple SD Gothic Neo", system-ui, sans-serif';
       g.textAlign = 'center'; g.textBaseline = 'bottom';
