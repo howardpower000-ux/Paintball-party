@@ -799,16 +799,18 @@ const BOT_LEVELS = {
   //   step   발소리: 이 거리(m) 안에서 뛰어다니는 상대는 벽 너머라도 소리로 앎 (가만히 있으면 안 들림, 부시 안에서도 마찬가지)
   //   read   탄환 읽기: 싸우던 상대가 쏘는 순간 이 확률로 피하는 방향을 바꿈
   //   gang   같이 노리기: 팀원이 싸우고 있는 상대를 먼저 노림
-  //   steady 움직이면서 쏠 때 흔들리는 정도 (1이면 다른 단계와 같음) · see 보는 계산 간격 (ms, 기본 150)
+  //   steady 내가 움직이면서 쏠 때 · track 움직이는 상대를 쏠 때 흔들리는 정도 (1이면 다른 단계와 같음) · see 보는 계산 간격 (ms, 기본 150)
   //   rate   발사 단추를 누르고 있는 사람과 똑같은 연사 속도 (다른 단계는 gap 간격으로 들쭉날쭉)
-  //   duel   싸움 셈: 서로 몇 발 남았는지 어림해, 내가 margin발 이상 앞서면 다쳐도 끝까지 싸우고 아니면 숨음. 숨는 자리는 남은 발수 × 이 거리(m) 안일 때만
-  //   rest   싸움이 끝났는데 체력이 이 아래면, 다음 상대를 찾기 전에 안 보이는 구석에서 체력을 70까지 채움 (거점 점령 · 배틀로얄 제외)
+  //   fly    쏜 탄환을 조금씩 날려 보내며 맞는지 봄 (폰에서 보이는 탄환과 같은 때에 맞음). 다른 단계는 아래 botShoot 설명 참고
+  //   brave  다쳐도 숨지 않고 끝까지 싸움 (배틀로얄은 목숨이 하나라 제외. 장전 중에는 숨음). 재 보니 숨는 것보다 이쪽이 덜 짐
+  //   duel   배틀로얄 싸움 셈: 서로 몇 발 남았는지 어림해, 내가 margin발 이상 앞서면 끝까지 싸우고 아니면 숨음. 숨는 자리는 남은 발수 × 이 거리(m) 안일 때만
   //   weave  상대가 보고 있는데 숨으러(깃발 들고) 뛸 때 좌우로 흔드는 정도 · dance 싸울 때 방향을 바꾸는 평균 간격 (ms)
-  //   habit  버릇 읽기: 상대가 피하는 버릇을 재서 겨누는 곳을 바꿈
+  //   habit  버릇 읽기: 상대가 움직이는 버릇(좌우로 흔드는 박자 등)을 지켜보고 겨누는 곳을 바꿈
+  //   sight  볼 수 있는 거리 · range 일반 총·머신건을 쏘는 거리 (m, 기본 55 · 42)
   //   weak   많이 다친(내가 맞힌) 상대를 먼저 · ready 소리 난 쪽을 미리 겨누고 있다가 나오면 더 빨리 쏨 (hold 배수) · loot 보호막·투명 물약을 주우러 가는 거리 (m)
   //   peek   저격총·RPG: 쏘고 나서 모서리 뒤에 숨었다가, 다음 발이 준비되기 이만큼 전(ms)에 다시 나옴
-  beyond: { label: '초월', react: 115, sigma: 0.0075, distK: 0.0002, lead: 1.0, head: 0.85, strafe: 1.0, fov: 190, hear: 56, retreat: 50, turn: 20, scope: 390, keep: 9, wise: 1, bush: 0.48, aim: 2, juke: 1, focus: 1, hold: 0.55, mem: 11000, cover: 1, heal: 1, flank: 0.6, call: 1, step: 13, read: 0.6, gang: 1, steady: 0.4, see: 66, rate: 1, duel: 1.5, weave: 0.8, dance: 330, habit: 1, weak: 1, ready: 1, loot: 24, peek: 500, margin: 1, rest: 60 },
-  doom: { label: '종말', react: 65, sigma: 0.0025, distK: 0.00008, lead: 1.0, head: 1, strafe: 1.0, fov: 200, hear: 60, retreat: 50, turn: 24, scope: 270, keep: 9, wise: 1, bush: 0.48, aim: 2, juke: 1, focus: 1, hold: 0.5, mem: 12000, cover: 1, heal: 1, flank: 0.6, call: 1, step: 20, read: 1, gang: 1, steady: 0.1, see: 33, rate: 1, duel: 1.5, weave: 0.8, dance: 250, habit: 1, weak: 1, ready: 1, loot: 30, peek: 500, margin: 1, rest: 60 },
+  beyond: { label: '초월', react: 115, sigma: 0.0075, distK: 0.0002, lead: 1.0, head: 0.85, strafe: 1.0, fov: 190, hear: 56, retreat: 50, turn: 20, scope: 390, keep: 9, wise: 1, bush: 0.48, aim: 2, juke: 1, focus: 1, hold: 0.55, mem: 11000, cover: 1, heal: 1, flank: 0.6, call: 1, step: 13, read: 0.6, gang: 1, steady: 0.4, see: 66, rate: 1, duel: 1.5, weave: 0.8, dance: 330, habit: 1, fly: 1, weak: 1, ready: 1, loot: 24, peek: 500, margin: 1, brave: 1, track: 0.5, range: 50, sight: 65 },
+  doom: { label: '종말', react: 65, sigma: 0.0025, distK: 0.00008, lead: 1.0, head: 1, strafe: 1.0, fov: 200, hear: 60, retreat: 50, turn: 24, scope: 270, keep: 9, wise: 1, bush: 0.48, aim: 2, juke: 1, focus: 1, hold: 0.5, mem: 12000, cover: 1, heal: 1, flank: 0.6, call: 1, step: 20, read: 1, gang: 1, steady: 0.1, see: 33, rate: 1, duel: 1.5, weave: 0.8, dance: 250, habit: 1, fly: 1, weak: 1, ready: 1, loot: 30, peek: 500, margin: 1, brave: 1, track: 0.15, range: 60, sight: 75 },
 };
 const BOT_NAMES = ['번개', '도토리', '망고', '콩떡', '호떡', '감자', '치즈', '모찌', '쿠키', '두부', '라떼', '젤리', '만두', '누룽지'];
 const BOT_SPEED = 7.0;        // 사람과 같은 이동 속도 (m/s)
@@ -816,6 +818,8 @@ const BOT_SIGHT = 55;         // 볼 수 있는 최대 거리 (m)
 const BOT_EYE = 1.55, BOT_CHEST = 1.0, BOT_HEADY = 1.45;
 const HIT_R_S = 0.5625, HIT_H_S = 1.75, HEAD_Y_S = 1.2; // 폰과 같은 피격 범위
 const SPEED_BASIC = 165, SPEED_MG = 132, SPEED_RPG = 55;
+const FLY_MS = 15; // 날아가는 탄환을 확인하는 간격
+const BULLET = { basic: SPEED_BASIC, pistol: SPEED_BASIC, mg: SPEED_MG, rpg: SPEED_RPG, snipe: 1e9 }; // 권총도 일반 총과 같은 속도, 저격총은 쏘는 순간 바로 닿음
 let botLevel = 'normal';
 let solo = false;            // 폰에서 "혼자 하기"로 시작한 판
 let nav = null;              // 맵 길찾기 격자
@@ -1182,7 +1186,7 @@ const yawTo = (dx, dz) => Math.atan2(-dx, -dz); // 폰과 같은 방향 규칙 (
 function botSees(p, t, L, now) {
   if (!t.connected || t.hp <= 0 || t === p || !isEnemy(p, t) || t.benched || t.out) return false;
   const dx = t.x - p.x, dz = t.z - p.z, dist = Math.hypot(dx, dz);
-  if (dist > BOT_SIGHT) return false;
+  if (dist > (L.sight || BOT_SIGHT)) return false;
   if (t.invisUntil > now && dist > 5 && !carrying(t)) return false;            // 투명 물약
   if (inBushS(t.x, t.z) && dist > 3.5 && now - (t.lastShot || 0) > 1500 && !carrying(t)) return false; // 덤불 속에 숨음
   const aware = p.b.hurtBy === t.id && now - p.b.hurtAt < 3000;
@@ -1218,20 +1222,58 @@ function botWeapon(p) {
   if (rpg && rpg.holder === p.id && rpg.ammo > 0) return 'rpg';
   return weapon === 'mg' ? 'mg' : weapon === 'rpg' ? 'rpg' : weapon === 'sniper' ? 'snipe' : 'basic';
 }
-// 버릇 읽기: 쏠 때마다 '탄환이 날아가는 동안 상대가 가던 쪽으로 얼마나 갔는지'를 재 둠 (1 = 그대로 감, 0 = 제자리, -1 = 반대로 꺾음).
-// 최근 것들을 보고, 어디를 겨눠야 가장 많이 맞았을지 골라 거기를 겨눔 → 좌우로 흔들며 피하는 상대에게 같은 식으로 계속 빗나가지 않음
-const HABIT_N = 10, HABIT_TRY = [1, 0.5, 0, -0.5, -1];
-function habitOf(p, t) { let h = p.b.habit.get(t.id); if (!h) p.b.habit.set(t.id, h = []); return h; }
-function habitLead(p, t, lead) { // lead: 그대로 갔을 때 앞질러 볼 거리 (m)
-  const h = habitOf(p, t);
-  if (h.length < 3 || lead < 0.3) return 1;
-  let best = 1, bs = -1;
-  for (const f of HABIT_TRY) {
-    let s = f === 1 ? 0.5 : 0;
-    for (let k = 0; k < h.length; k++) if (Math.abs(h[k] - f) * lead < HIT_R_S * 0.9) s += 0.6 + 0.4 * k / h.length; // 최근 것을 조금 더 믿음
-    if (s > bs) { bs = s; best = f; }
+// 버릇 읽기: 싸우는 동안 상대가 어디로 갈지 여러 방법으로 짚어 보고, 탄환이 닿을 때쯤 정말 거기 있었는지 맞춰 봄.
+// 그 상대에게 요즘 가장 잘 맞는 방법으로 겨눔 → 그대로 달리는 상대는 앞질러 쏘고, 좌우로 빨리 흔드는 상대는 흔드는 한가운데를 쏨
+const GUESS = [
+  (t, fl) => [t.x + (t.vx || 0) * fl, t.z + (t.vz || 0) * fl], // 가던 대로 감
+  (t) => [t.x, t.z],                                             // 제자리
+  (t) => trailMean(t, 9),                                        // 요즘 0.3초 동안 있던 자리의 한가운데
+  (t) => trailMean(t, 18),                                       // 0.6초
+  (t, fl) => [t.x - (t.vx || 0) * fl * 0.7, t.z - (t.vz || 0) * fl * 0.7], // 반대로 꺾음
+  (t, fl) => swingGuess(t, fl),                                  // 좌우로 흔드는 박자를 재서, 다음에 꺾을 때까지 가다가 돌아옴
+];
+const TRAIL_N = 45; // 지나온 자리를 기억하는 박자 수 (약 1.5초)
+function swingGuess(t, fl) {
+  const a = t.trail || [];
+  let dx = 0, dz = 0, len = 0, moved = 0, last = -1, first = -1, flips = 0, hx = 0, hz = 0;
+  for (let k = a.length - 1; k > 0; k--) { // 지금부터 거꾸로 보며, 가는 쪽이 뒤집힌 때를 셈
+    const sx = a[k][0] - a[k - 1][0], sz = a[k][1] - a[k - 1][1], l = Math.hypot(sx, sz);
+    if (l < 0.05) continue;
+    if (!hx && !hz) { hx = sx / l; hz = sz / l; dx = hx; dz = hz; }
+    len += l; moved = a.length - k;
+    if (sx * dx + sz * dz < 0) { flips++; if (last < 0) last = a.length - 1 - k; first = a.length - 1 - k; }
+    dx = sx / l; dz = sz / l;
   }
-  return best;
+  if (flips < 2 || !moved) return [t.x + (t.vx || 0) * fl, t.z + (t.vz || 0) * fl];
+  const half = (first - last) / (flips - 1) * 0.033, v = len / (moved * 0.033);
+  let left = Math.max(0.02, half - last * 0.033), rest = fl, way = 1, go = 0;
+  while (rest > 0) { const u = Math.min(rest, left); go += way * u * v; rest -= u; way = -way; left = Math.max(0.05, half); }
+  return [t.x + hx * go, t.z + hz * go];
+}
+function trailMean(t, n) {
+  const a = t.trail || [], m = Math.min(n, a.length);
+  if (!m) return [t.x, t.z];
+  let x = 0, z = 0;
+  for (let k = a.length - m; k < a.length; k++) { x += a[k][0]; z += a[k][1]; }
+  return [x / m, z / m];
+}
+function watchFoe(p, t, speed, now) { // 싸우는 동안 박자마다 부름
+  const b = p.b;
+  if (!b.watch || b.watch.id !== t.id) { const old = b.habit.get(t.id); b.watch = { id: t.id, pend: [], score: old || GUESS.map((_, k) => (k ? 0 : 1)) }; b.habit.set(t.id, b.watch.score); }
+  const w = b.watch;
+  while (w.pend.length && w.pend[0].at <= now) {
+    const q = w.pend.shift();
+    if (now - q.at > 100) continue;
+    for (let k = 0; k < GUESS.length; k++) { const e = Math.hypot(q.g[k][0] - t.x, q.g[k][1] - t.z); w.score[k] = w.score[k] * 0.93 + Math.max(0, Math.min(1, (0.8 - e) / 0.45)); }
+  }
+  const fl = Math.hypot(t.x - p.x, t.z - p.z) / speed;
+  w.pend.push({ at: now + fl * 1000, g: GUESS.map((f) => f(t, fl)) });
+}
+function guessSpot(p, t, fl) {
+  const w = p.b.watch;
+  if (!w || w.id !== t.id) return GUESS[0](t, fl);
+  let best = 0; for (let k = 1; k < GUESS.length; k++) if (w.score[k] > w.score[best] + 0.3) best = k;
+  return GUESS[best](t, fl);
 }
 // 조준: 목표 지점을 정하고(움직이면 미리 봄) 난이도만큼 흔들어서 방향을 만듦
 function botAimDir(p, t, L, speed, head, kind) {
@@ -1242,7 +1284,7 @@ function botAimDir(p, t, L, speed, head, kind) {
   if (speed < 1e6) {
     const fl = dist0 / speed * L.lead;
     let lx = (t.vx || 0) * fl, lz = (t.vz || 0) * fl;
-    if (L.habit) { const f = habitLead(p, t, Math.hypot(lx, lz)); lx *= f; lz *= f; }
+    if (L.habit) { const g = guessSpot(p, t, fl); lx = g[0] - t.x; lz = g[1] - t.z; }
     const ll = Math.hypot(lx, lz);
     if (L.aim && ll > 0.3) { // 상대가 가는 쪽이 벽이면 거기까지만 앞질러 봄 (벽 속을 겨누지 않음)
       const free = rayWorld([t.x, 0.9 + (t.y || 0), t.z], [lx / ll, 0, lz / ll], ll + 0.6) - 0.6;
@@ -1257,7 +1299,7 @@ function botAimDir(p, t, L, speed, head, kind) {
   }
   const dx = ax - o[0], dy = ty - o[1], dz = az - o[2], len = Math.hypot(dx, dy, dz);
   const tSpeed = Math.hypot(t.vx || 0, t.vz || 0);
-  const sigma = L.sigma + L.distK * len + 0.006 * tSpeed * (1 - L.lead * 0.6) + (p.b.moving ? 0.008 * (L.steady === undefined ? 1 : L.steady) : 0);
+  const or1 = (v) => (v === undefined ? 1 : v), sigma = L.sigma + L.distK * len + 0.006 * tSpeed * (1 - L.lead * 0.6) * or1(L.track) + (p.b.moving ? 0.008 * or1(L.steady) : 0);
   const yaw = Math.atan2(dx, dz) + gauss() * sigma, pitch = Math.asin(dy / len) + gauss() * sigma * 0.7;
   const d = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
   if (L.rate && kind === 'mg') { // 머신건은 사람이 쏠 때와 똑같이 퍼짐 (폰 game.js의 MG_SPREAD)
@@ -1267,7 +1309,7 @@ function botAimDir(p, t, L, speed, head, kind) {
   return { o, d, dist: len };
 }
 // 탄환이 사람 원기둥에 처음 닿는 거리
-function rayPlayers(p, o, d, maxLen, except) {
+function rayPlayers(p, o, d, maxLen, except, from = 0) {
   let best = maxLen, who = null, head = false;
   for (const t of players.values()) {
     if (t === p || t === except || !t.connected || t.hp <= 0 || t.benched) continue;
@@ -1277,7 +1319,7 @@ function rayPlayers(p, o, d, maxLen, except) {
     if (disc < 0) continue;
     const s = (-bq - Math.sqrt(disc)) / a;
     for (const tt of [s, (-bq + Math.sqrt(disc)) / a]) {
-      if (tt < 0 || tt >= best) continue;
+      if (tt < from || tt >= best) continue;
       const y = o[1] + d[1] * tt - (t.y || 0);
       if (y >= 0 && y <= HIT_H_S) { best = tt; who = t; head = y >= HEAD_Y_S; break; }
     }
@@ -1287,7 +1329,7 @@ function rayPlayers(p, o, d, maxLen, except) {
 const HAND_MS = { basic: 192, mg: 70, snipe: 1100, rpg: 850, pistol: 260 }; // 사람이 발사 단추를 누르고 있을 때의 연사 간격 (폰 game.js의 *_CD와 같은 값)
 function botShoot(p, t, L, now) {
   const kind = botWeapon(p);
-  const speed = kind === 'mg' ? SPEED_MG : kind === 'rpg' ? SPEED_RPG : kind === 'snipe' ? 1e9 : SPEED_BASIC; // 권총도 일반 총과 같은 속도
+  const speed = BULLET[kind];
   const head = Math.random() < L.head;
   const { o, d } = botAimDir(p, t, L, speed, head, kind);
   // 팀원이 앞을 막고 있으면 쏘지 않음
@@ -1308,24 +1350,32 @@ function botShoot(p, t, L, now) {
   onFire(p, { pid, k: kind, o, d });
   if (p.lastShot === before) return false; // 규칙상 못 쏨 (장전 중 등)
   botsHear(p, now);
-  const wall = rayWorld(o, d, 120);
-  const pre = rayPlayers(p, o, d, wall);
-  const flight = Math.min(wall, pre.who ? pre.t : wall) / speed * 1000;
-  if (L.habit && Math.hypot(t.vx || 0, t.vz || 0) > 2) { // 이번에 상대가 어떻게 움직이는지 재 둠
-    const vx = t.vx, vz = t.vz, fl = Math.hypot(t.x - p.x, t.z - p.z) / speed, x0 = t.x, z0 = t.z, d0 = t.deaths, go = (vx * vx + vz * vz) * fl;
-    setTimeout(() => { if (phase === 'game' && p.b && t.hp > 0 && t.deaths === d0) { const h = habitOf(p, t); h.push(Math.max(-1.5, Math.min(1.5, ((t.x - x0) * vx + (t.z - z0) * vz) / go))); if (h.length > HABIT_N) h.shift(); } }, fl * 1000);
-  }
-  setTimeout(() => { // 탄환이 날아가는 동안 상대가 피할 수 있음
-    if (phase !== 'game') return;
-    const w2 = rayWorld(o, d, 120);
-    const hit = rayPlayers(p, o, d, w2);
-    const end = hit.who ? hit.t : w2;
+  const land = (hit, end) => { // 탄환이 사람이나 벽에 닿음
     const e = [o[0] + d[0] * end, o[1] + d[1] * end, o[2] + d[2] * end];
     if (kind === 'rpg') {
       const hits = [];
       for (const q of players.values()) if (q !== hit.who && q.connected && q.hp > 0 && Math.hypot(q.x - e[0], q.z - e[2]) <= RPG_RADIUS + HIT_R_S && e[1] < HIT_H_S + RPG_RADIUS) hits.push(q.id);
       onBoom(p, { pid, e, n: hit.who ? null : [-d[0], -d[1], -d[2]], direct: hit.who ? hit.who.id : null, hits });
     } else onHit(p, { pid, e, n: hit.who ? null : [-d[0], -d[1], -d[2]], hit: hit.who ? hit.who.id : null, hs: hit.head });
+  };
+  if (L.fly) { // 탄환을 실제로 날려 보냄: 조금씩 나아가며, 지금 탄환이 있는 자리를 지나는 사람이 맞음 (사람이 쏜 탄환이 폰 화면에서 날아가는 것과 같음)
+    let gone = 0;
+    const step = () => {
+      if (phase !== 'game') return;
+      const wall = rayWorld(o, d, 120), to = Math.min(wall, (Date.now() - now) / 1000 * speed), hit = rayPlayers(p, o, d, to, null, gone);
+      if (hit.who || to >= wall) return land(hit, hit.who ? hit.t : wall);
+      gone = to; setTimeout(step, FLY_MS);
+    };
+    setTimeout(step, FLY_MS);
+    return true;
+  }
+  const wall = rayWorld(o, d, 120);
+  const pre = rayPlayers(p, o, d, wall);
+  const flight = Math.min(wall, pre.who ? pre.t : wall) / speed * 1000;
+  setTimeout(() => { // 탄환이 날아가는 동안 상대가 피할 수 있음 (앞질러 쏜 탄환은 뒤쪽 벽에 닿을 때쯤의 자리로 따지므로 조금 덜 맞음. 신까지는 이 세기에 맞춰 둔 난이도라 그대로 둠)
+    if (phase !== 'game') return;
+    const w2 = rayWorld(o, d, 120), hit = rayPlayers(p, o, d, w2);
+    land(hit, hit.who ? hit.t : w2);
   }, Math.max(10, flight));
   return true;
 }
@@ -1374,13 +1424,9 @@ function coverGoal(p, L, now, foe) {
     b.retreatUntil = c.until;
     return [c.x, c.z];
   }
-  if (L.rest && !foe && p.hp <= L.rest && !carrying(p) && !siteOn() && !isBr() && !b.amb && now >= (b.coverCd || 0) && now - (b.hurtAt || 0) < 6000 && b.heard) { // 싸움이 끝났는데 많이 다쳤으면, 다음 상대를 찾기 전에 안 보이는 구석에서 체력부터 채움
-    const g = findCover(p, b.heard.x, b.heard.z);
-    if (g) { b.cover = { x: g[0], z: g[1], reload: false, until: now + 12000, checkAt: now + 1200 }; b.retreatUntil = b.cover.until; return g; }
-  }
   if (!foe || now < (b.coverCd || 0) || carrying(p)) return null;
   const reload = p.reloadUntil > now + 500;
-  const hurt = p.hp <= L.retreat && fd < 25 && fd >= 7 && (!isBr() || (p.inv && p.inv.band > 0)); // 배틀로얄은 저절로 회복되지 않으니 붕대가 있을 때만
+  const hurt = !(L.brave && !isBr()) && p.hp <= L.retreat && fd < 25 && fd >= 7 && (!isBr() || (p.inv && p.inv.band > 0)); // 배틀로얄은 저절로 회복되지 않으니 붕대가 있을 때만
   if (!hurt && !(reload && fd < 40)) return null;
   if (L.duel && !reload && winning(p, foe, L, now)) return null; // 이길 것 같으면 등을 보이지 않고 마저 싸움
   const g = findCover(p, foe.x, foe.z);
@@ -1686,7 +1732,7 @@ function botThink(p, now, dt) {
     b.seeAt = now + (L.see || 150);
     if (L.step) footsteps(p, L, now);
     // 배틀로얄 처음 40초: 권총뿐이면 가까운 상대만 신경 쓰고 무기부터 찾음 (시작하자마자 다 같이 죽지 않게)
-    const sightR = isBr() && p.gun === 'pistol' && now - brStartAt < 40000 ? 22 : BOT_SIGHT;
+    const sightR = isBr() && p.gun === 'pistol' && now - brStartAt < 40000 ? 22 : L.sight || BOT_SIGHT;
     for (const t of players.values()) {
       if (Math.abs(t.x - p.x) > sightR || Math.abs(t.z - p.z) > sightR) continue;
       if (!botSees(p, t, L, now)) continue;
@@ -1731,6 +1777,7 @@ function botThink(p, now, dt) {
     }
     b.target = null;
   }
+  if (foe && L.habit && botWeapon(p) !== 'snipe') watchFoe(p, foe, BULLET[botWeapon(p)], now);
   // 바라보는 방향: 적 > 맞은 쪽 > 소리 난 쪽 > 가는 방향
   let wantYaw = p.yaw, calm = false; // calm: 급할 것 없이 둘러보는 중 (고개를 천천히 돌림)
   if (foe) wantYaw = yawTo(foe.x - p.x, foe.z - p.z);
@@ -1821,7 +1868,7 @@ function botThink(p, now, dt) {
   }
   // 쏘기: 발견하고 반응 시간이 지났고, 대충 그쪽을 보고 있을 때
   const wk = botWeapon(p);
-  const range = wk === 'snipe' ? BOT_SIGHT : wk === 'pistol' ? 30 : wk === 'mg' ? 38 : 42; // 너무 먼 상대에게는 쏘지 않음 (저격 제외)
+  const range = wk === 'snipe' ? L.sight || BOT_SIGHT : L.range && (wk === 'basic' || wk === 'mg') ? L.range : wk === 'pistol' ? 30 : wk === 'mg' ? 38 : 42; // 너무 먼 상대에게는 쏘지 않음 (저격 제외)
   if (foe && fd <= range && now >= b.fireAt && Math.abs(angDiff(yawTo(foe.x - p.x, foe.z - p.z), p.yaw)) < 0.25 && now >= p.safeUntil - 1000) {
     if (holdFire(p, foe, fd, L, now)) return;
     const kind = botWeapon(p);
@@ -1853,6 +1900,7 @@ function botsTick(now, dt) {
       if (Math.hypot(vx, vz) < 20) { p.vx = (p.vx || 0) * 0.6 + vx * 0.4; p.vz = (p.vz || 0) * 0.6 + vz * 0.4; }
     }
     p.lx = p.x; p.lz = p.z;
+    const tr = p.trail || (p.trail = []); if (tr.length && Math.hypot(tr[tr.length - 1][0] - p.x, tr[tr.length - 1][1] - p.z) > 3) tr.length = 0; tr.push([p.x, p.z]); if (tr.length > TRAIL_N) tr.shift();
   }
   if (!nav) return;
   pathsThisTick = 0;
