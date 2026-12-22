@@ -126,7 +126,7 @@ let mode = 'off';              // off · intro(맵 소개) · live(중계) · re
 let t0 = 0, last = 0, lastDraw = 0, raf = 0, clock = 0; // t0: 판이 시작된 시각, clock: 화면 속 시간(초, 느린 화면이면 천천히 감)
 let head = 0, evAt = 0, cur = null; // head: 지금 틀고 있는 테이프 시각, evAt: 다음에 처리할 사건, cur: 지금 트는 테이프
 let shot = null, lastType = '', occluded = 0, clip = null, reel = [], reelDone = null, wipe = null, lastIt = null;
-let quality = 1, slowRun = 0, okRun = 0, fN = 0, fSum = 0, pin = false, onSlow = null, visible = true, endAt = 0, reduce = false;
+let quality = 1, slowRun = 0, okRun = 0, fN = 0, fSum = 0, pin = false, onFail = null, errs = 0, visible = true, endAt = 0, reduce = false;
 const spot = () => ({ pos: V(), look: V(), at: V(), fov: 50 }); // at: 카메라가 매달린 곳 (주인공이나 두 사람 가운데)
 const cam = spot(), want = spot();
 const hot = new Map();         // 사람 → 마지막으로 싸운 테이프 시각
@@ -135,7 +135,7 @@ const h = (tag, cls, parent) => { const e = document.createElement(tag); if (cls
 
 export function init(mount, opt = {}) {
   if (!ready) ready = (async () => {
-    el = mount; pin = !!opt.pin; onSlow = opt.onSlow || null;
+    el = mount; pin = !!opt.pin; onFail = opt.onFail || null;
     reduce = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
     h('style', '', document.head).textContent = CSS;
     const gl = h('div', '', el);
@@ -149,6 +149,7 @@ export function init(mount, opt = {}) {
     await S.init(gl);
     buildFx();
     window.addEventListener('resize', resize);
+    S.renderer.domElement.addEventListener('webglcontextlost', () => fail(false));
   })().catch((e) => { ready = null; throw e; });
   return ready;
 }
@@ -797,17 +798,24 @@ function loop(t) {
   if (t - lastDraw < 12) return; // 120Hz 화면이어도 60장이면 충분 (서버 컴퓨터 부담 줄이기)
   if (!pin) tune(t - lastDraw);
   lastDraw = t;
-  step(performance.now());
+  try { step(performance.now()); errs = 0; } catch (e) { console.error(e); if (++errs >= 5) { errs = 0; fail(false); } } // (여기서 멈춰 버리면 결과판이 안 나오므로 지도로)
 }
 // 이 컴퓨터가 버거우면 덜 선명하게, 그래도 안 되면 알림 (host.html이 지도로 바꿈)
+let baseMs = 0, stuck = false; // stuck: 선명도를 낮춰도 빨라지지 않는 화면 (초당 30장짜리 TV 등) → 흐리게만 되니 그대로 둠
 function tune(ms) {
   if (ms > 250) { fN = fSum = 0; return; }
   fN++; fSum += ms;
   if (fSum < 1000) return;
   const avg = fSum / fN; fN = fSum = 0;
-  if (avg > 24) { okRun = 0; if (++slowRun >= 2) { slowRun = 0; if (quality > 0.5) { quality = Math.max(0.5, quality - 0.17); resize(); } else if (avg > 55 && onSlow) onSlow(); } }
-  else { slowRun = 0; if (avg < 17.6 && quality < 1 && ++okRun > 25) { okRun = 0; quality = Math.min(1, quality + 0.17); resize(); } }
+  if (avg <= 24) { slowRun = 0; if (avg < 17.6 && quality < 1 && ++okRun > 25) { okRun = 0; quality = Math.min(1, quality + 0.17); resize(); } return; }
+  okRun = 0;
+  if (++slowRun < 2) return;
+  if (quality > 0.5 && !stuck) { slowRun = 0; if (quality === 1) baseMs = avg; quality = Math.max(0.5, quality - 0.17); return resize(); }
+  if (avg > 55) { if (slowRun > 2) fail(true); return; }
+  if (!stuck && avg > baseMs * 0.88) { stuck = true; quality = 1; resize(); }
 }
+// 더는 3D로 못 함: 멈추고 host.html에 알림 (slow = 느려서, 아니면 오류)
+function fail(slow) { slowRun = 0; if (onFail) onFail(slow); }
 
 // 테스트용
 export const debug = { get mode() { return mode; }, get shot() { return shot; }, get head() { return head; }, get cuts() { return cuts; }, get story() { return story; }, get tape() { return tape; }, get clip() { return clip; }, get reel() { return reel; }, get cam() { return cam; }, get occ() { return occ; }, get snap() { return snap; }, get hot() { return hot; }, get quality() { return quality; }, seenNow, stage: S };

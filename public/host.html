@@ -786,7 +786,7 @@
   function onRocket(m) {
     var shooter = byId(m.id);
     if (!shooter) return;
-    SFX.play('boom', 0.7);
+    if (!castOn) SFX.play('boom', 0.7); // (3D 중계는 폭발음을 스스로 냄)
     booms.push({ x: m.e[0], z: m.e[2], t: 0, c: colorOf(shooter) });
     for (var i = 0; i < 5; i++) paint.push({ x: m.e[0] + (Math.random() - 0.5) * 3, z: m.e[2] + (Math.random() - 0.5) * 3, c: colorOf(shooter) });
     m.boom.forEach(function (h) {
@@ -1085,7 +1085,7 @@
     import('/caster.js').then(function (mod) {
       $('castbtns').classList.add('on');
       castShow(true); // (크기를 재려면 보이는 상태여야 함)
-      return mod.init($('cast'), { pin: /[?&]castpin=1/.test(location.search), onSlow: function () { castSet(false, true); } }).then(function () {
+      return mod.init($('cast'), { pin: /[?&]castpin=1/.test(location.search), onFail: function (slow) { castSet(false, slow ? '이 컴퓨터에는 3D 중계가 버거워서 지도로 바꿨어요' : '3D 중계에 문제가 생겨서 지도로 바꿨어요'); } }).then(function () {
         CAST.mod = mod; CAST.on = castWant; castShow(CAST.on);
         window.__cast = mod;
         if (livePhase === 'game' && CAST.on) castBegin(); // 준비되기 전에 이미 시작된 판
@@ -1100,12 +1100,12 @@
     try { castOn = true; reeling = false; CAST.mod.begin(snap, performance.now()); }
     catch (e) { console.error(e); castOn = false; CAST.on = false; castShow(false); }
   }
-  function castSet(on, slow) { // 3D 중계 ↔ 지도
+  function castSet(on, why) { // 3D 중계 ↔ 지도 (why: 저절로 바뀐 까닭. 이때는 고른 것을 기억하지 않음)
     if (!CAST || !CAST.mod || CAST.on === on) return;
     CAST.on = on; castShow(on);
-    if (!slow) { castWant = on; try { localStorage.setItem('pp_cast', on ? '3d' : 'map'); } catch (e) {} }
-    $('castnote').textContent = slow ? '이 컴퓨터에는 3D 중계가 버거워서 지도로 바꿨어요' : ''; $('castnote').classList.toggle('on', !!slow);
-    if (slow) setTimeout(function () { $('castnote').classList.remove('on'); }, 8000);
+    if (!why) { castWant = on; try { localStorage.setItem('pp_cast', on ? '3d' : 'map'); } catch (e) {} }
+    $('castnote').textContent = why || ''; $('castnote').classList.toggle('on', !!why);
+    if (why) setTimeout(function () { $('castnote').classList.remove('on'); }, 8000);
     if (on) { if (livePhase === 'game') { flushLate(); castBegin(); } return; }
     castOn = false; CAST.mod.stop(); flushLate(); reelEnd();
   }
@@ -1127,8 +1127,8 @@
       if (m.phase === 'result' && castOn) $('castbtns').classList.add('ended'); // 이제 건너뛸 수 있음
     }
     if (m.t === 'ranks' || !castOn) return handle(m);
-    CAST.mod.push(m, now);
     lateQ.push([now + CAST.mod.DELAY, m]);
+    CAST.mod.push(m, now);
   }
   // 새 판이 시작되고 첫 소식이 화면에 나오기까지 보일 시계 (지난 판의 0:00이 남지 않게)
   function firstClock() {
