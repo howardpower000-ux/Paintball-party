@@ -1,4 +1,4 @@
-// 민족교육관(한옥) 맵의 그림. 정우가 준 캠퍼스 3D 파일(민사고-캠퍼스-3D)의 한옥 · 담장 · 정자 · 나무를 실제 크기 그대로 씀.
+// 민족교육관(한옥) 맵의 그림. 받은 캠퍼스 3D 파일(민사고-캠퍼스-3D)의 한옥 · 담장 · 정자 · 나무를 실제 크기 그대로 씀.
 // 모양은 tools/minjok/bake.mjs가 원본에서 미리 구워 둔 minjok.bin 한 파일(문 뚫기 · 안 채우기 · 엄폐물 · 그늘까지)이고, 여기서는 받아서 올리기만 해요.
 //  · minjok.bin          한옥과 나무 (gzip으로 묶은 숫자들. 형식은 bake.mjs의 '묶기')
 //  · minjok-ground.webp  마당 바닥 · 담 밖 땅 · 대문 현판
@@ -23,7 +23,7 @@ async function unzip(r) { // (예전 사파리에는 DecompressionStream이 없�
 }
 function get() {
   if (!getting) getting = fetch(url('minjok.bin')).then((r) => { if (!r.ok) throw new Error('minjok.bin ' + r.status); return unzip(r); }).then((b) => { const n = new DataView(b).getUint32(0, true); DATA = { b, at: 4 + n, h: JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))) }; }).catch((e) => { console.warn('민족교육관 모양을 못 받음 (10초 뒤 다시)', e); setTimeout(() => { getting = null; if (live) get(); }, 10000); });
-  const pic = (f) => { const t = new THREE.TextureLoader().load(url(f)); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
+  const pic = (f) => { const t = new THREE.Texture(), go = () => new THREE.ImageLoader().load(url(f), (i) => { t.image = i; t.needsUpdate = true; }, undefined, () => setTimeout(go, 10000)); go(); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; }; // 못 받으면 10초 뒤 같은 자리에 다시
   if (!GROUND) GROUND = pic('minjok-ground.webp'); if (!VIEW) VIEW = pic('minjok-view.webp');
   return getting;
 }
@@ -55,7 +55,7 @@ function* geo(name, leaf) {
 // ---------- 짓기 ----------
 export function begin(opt = {}) { K.dispose(); K.begin(!!opt.lite, { sun: SUN, ao: true }); live = { lite: !!opt.lite, map: opt.map, plain: null, it: null, done: false }; get(); }
 export const active = () => !!live;
-export function end() { if (live && live.it) live.it.return(); K.dispose(); live = null; }
+export function end() { if (live && live.it) live.it.return(); K.dispose(); if (GROUND) GROUND.dispose(); live = null; } // (바닥 그림은 그래픽 메모리에서만 내림. 다음에 오면 저절로 다시 올라감)
 export const tree = () => new THREE.Group(), box = () => new THREE.Group(), bushFlowers = () => {}; // 모두 build에서 한꺼번에
 export function paintGround(g, map, x0, x1, S) { g.fillStyle = '#a99d80'; g.fillRect(0, 0, (x1 - x0) * S, map.d * S); }
 
@@ -92,8 +92,8 @@ export function* build(world, map) {
 }
 export function tick(dt) {
   if (!live || live.done || !DATA || !live.world) return;
-  if (!live.it) { const had = live.world.children.length; live.had = had; live.it = real(live.world); }
-  const until = performance.now() + 4; let r; do r = live.it.next(); while (!r.done && performance.now() < until);
-  for (const o of live.world.children.slice(live.had)) o.visible = r.done; // 다 되면 한꺼번에 바꿔 끼움
-  if (r.done) { for (const o of live.plain || []) { live.world.remove(o); if (o.geometry) o.geometry.dispose(); } live.plain = null; live.done = true; live.it = null; }
+  if (!live.it) { live.it = real(live.world); live.made = []; }
+  const n = live.world.children.length, until = performance.now() + 4; let r; do r = live.it.next(); while (!r.done && performance.now() < until);
+  live.made.push(...live.world.children.slice(n)); for (const o of live.made) o.visible = r.done; // 다 되면 한꺼번에 바꿔 끼움 (경기 중에는 물감 · 로켓이 world에서 빠지므로 차례 번호로 기억하면 안 됨)
+  if (r.done) { for (const o of live.plain || []) { live.world.remove(o); if (o.geometry) o.geometry.dispose(); } live.plain = null; live.done = true; live.it = null; live.world.userData.rev = (live.world.userData.rev || 0) + 1; } // (rev: 큰 화면 카메라가 가리는 것을 다시 셈)
 }

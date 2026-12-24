@@ -468,7 +468,7 @@
     });
     $('site-desc').textContent = st.site !== false ? '켜짐 · 가운데 거점을 지키면 1인당 초당 25점 · ' + (snap.target || 2000) + '점 먼저 승리'
       : '꺼짐 · 거점 없이 킬로만 겨루는 팀 대결 · ' + Math.round((snap.target || 1500) / 100) + '킬 먼저 승리';
-    $('rpg-desc').textContent = '어느 팀이든 ' + (snap.rpgAt || 1000) + '점이면 ' + (st.site !== false ? '거점' : '가운데') + '에 1개 등장 (5발, 직격 100 · 폭발 80)';
+    $('rpg-desc').textContent = '어느 팀이든 ' + (snap.rpgAt || 1000) + '점이면 ' + rpgSpot(st.site === false) + '에 1개 등장 (5발, 직격 100 · 폭발 80)';
     renderGoal(st);
     $('n').textContent = snap.players.length;
     $('max').textContent = snap.max;
@@ -809,6 +809,7 @@
     }
   }
 
+  function rpgSpot(mid) { var m = MAPS && MAPS[snap.map]; return (m && m.rpgName) || (mid ? '가운데' : '거점'); } // RPG가 나오는 곳의 이름 (거점 밖에 나오는 맵은 maps.json의 rpgName)
   function feedLine(parts) {
     var d = document.createElement('div');
     parts.forEach(function (x) {
@@ -834,7 +835,7 @@
 
   function onItem(m) {
     var by = m.by !== undefined ? byId(m.by) : null;
-    if (m.k === 'rpg' && m.ev === 'spawn') { feedLine([snap.mode === 'ctf' || (snap.settings || {}).site === false ? '가운데에 RPG 등장!' : '거점에 RPG 등장!']); SFX.play('alarm'); }
+    if (m.k === 'rpg' && m.ev === 'spawn') { feedLine([rpgSpot(snap.mode === 'ctf' || (snap.settings || {}).site === false) + '에 RPG 등장!']); SFX.play('alarm'); }
     else if (m.k === 'rpg' && m.ev === 'take' && by) feedLine([by, ' RPG 획득']);
   }
 

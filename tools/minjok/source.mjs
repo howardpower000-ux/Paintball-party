@@ -26,17 +26,17 @@ RAW.each((tag, mt, p, n, c, uv) => {
   const u = cen(p, 0), w = cen(p, 2), M = RAW.S.mat[mt], inn = u > -12 && u < 44 && w > -20 && w < 60;
   if (tag === 'ground') { ground.push(p); return; } if (DROP.has(tag)) return; const t = { tag, p, n, c, uv };
   if (mt === 17) { plaque.push(t); return; }
-  if (mt === 74 || mt === 75) { t.leaf = mt === 74 ? 'leaf' : 'needle'; // 나무
+  if (mt === 74 || mt === 75) { t.leaf = mt === 74 ? 'leaf' : 'needle'; t.uv = uv.map((v, i) => (i % 2 ? v : v * 2)); // 나무 (원본의 잎 그림은 두 장이 나란히, 게임의 것은 한 장)
     if (u < -16 || u > 48 || w < -16 || w > 62) return; let i;
     if (tag === 'i43') { i = close(PINE, u, w); if (i >= 0) pine[i].push(t); } else if (tag === 'i35' && (i = close(CONE, u, w)) >= 0) cone[i].push(t); else if (tag === 'i45') { if (Math.hypot(u - 5.65, w + 9.1) < 2) azal.push(t); else leaf.leaf.push(t); } else if (tag !== 'i13') leaf[t.leaf].push(t); return; }
   if (M.tr || M.type === 'MeshBasicMaterial') return; if (!M.vc && mt !== 10) t.c = c.map((v, i) => v * M.color[i % 3]);
   t.k = MT[mt] || 'wall'; if (tag === 'x203') { const i = close(TRUNK, u, w, 4); if (i >= 0) { t.pine = i; pine[i].push(t); return; } }
   if ((tag === 'i48' || tag === 'i49') && (!inn || close(LAMPS, u, w, 1) < 0)) return;
   if (inn && tag !== 'english' && tag[0] !== 'i') near.push(t); else if (inn && tag[0] === 'i') { if (tag !== 'i47') near.push(t); }
-  else if (Math.hypot(u - UC, w - WC) < ringAt(u, w) - 1 && tag[0] !== 'i') { const e = [0, 3, 6].map((i) => { const j = (i + 3) % 9; return Math.hypot(p[i] - p[j], p[i + 1] - p[j + 1], p[i + 2] - p[j + 2]); }); if (area(p) > (tag === 'english' || Math.hypot(u - UC, w - WC) < 46 ? .06 : .16) && Math.min(...e) > .14) far.push(t); }
+  else if (Math.hypot(u - UC, w - WC) < ringAt(u, w) - 1 && tag[0] !== 'i') { const e = [0, 3, 6].map((i) => { const j = (i + 3) % 9; return Math.hypot(p[i] - p[j], p[i + 1] - p[j + 1], p[i + 2] - p[j + 2]); }); if (area(p) > (tag === 'english' || tag === 'minjok' || Math.hypot(u - UC, w - WC) < 46 ? .06 : .16) && Math.min(...e) > .14) far.push(t); }
 }, (u, w) => Math.hypot(u - UC, w - WC) < 130);
 log('원본', near.length, '먼 것', far.length, '땅', ground.length, '나무', Object.values(leaf).map((l) => l.length).join(' '), '소나무', pine.map((l) => l.length).join(' '), '침엽수', cone.map((l) => l.length).join(' '));
-{ const put = (i, U, W, a = 0, s = 1) => { for (const t of pine[i]) { const q = about(t, TRUNK[i], [U, W], a, s, s); if (t.k) near.push(q); else leaf[t.leaf].push(q); } }; // 소나무: 원본 셋(하나는 지붕과 겹쳐 있어 옮김) + 담 밖 길의 둘은 같은 나무
+{ const put = (i, U, W, a = 0, s = 1) => { for (const t of pine[i]) { const q = about(t, TRUNK[i], [U, W], a, s, s); if (t.k) near.push({ ...q, two: 1 }); else leaf[t.leaf].push(q); } }; // 소나무: 원본 셋(하나는 지붕과 겹쳐 있어 옮김) + 담 밖 길의 둘은 같은 나무
   put(1, ...TRUNK[1]); put(2, ...TRUNK[2]); put(0, 25.8, -6.5); put(0, 33.4, 8.6, 2.1, .92); put(1, 33.4, 30.6, 4, .95);
   const con = (i, U, W, a, s, h) => { for (const t of cone[i]) leaf.needle.push(about(t, CONE[i], [U, W], a, s, h, -1.2)); }; // 침엽수: 안에 숨는 덤불이라 폭을 줄임
   con(0, 27.2, 11.2, 0, .42, .68); con(1, 31.8, 44.2, 0, .36, .72); con(2, 27.5, 57.6, 0, .5, .8); for (const t of azal) leaf.leaf.push({ ...t, p: move(t.p, 1.6 - 5.65, -5.5 + 9.1) }); }
@@ -54,7 +54,7 @@ function carve(list, test, [u0, u1, y0, y1, w0, w1]) {
   // (board: 안채와 긴 채에 걸린 현판 둘은 문을 뚫어도 안 잘리게)
   // 담장: 원본은 비탈을 따라 낮아지는데 이 맵은 땅이 평평해서, 기와 꼭대기가 어디서나 1.85m가 되게 올림
   const RIDGE = [[0, 1.42], [5, 1.32], [8.5, 1.24], [12, 1.14], [15.5, 1.07], [18.6, 1.16], [18.8, 1.16], [22, 1.46], [30.6, 1.5], [33, 1.39], [36, 1.28], [38.6, 1.18], [41, 1.13], [46, 1.19], [55, 1.26], [99, 1.3]], top = (w) => { let i = 1; while (RIDGE[i][0] < w && i < RIDGE.length - 1) i++; const [a, b] = [RIDGE[i - 1], RIDGE[i]]; return lerp(a[1], b[1], clamp((w - a[0]) / (b[0] - a[0]))); };
-  for (const t of L) if (/^x6[3-5]$/.test(t.tag)) { const e = cen(t.p, 0) > 20, wst = cen(t.p, 0) < -5 && cen(t.p, 2) > 30; if (e || wst) for (let i = 0; i < 9; i += 3) t.p[i + 1] += e ? 1.85 - top(t.p[i + 2]) : -.09; }
+  for (const t of L) if (/^x6[3-5]$/.test(t.tag)) { const e = cen(t.p, 0) > 20, wst = cen(t.p, 0) < -5 && cen(t.p, 2) > 30; if (e || wst) for (let i = 0; i < 9; i += 3) t.p[i + 1] += !e ? -.09 : cen(t.p, 2) > 54.4 && cen(t.p, 0) < 30.4 ? .6 * clamp((t.p[i] - 25) / 6) : 1.85 - top(t.p[i + 2]); } // (w 54.4 밖 = 안채 뒤뜰 옆 담: 모서리로 갈수록 조금씩만)
   // 치운 것: 담장에 걸친 야외 탁자, 둘째 마당 탁자(장독대 자리), 옮긴 돌계단 둘 (가운데 대청 앞뒤로 냄)
   L = L.filter((t) => !(t.tag === 'simyu' && inside(t, [27.5, 30.6, -1, .8, 11.2, 14.2])) && !(mj(t) && inside(t, [20.4, 22.6, -.1, .76, 23.4, 25.6]) && t.c[0] > .26));
   C([12, 13.4, -3, 1.2, 35.9, 37.38]); L = L.filter((t) => !(mj(t) && t.c[2] > t.c[0] && inside(t, [23.9, 25.8, -.8, 2.4, 36.8, 38.8])) && !(t.k !== 'stone' && inside(t, [13.3, 21, -.4, 3, 21.8, 23.7]))); // (그 난간 · 대청 앞을 막던 통과 물건)

@@ -1,4 +1,4 @@
-// 정우가 준 캠퍼스 3D 파일(민사고-캠퍼스-3D)에서 뽑아 둔 숫자를 읽어 '마당 좌표'의 삼각형으로: u = 동북동, y = 높이(해발 589m = 0), w = 남남동. 1 = 1m, 크기는 원본 그대로
+// 받은 캠퍼스 3D 파일(민사고-캠퍼스-3D)에서 뽑아 둔 숫자를 읽어 '마당 좌표'의 삼각형으로: u = 동북동, y = 높이(해발 589m = 0), w = 남남동. 1 = 1m, 크기는 원본 그대로
 // 자료는 저장소에 없음(110MB): 프로젝트 파일의 kart-kmla/campus-raw. 다른 곳에 두었으면 RAW=폴더 로 알려 줄 것
 import fs from 'node:fs';
 export const DIR = [process.env.RAW, '/mnt/project-files/kart-kmla/campus-raw'].find((d) => d && fs.existsSync(d + '/scene.json'));

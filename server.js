@@ -2998,7 +2998,7 @@ function itemTick(now) {
   const rpgReady = isBr() ? false : mode === 'team' ? Math.max(teamScore.blue, teamScore.red) >= teamRpgAt() : mode === 'ctf' && Math.max(ctf.score.blue, ctf.score.red) >= ctfRpgAt();
   if (rpgReady && settings.rpg && weapon !== 'rpg' && !rpgSpawned) {
     rpgSpawned = true;
-    const at = MAP.rpgAt || { x: 0, z: 3.5 }; // 맵마다 정해 둔 거점 안 자리
+    const at = MAP.rpgAt || { x: 0, z: 3.5 }; // 맵마다 정해 둔 자리 (거점 안. 다른 곳이면 그 맵의 rpgName이 화면에 나오는 이름)
     rpg = { x: at.x, z: at.z, y: at.y || 0 };
     sendAll({ t: 'item', k: 'rpg', ev: 'spawn' });
     console.log('  RPG 등장');

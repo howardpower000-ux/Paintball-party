@@ -3110,7 +3110,7 @@ function onItem(m, my) {
   } else if (m.k === 'mg') {
     if (mine) { feed('머신건 획득! 100발', true); SFX.play('pickup'); }
   } else if (m.k === 'rpg') {
-    if (m.ev === 'spawn') { feed(ctfMode || !siteOn ? '가운데에 RPG 등장!' : '거점에 RPG 등장!', true); SFX.play('alarm'); }
+    if (m.ev === 'spawn') { feed((map && map.rpgName || (ctfMode || !siteOn ? '가운데' : '거점')) + '에 RPG 등장!', true); SFX.play('alarm'); }
     else if (m.ev === 'take') { if (mine) SFX.play('pickup'); }
     if (m.ev === 'take') feed(mine ? 'RPG 획득! ' + (m.n || 5) + '발' : (by ? by.name : '?') + ' RPG 획득', mine);
     else if (m.ev === 'gone' && by && !mine) feed(by.name + '의 RPG가 사라짐', false);
