@@ -2610,7 +2610,7 @@ function frame(t) {
       els.perf.style.color = bad ? '#ff8a8a' : ''; els.perf.style.opacity = bad ? '1' : '';
       // 이 폰의 와이파이가 계속 끊기면 한 판에 한 번 알려 줌 (게임이 아니라 이 폰과 공유기 사이 문제라는 것)
       netBadRun = spike >= 150 ? netBadRun + 1 : 0;
-      if (netBadRun >= 6 && !netTold && !ended) { netTold = true; feed('이 폰의 와이파이가 자주 끊겨요 · 공유기 가까이, 블루투스 끄기' + (/Android/i.test(navigator.userAgent) ? ', Wi-Fi 절전 끄기' : ''), false, 9000); }
+      if (netBadRun >= 6 && !netTold && !ended) { netTold = true; feed(window.HUB && window.HUB.out ? '이 폰의 인터넷이 자주 끊겨요 · 신호가 잘 잡히는 곳으로 옮겨 보세요' : '이 폰의 와이파이가 자주 끊겨요 · 공유기 가까이, 블루투스 끄기' + (/Android/i.test(navigator.userAgent) ? ', Wi-Fi 절전 끄기' : ''), false, 9000); }
       // 메인 화면에 알림: 누구 폰이 느린지 큰 화면에서 보임 (2초에 한 번)
       if (t - netSentAt >= 1900) { netSentAt = t; api.send({ t: 'net', p: pingMs == null ? -1 : pingMs, j: Math.max(spikeNow, spikePrev), f: fpsShown }); }
     }
