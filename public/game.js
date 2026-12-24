@@ -3433,6 +3433,7 @@ function warmOnly(list) {
 }
 export async function start(a) {
   api = a;
+  if (!api.fast) api.fast = api.send; // 이 파일은 참가한 뒤에 받으므로, 서버를 새로 켜기 전부터 열려 있던 예전 play.html(빠른 길을 모름)과 섞일 수 있음 → 없으면 매 화면 오류가 나서 아무것도 안 그려지고 위치도 안 나감
   await init();
   const snap = api.snap();
   ctfMode = snap.mode === 'ctf';
