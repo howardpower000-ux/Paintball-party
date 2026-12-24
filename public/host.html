@@ -736,7 +736,7 @@
     box.classList.toggle('on', !!box.firstChild);
   }
 
-  var zoneNow = null, aliveNow = 0, supNow = [], layers = [], layerKey = '', paintN = -1, paintOf = null; // 작은 지도의 안 바뀌는 그림 (drawMap)
+  var zoneNow = null, aliveNow = 0, supNow = [], layers = [], layerKey = '', paintN = -1, paintOf = null, yardPic = null; // 작은 지도의 안 바뀌는 그림 (drawMap)
   function redrawMap() { layerKey = ''; }
   cv.addEventListener('contextrestored', redrawMap); // 그래픽 카드가 껐다 켜져 그림이 지워졌으면 다시 그림
   function setGame(on) {
@@ -882,7 +882,7 @@
     if (!MAPS) return;
     MAP = MAPS[snap.map || (teamish() ? 'team' : 'ffa')];
     var TH = { field: ['#6f7460', '#9cc47a'], yard: ['#55585d', '#8b8d8f'], garden: ['#5d7a4a', '#a9cf87'], ice: ['#8fa3b3', '#cfe6f2'],
-      factory: ['#3a3d44', '#9d988f'], canyon: ['#8a6a48', '#d9b98a'], br: ['#4f6b3c', '#93bf6e'], blossom: ['#8c7a68', '#a6cf86'], rooftop: ['#3d3a4a', '#d3ccc2'], highrise: ['#6d5a44', '#cbb087'], school: ['#a9583f', '#dfbf92'], kmla: ['#8d8b82', '#a3ab66'] }[MAP.theme] || ['#4a5173', '#d6d1c2'];
+      factory: ['#3a3d44', '#9d988f'], canyon: ['#8a6a48', '#d9b98a'], br: ['#4f6b3c', '#93bf6e'], blossom: ['#8c7a68', '#a6cf86'], rooftop: ['#3d3a4a', '#d3ccc2'], highrise: ['#6d5a44', '#cbb087'], school: ['#a9583f', '#dfbf92'], kmla: ['#8d8b82', '#a3ab66'], minjok: ['#4d6b3c', '#b9ab86'] }[MAP.theme] || ['#4a5173', '#d6d1c2'];
     var field = MAP.theme === 'field', yard = MAP.theme === 'yard';
     var seenOnly = small ? CAST.mod.shown() : null; // 3D 중계의 작은 지도: 지금 화면에 드러난 사람만 (숨은 사람 자리가 새지 않게)
     var pad = small ? 12 : Math.max(20, Math.min(cw, ch) * 0.05);
@@ -934,6 +934,10 @@
       g.fillStyle = '#f4f7fa';
       g.fillRect(X(-MAP.w / 2), Y(-MAP.d / 2), (MAP.w / 2 - MAP.shore) * S, MAP.d * S);
       g.fillRect(X(MAP.shore), Y(-MAP.d / 2), (MAP.w / 2 - MAP.shore) * S, MAP.d * S);
+    }
+    if (MAP.theme === 'minjok') { // 민족교육관: 게임의 바닥 그림(위에서 본 마당)을 그대로 깖
+      if (!yardPic) { yardPic = new Image(); yardPic.onload = function () { layerKey = ''; }; yardPic.src = 'minjok-ground.webp'; }
+      if (yardPic.naturalWidth) g.drawImage(yardPic, 0, 0, 2048, 1385, X(-MAP.w / 2), Y(-MAP.d / 2), MAP.w * S, MAP.d * S);
     }
     if (!MAP.theme || MAP.theme === 'arena') {
       g.strokeStyle = 'rgba(60,60,80,.12)'; g.lineWidth = 1;
@@ -1008,14 +1012,18 @@
         var KM = { pier: '#8b8e90', sill: '#a9aca9', ipier: '#8b8e90', wall: '#777b80', iwall: '#8b8e90', swall: '#8b8e90', isill: '#b08a62', landing: '#b9b4a8', col: '#e4e2da', para: '#c9c6bc', mailbox: '#8f979c', bench: '#9aa0a4', pew: '#b07a48', stage: '#b98a58', podium: '#7a4c26', table: '#c39a68', labtable: '#8fa39c', chairs: '#5f8f6a', mat: '#5d6f86', locker: '#4f7f68', planter: '#6f8a4a',
           chimney: '#3f4247', pedestal: '#e4e1d8', stele: '#5b5b58', board: '#f4f6f7', postbox: '#b8232a', picnic: '#7c8a4b', hedge: '#3f6a38', boxwood: '#4a7540', bridge: '#dedcd4', brail: '#f0efea', curb: '#e4e2dc', car: '#8f959b', statue: '#5d6a5c', step: '#d5d2ca' }; for (var km in KM) FC[km] = KM[km];
       }
-      var HIDE = { slab: 1, plank: 1, pole: 1, srail: 1, roof: 1, transom: 1, ihead: 1, trunk: 1, canopy: 1, proof: 1, wroof: 1, hroof: 1, under: 1 }; // 바닥판·머리 위에 있는 것
+      if (MAP.theme === 'minjok') { // 민족교육관: 나무 마루, 흰 벽, 돌담
+        var MJ = { base: '#c9a06c', bld: '#5b626c', out: '#5b626c', post: '#7a4632', panel: '#7a4632', sill: '#a8713f', screen: '#7a4632', stone: '#d9d6cb', pav: '#cfcbbf', pcol: '#a8382c', gdam: '#4c5a66', stub: '#4c5a66', pier: '#d9d6cb', jar: '#6e3f28', bed: '#b27c4a', perch: '#b27c4a', prop: '#8f979c', hedge: '#2f6a38', lampp: '#33363c' }; for (var mj in MJ) FC[mj] = MJ[mj];
+      }
+      var HIDE = { slab: 1, plank: 1, pole: 1, srail: 1, roof: 1, transom: 1, ihead: 1, trunk: 1, canopy: 1, proof: 1, wroof: 1, hroof: 1, under: 1, mroof: 1, ridge: 1, nogo: 1 }; // 바닥판·머리 위에 있는 것
       var area = function (b) { g.fillRect(X(b.x - b.sx / 2), Y(b.z - b.sz / 2), b.sx * S, b.sz * S); };
       MAP.floors.forEach(function (fy, fi) {
-        if (fi) { g.fillStyle = fi === 1 ? 'rgba(214,212,205,.42)' : 'rgba(255,255,255,.34)'; MAP.boxes.forEach(function (b) { if ((b.kind === 'slab' || b.kind === 'plank') && Math.abs(b.y0 + b.h - fy) < 0.05) area(b); }); }
+        if (fi) { g.fillStyle = fi === 1 ? 'rgba(214,212,205,.42)' : 'rgba(255,255,255,.34)'; MAP.boxes.forEach(function (b) { if ((b.kind === 'slab' || b.kind === 'plank') && Math.abs(b.y0 + b.h - fy) < 0.05) area(b); });
+          MAP.boxes.forEach(function (b) { if (b.kind === 'mroof' || b.kind === 'ridge') { g.fillStyle = b.kind === 'ridge' ? 'rgba(31,58,84,.75)' : 'rgba(43,83,109,.34)'; area(b); } }); } // 올라갈 수 있는 기와지붕 (민족교육관)
         MAP.boxes.forEach(function (b) {
-          if (b.kind === 'trunk' && !fi) { g.globalAlpha = 0.55; g.beginPath(); g.arc(X(b.x), Y(b.z), 1.7 * S, 0, Math.PI * 2); g.fillStyle = MAP.theme === 'kmla' ? '#3f6b42' : '#e0912f'; g.fill(); g.globalAlpha = 1; return; } // 단풍나무 (민사고는 소나무)
+          if (b.kind === 'trunk' && !fi && !b.y0) { g.globalAlpha = 0.55; g.beginPath(); g.arc(X(b.x), Y(b.z), 1.7 * S, 0, Math.PI * 2); g.fillStyle = MAP.theme === 'kmla' || MAP.theme === 'minjok' ? '#3f6b42' : '#e0912f'; g.fill(); g.globalAlpha = 1; return; } // 단풍나무 (민사고는 소나무)
           if (HIDE[b.kind] || b.y0 < fy - 0.05 || b.y0 >= fy + 3.5) return;
-          if (b.kind === 'step' || b.kind === 'ostep') { g.fillStyle = Math.round((b.y0 - fy) / 0.3) % 2 ? '#f0b429' : '#7f8790'; area(b); return; }
+          if (b.kind === 'step' || b.kind === 'ostep' || b.kind === 'wst') { g.fillStyle = Math.round((b.y0 - fy) / 0.3) % 2 ? '#f0b429' : '#7f8790'; area(b); return; }
           if (b.kind === 'rail') { g.fillStyle = 'rgba(214,150,20,.8)'; g.fillRect(X(b.x) - Math.max(1.5, b.sx * S) / 2, Y(b.z) - Math.max(1.5, b.sz * S) / 2, Math.max(1.5, b.sx * S), Math.max(1.5, b.sz * S)); return; }
           g.fillStyle = b.color || FC[b.kind] || '#7d8494';
           if (b.kind === 'col' && fi) return; // (기둥은 1층에서 한 번만)

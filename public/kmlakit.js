@@ -3,7 +3,7 @@
 //  · 무늬들을 한 묶음(텍스처 배열)에 넣고 면을 한 덩어리로 합쳐서, 폰이 그리기 명령 몇 번으로 끝내게 함
 //  · 원본의 실시간 빛(해 · 하늘 · 주변 반사 · 필름 색감)을 같은 값의 가벼운 셰이더로 계산. 그림자는 맵을 처음 그릴 때 한 번만 찍음
 //  · 실내 빛 지도(등 · 창에서 바닥으로 퍼지는 빛, 가구 밑 그늘)는 두 건물 × 세 층을 한 장에 구움
-// 쓰는 곳: kmladeco.js(바깥 · 뼈대), kmlachung.js(충무관 안), kmladasan.js(다산관 안)
+// 쓰는 곳: kmladeco.js(바깥 · 뼈대), kmlachung.js(충무관 안), kmladasan.js(다산관 안) · 민족교육관 맵 minjokdeco.js와 그 굽는 도구 tools/minjok
 import * as THREE from './vendor/three.module.min.js';
 
 export let LITE = false;
@@ -308,15 +308,15 @@ const VERT = `attribute vec4 col; attribute vec4 aI; uniform vec4 uKP[KN]; varyi
 `;
 const outUni = () => ({ uT: { value: TX.out }, uSh: TX.sh, uSM: TX.sm, uSun: TX.sun, uShOn: TX.shOn });
 
-function outMat() {
+export function outMat() { // (begin에 ao를 주면 꼭짓점 색의 네 번째 칸 = 미리 구운 그늘)
   return new THREE.ShaderMaterial({ defines: { KN: KO.length }, uniforms: { ...outUni(), uKP: { value: KO.map((k) => new THREE.Vector4(...TX.okp[k])) } },
     vertexShader: LIN + VERT + 'void main(){ vP=position; vN=normal; vC=vec4(lin(col.rgb),col.a); vU=uv; vK=uKP[int(aI.x+.5)]; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }',
-    fragmentShader: `uniform sampler2DArray uT; varying vec3 vP,vN; varying vec4 vC; varying vec2 vU; varying vec4 vK;\n` + FILM + SKYF + amb() + SHADE() + `
+    fragmentShader: `uniform sampler2DArray uT; varying vec3 vP,vN; varying vec4 vC; varying vec2 vU; varying vec4 vK;\n` + FILM + SKYF + amb() + SHADE() + (TX.ao ? '#define AMB(n) (amb(n)*vC.a)' : '#define AMB(n) amb(n)') + `
     void main(){ vec3 n=normalize(vN),V=normalize(cameraPosition-vP); if(!gl_FrontFacing) n=-n; vec3 tx=texture(uT,vec3(vU,vK.x)).rgb, base=tx*vC.rgb; float sh=shd(vP,n);
       if(vK.z>1.5){ gl_FragColor=vec4(out3(base),1.); return; }
-      if(vK.z>.5){ vec3 F0=mix(vec3(.04),base,.55); float f=p5(1.-max(dot(n,V),0.)); vec3 R=reflect(-V,n); vec3 c=base*.45*(SUNC*max(dot(n,uSun),0.)*sh+amb(n))+mix(skyc(R),vec3(.153,.159,.08),smoothstep(.02,-.12,R.y))*(F0+(1.-F0)*f*.8)*.42; float s=pow(max(dot(R,uSun),0.),220.)*sh; gl_FragColor=vec4(out3(c+SUNC*s*.8),1.); return; }
+      if(vK.z>.5){ vec3 F0=mix(vec3(.04),base,.55); float f=p5(1.-max(dot(n,V),0.)); vec3 R=reflect(-V,n); vec3 c=base*.45*(SUNC*max(dot(n,uSun),0.)*sh+AMB(n))+mix(skyc(R),vec3(.153,.159,.08),smoothstep(.02,-.12,R.y))*(F0+(1.-F0)*f*.8)*.42; float s=pow(max(dot(R,uSun),0.),220.)*sh; gl_FragColor=vec4(out3(c+SUNC*s*.8),1.); return; }
       ${LITE ? '' : `if(vK.y>0.){ vec2 ux=dFdx(vU),uy=dFdy(vU); vec3 sx=dFdx(vP),sy=dFdy(vP); float fd=length(sx)+length(sy); /* 멀면 올록볼록함이 사라지므로 무늬를 더 읽지 않음 */ if(fd<.12){ vec2 dh=(vec2(textureGrad(uT,vec3(vU+ux,vK.x),ux,uy).g,textureGrad(uT,vec3(vU+uy,vK.x),ux,uy).g)-tx.g)*vK.y; vec3 r1=cross(sy,n),r2=cross(n,sx); float d=dot(sx,r1); n=normalize(mix(normalize(abs(d)*n-sign(d)*(dh.x*r1+dh.y*r2)*.55),n,smoothstep(.02,.12,fd))); } }`}
-      vec3 c=base*(SUNC*max(dot(n,uSun),0.)*sh+amb(n)); float f=p5(1.-max(dot(n,V),0.)); c+=skyc(reflect(-V,n))*(.012+f*.10)*(vK.y>2.?1.:.4)*(.4+.6*sh);
+      vec3 c=base*(SUNC*max(dot(n,uSun),0.)*sh+AMB(n)); float f=p5(1.-max(dot(n,V),0.)); c+=skyc(reflect(-V,n))*(.012+f*.10)*(vK.y>2.?1.:.4)*(.4+.6*sh)${TX.ao ? '*vC.a' : ''};
       gl_FragColor=vec4(out3(c),1.); }` });
 }
 // 땅: 게임이 만든 마당 그림 + 원본의 잔 얼룩
@@ -330,6 +330,12 @@ export function groundMat(map) {
 export function skirtMat() {
   return new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { uSun: TX.sun, uNo: { value: TX.noise } }, vertexShader: 'attribute vec3 color; varying vec3 vP,vC; void main(){ vC=color; vP=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }',
     fragmentShader: 'uniform sampler2D uNo; uniform vec3 uSun; varying vec3 vP,vC;\n' + FILM + amb() + 'void main(){ float dn=texture2D(uNo,vP.xz*.071).r*.5+texture2D(uNo,vP.xz*.013).r*.5; vec3 b=vC*(.62+.62*dn); gl_FragColor=vec4(out3(b*(SUNC*uSun.y+amb(vec3(0.,1.,0.)))),1.); }' });
+}
+// 그림 한 장짜리 판 (현판). n: 보는 쪽
+export function flatMat(map, n) {
+  const u = { ...outUni(), uMap: { value: map } }; delete u.uT;
+  return new THREE.ShaderMaterial({ uniforms: u, vertexShader: 'varying vec3 vP; varying vec2 vU; void main(){ vU=uv; vP=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }',
+    fragmentShader: 'uniform sampler2D uMap; varying vec3 vP; varying vec2 vU;\n' + FILM + amb() + SHADE() + `void main(){ vec3 n=${v3(n)}; gl_FragColor=vec4(out3(texture2D(uMap,vU).rgb*(SUNC*max(dot(n,uSun),0.)*shd(vP,n)+amb(n))),1.); }` });
 }
 // 나뭇잎 카드 (가운데가 뚫린 그림). inst: 인스턴스마다 색
 export function leafMat(kind, front) {
@@ -466,7 +472,8 @@ export function culled(m) {
     if (!m.frustumCulled) { st[0] = 0; ct[0] = all; m._multiDrawCount = 1; return; } // 미리 그려 두는 중(game.js의 warm…): 모두 그림
     _fr.setFromProjectionMatrix(_pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)); _v.setFromMatrixPosition(cam.matrixWorld); see.length = 0;
     for (const q of L) if (_fr.intersectsBox(q.box)) { q.d = q.box.distanceToPoint(_v); let i = see.length; while (i && see[i - 1].d > q.d) { see[i] = see[i - 1]; i--; } see[i] = q; }
-    for (let i = 0; i < see.length; i++) { st[i] = see[i].start * by; ct[i] = see[i].count; } m._multiDrawCount = see.length;
+    for (let i = 0; i < see.length; i++) { const q = see[i], k = q.skip && q.d > (LITE ? 9 : 22) ? q.skip : 0; st[i] = (q.start + k) * by; ct[i] = q.count - k; } // skip: 멀면 안 그려도 되는 잔 삼각형 수 (민족교육관의 창살 · 서까래 끝)
+    m._multiDrawCount = see.length;
   };
   return m;
 }
@@ -482,11 +489,11 @@ export function planted(o) {
 const keep = (m, solid = true) => { m.matrixAutoUpdate = false; m.userData.keep = true; m.userData.solid = solid; return m; }; // keep: mergeStatic이 다시 안 합침 · solid: 큰 화면 카메라(caster)는 가리는 것으로 봄
 
 // ───────── 시작과 끝 ─────────
-export function begin(lite) {
+export function begin(lite, opt = {}) { // opt: sun 해 방향 · ao 구운 그늘을 씀 (민족교육관)
   LITE = !!lite; for (const k in IM) if (/^sg\d/.test(k)) delete IM[k];
   PAPER = new Shared(); KO = Object.keys(OM);
   const dim = { value: new THREE.Vector2(1, 1) }, ol = [...new Set(KO.map((k) => OM[k][0]))];
-  TX = { sh: { value: null }, sm: { value: new THREE.Matrix4() }, sun: { value: V(6, 22, 15).normalize() }, shOn: { value: 0 }, dim, okp: Object.fromEntries(KO.map((k) => [k, [ol.indexOf(OM[k][0]), OM[k][1], OM[k][2], 0]])) };
+  TX = { sh: { value: null }, sm: { value: new THREE.Matrix4() }, sun: { value: V(...(opt.sun || [6, 22, 15])).normalize() }, ao: !!opt.ao, shOn: { value: 0 }, dim, okp: Object.fromEntries(KO.map((k) => [k, [ol.indexOf(OM[k][0]), OM[k][1], OM[k][2], 0]])) };
   seeded(3, () => { TX.out = arrayTex(ol.map((t) => OT[t]), LITE ? 256 : 512, 'out'); });
   TX.noise = (() => { const n = 256, c = cv(n), g = c.getContext('2d'), d = g.createImageData(n, n); seeded(5, () => { for (let i = 0; i < n * n; i++) { const v = 110 + rnd() * 90 + (rnd() < .06 ? 50 : 0); d.data.set([v, v, v, 255], i * 4); } }); g.putImageData(d, 0, 0); const o = cv(n); o.getContext('2d').drawImage(c, 0, 0); for (let i = 0; i < 8; i++) { g.globalAlpha = .05 / (.65 + .05 * i); const q = i * .785, m = i % 2 ? 2 : 1.2; g.drawImage(o, Math.cos(q) * m, Math.sin(q) * m); } return texOf(c, true, false); })();
 }
@@ -518,10 +525,10 @@ export function shadowOnce(casters, world, box = [-46, 46, -1, 15, -27, 27]) {
   const n = LITE ? 1024 : 2048; let done = false; const tx = TX, again = () => { tx.shOn.value = 0; tx.sh.value = null; done = false; trigger.visible = true; };
   trigger.onBeforeRender = (r) => { if (done) return; done = true; trigger.visible = false; if (!tx.off) { const el = r.domElement; el.addEventListener('webglcontextrestored', again); tx.off = () => el.removeEventListener('webglcontextrestored', again); } // (맵을 치울 때 떼어야 지난 맵이 메모리에 남지 않음)
     const rt = new THREE.WebGLRenderTarget(n, n, { depthBuffer: true, generateMipmaps: false, format: THREE.RedFormat }); rt.depthTexture = new THREE.DepthTexture(n, n, THREE.UnsignedIntType); rt.depthTexture.compareFunction = THREE.LessEqualCompare; rt.depthTexture.minFilter = rt.depthTexture.magFilter = THREE.LinearFilter;
-    const sc = new THREE.Scene(), solid = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false }); for (const c of casters) { let m; if (c.isInstancedMesh) { m = new THREE.InstancedMesh(c.geometry, new THREE.MeshBasicMaterial({ map: c.material.uniforms.uMap.value, alphaTest: .42, side: THREE.DoubleSide, colorWrite: false }), c.count); m.instanceMatrix = c.instanceMatrix; } else m = new THREE.Mesh(c.geometry, solid); m.matrixAutoUpdate = false; m.matrix.copy(c.matrix); m.frustumCulled = false; sc.add(m); }
+    const sc = new THREE.Scene(), solid = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false }); for (const c of casters) { let m; if (c.isInstancedMesh) { m = new THREE.InstancedMesh(c.geometry, new THREE.MeshBasicMaterial({ map: c.material.uniforms.uMap.value, alphaTest: .42, side: THREE.DoubleSide, colorWrite: false }), c.count); m.instanceMatrix = c.instanceMatrix; } else m = new THREE.Mesh(c.geometry, c.userData.cut ? new THREE.MeshBasicMaterial({ map: c.material.uniforms.uMap.value, alphaTest: .42, side: THREE.DoubleSide, colorWrite: false }) : solid); m.matrixAutoUpdate = false; m.matrix.copy(c.matrix); m.frustumCulled = false; sc.add(m); }
     const old = r.getRenderTarget(), ac = r.autoClear; r.autoClear = true; r.setRenderTarget(rt); r.render(sc, cam); r.setRenderTarget(old); r.autoClear = ac;
     for (const m of sc.children) { m.material.dispose(); if (m.isInstancedMesh) { m.geometry.dispose(); m.dispose(); } } // (나무 틀은 그림자를 찍을 때만 씀)
-    tx.sm.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); tx.sh.value = rt.depthTexture; tx.shOn.value = 1; tx.rt = rt; };
+    if (tx.rt) { tx.rt.depthTexture.dispose(); tx.rt.dispose(); } tx.sm.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); tx.sh.value = rt.depthTexture; tx.shOn.value = 1; tx.rt = rt; };
 }
 export function dispose() { if (!TX) return; if (TX.off) TX.off(); for (const k of ['out', 'inn', 'irr', 'em', 'noise', 'leaf', 'needle', 'small']) if (TX[k]) TX[k].dispose(); if (TX.rt) { TX.rt.depthTexture.dispose(); TX.rt.dispose(); } if (PAPER) for (const a of PAPER.atl) if (a.tex) a.tex.dispose(); PAPER = null; TX = null; }
 

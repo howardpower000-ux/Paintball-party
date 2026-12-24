@@ -23,7 +23,7 @@ for (const id of ids) {
   for (let k = 0; k < M.floors.length; k++) say(at(M.floors[k]) > 20, `${k + 1}층에 걸어서 올라가고 내려올 수 있음`);
 
   // 상자끼리 겹쳤는지 (난간 · 기둥처럼 일부러 맞닿은 것 빼고 0.05m 넘게)
-  const thin = new Set(['rail', 'srail', 'ply', 'pole', 'slab', 'plank', 'step', 'dirt', 'roof', 'transom', 'pier', 'ostep', 'under', 'swall', 'landing', 'curb', 'brail', 'canopy', 'proof', 'wroof', 'iwall', 'wall']);
+  const thin = new Set(['bld', 'base', 'post', 'mroof', 'ridge', 'gdam', 'nogo', 'pav', 'rail', 'srail', 'ply', 'pole', 'slab', 'plank', 'step', 'dirt', 'roof', 'transom', 'pier', 'ostep', 'under', 'swall', 'landing', 'curb', 'brail', 'canopy', 'proof', 'wroof', 'iwall', 'wall']);
   const E = 0.05, hit = [];
   M.boxes.forEach((a, i) => M.boxes.forEach((b, j) => {
     if (j <= i || thin.has(a.kind) || thin.has(b.kind)) return;
