@@ -46,6 +46,8 @@ function open(onMsg) {
       if (m.t === 'you' && m.id) w.myId = m.id;
       if (m.t === 'w' && !w.car) { const a = m.p.find((q) => q[0] === w.myId); if (a) w.car = { x: a[1], z: a[2], yaw: a[3] }; }
       if (m.t === 'state' && m.net) w.upMs = m.net;
+      if (m.t === 'spawn') w.life = m.l;
+      if (m.t === 'w') w.off = Math.min(w.off === undefined ? Infinity : w.off, Date.now() - m.tm); // 서버 시계와의 차이 (폰 화면이 하는 것처럼)
     });
     ws.sendJ({ t: 'join', key: 'netload' + PORT + 'x' + i, name: '폰' + (i + 1) });
     phones.push(ws);
@@ -63,23 +65,22 @@ function open(onMsg) {
       if (w.car) {
         const dt = ((w.upMs || SEND_MS || 33)) / 1000, v = 3, k = (Date.now() - t0) / 1000;
         w.car.x += Math.sin(k + w.myId) * v * dt; w.car.z += Math.cos(k * 0.7 + w.myId) * v * dt; w.car.yaw += 0.03;
-        w.sendJ({ t: 'pos', x: +w.car.x.toFixed(3), z: +w.car.z.toFixed(3), yaw: +w.car.yaw.toFixed(3), pitch: +(Math.sin(k) * 0.2).toFixed(3) });
+        w.sendJ({ t: 'pos', x: +w.car.x.toFixed(3), z: +w.car.z.toFixed(3), yaw: +w.car.yaw.toFixed(3), pitch: +(Math.sin(k) * 0.2).toFixed(3), tm: Date.now() - w.off, l: w.life });
       }
       w.dt = setTimeout(drive, w.upMs || SEND_MS || 33);
     };
-    // 머신건: 0.05초마다 한 발, 다섯 발에 한 번은 맞힘 소식. 폰처럼 다음 위치 소식에 붙여 보냄(BATCH=0이면 바로)
+    // 머신건: 0.05초마다 한 발, 다섯 발에 한 번은 맞힘 소식. 폰처럼 첫 발은 바로, 그 뒤 34ms 안의 것은 모아 한 덩어리로 보냄(BATCH=0이면 늘 바로). 위치에는 붙이지 않음: 위치는 사라져도 되는 빠른 길로 감
     let pid = 1, q = [];
-    const flushQ = () => { if (!q.length) return; const d = q.length === 1 ? q[0] : q; q = []; if (Array.isArray(d)) { if (w.counting) { w.c.outN++; w.c.outB += Buffer.byteLength(JSON.stringify(d)); } if (w.readyState === 1) w.send(JSON.stringify(d)); } else w.sendJ(d); };
+    let qT = 0, qAt = 0; const flushQ = () => { clearTimeout(qT); qT = 0; if (!q.length) return; qAt = Date.now(); const d = q.length === 1 ? q[0] : q; q = []; if (Array.isArray(d)) { if (w.counting) { w.c.outN++; w.c.outB += Buffer.byteLength(JSON.stringify(d)); } if (w.readyState === 1) w.send(JSON.stringify(d)); } else w.sendJ(d); };
     const shoot = () => {
       if (w.car && process.env.WEAPON === 'mg') {
         const id = pid++, f = { t: 'fire', pid: id, k: 'mg', o: [w.car.x, 1.5, w.car.z], d: [Math.sin(w.car.yaw), 0, Math.cos(w.car.yaw)] };
-        if (process.env.BATCH === '0') w.sendJ(f); else q.push(f);
+        if (process.env.BATCH === '0') w.sendJ(f); else { q.push(f); if (!qT) qT = setTimeout(flushQ, Math.max(0, qAt + 34 - Date.now())); }
         if (id % 5 === 0) { const h = { t: 'hit', pid: id - 2, e: [w.car.x + 3, 1, w.car.z + 3], n: [0, 1, 0] }; if (process.env.BATCH === '0') w.sendJ(h); else q.push(h); }
       }
       w.st = setTimeout(shoot, 50);
     };
     shoot();
-    const sendJ0 = w.sendJ; w.sendJ = (m) => { if (q.length && m.t !== 'fire' && m.t !== 'hit') { q.push(m); flushQ(); } else sendJ0(m); };
     const ping = () => { w.sendJ({ t: 'ping', c: Date.now() % 100000 }); w.pt = setTimeout(ping, (w.upMs || 33) > 33 ? 450 + Math.random() * 200 : 170 + Math.random() * 120); };
     drive(); ping();
   }

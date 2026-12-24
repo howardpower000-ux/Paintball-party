@@ -234,11 +234,12 @@
   var game = null, gameLoading = null, gameOn = false, lastSpawn = null, lastInv = null;
   var api = {
     send: function (m) { send(m); },
+    fast: function (m) { fast(m); },
     me: function () { return me; },
     snap: function () { return snap; },
     spawn: function () { return lastSpawn; },
     inv: function () { return lastInv; },
-    backlog: function () { return ws && ws.readyState === 1 ? ws.bufferedAmount : 0; }
+    backlog: function () { return ws && ws.readyState === 1 && !ws.fast ? ws.bufferedAmount : 0; } // (빠른 길은 밀렸는지 스스로 보고 건너뜀)
   };
   function loadGame() {
     if (!gameLoading) {
@@ -401,26 +402,34 @@
     show(snap.phase === 'lobby' ? 'scr-wait' : 'scr-game');
   }
 
-  // 쏘기 · 맞힘 소식은 바로 보내지 않고 다음 위치 소식(초당 20~30번)에 붙여 한 덩어리로 보냄 (늦어도 0.034초)
-  // → 머신건처럼 빨리 쏠 때 와이파이로 나가는 개수가 크게 줄어듦. 다른 소식은 모아 둔 것과 함께 바로 (순서 그대로)
-  var outQ = [], outT = 0, LATER = { fire: 1, hit: 1, boom: 1, shot: 1 };
+  // 쏘기 · 맞힘 소식: 첫 발은 (같은 순간에 생긴 것끼리 묶어) 바로 보내고, 그 뒤 0.034초 안에 생긴 것은 모아서 한 덩어리로 → 한 발은 늦지 않고, 머신건처럼 빨리 쏠 때 와이파이로 나가는 개수는 크게 줄어듦
+  // 다른 소식은 모아 둔 것과 함께 바로 (순서 그대로). 위치 · 지연 재기는 여기 안 섞고 fast로
+  var outQ = [], outT = 0, outAt = 0, LATER = { fire: 1, hit: 1, boom: 1, shot: 1 };
   function flushOut() {
     clearTimeout(outT); outT = 0;
     if (!outQ.length) return;
-    var d = outQ.length === 1 ? outQ[0] : '[' + outQ.join(',') + ']'; outQ = [];
+    var d = outQ.length === 1 ? outQ[0] : '[' + outQ.join(',') + ']'; outQ = []; outAt = performance.now();
     if (ws && ws.readyState === 1) ws.send(d);
   }
   function send(m) {
     if (!ws || ws.readyState !== 1) return;
     var s = JSON.stringify(m);
-    if (LATER[m.t]) { outQ.push(s); if (!outT) outT = setTimeout(flushOut, 34); return; }
+    if (LATER[m.t]) { outQ.push(s); if (!outT) outT = setTimeout(flushOut, Math.max(0, outAt + 34 - performance.now())); return; }
     if (outQ.length) { outQ.push(s); flushOut(); return; }
     ws.send(s);
+  }
+  // 새것이 오면 옛것은 쓸모없는 소식(내 위치 · 지연 재기): 허브의 '빠른 길'로. 늦은 것 · 사라진 것은 그냥 건너뛰므로, 하나가 사라졌다고 뒤의 것이 기다리지 않음.
+  // 빠른 길이 없으면(허브 없이 켬 · 예전 허브 · 혼자 연습) 보통 웹소켓으로. 쏘기 · 맞힘처럼 빠지면 안 되는 것은 send로
+  function fast(m) {
+    if (!ws || ws.readyState !== 1) return;
+    var s = JSON.stringify(m);
+    if (ws.fast) ws.fast(s); else ws.send(s);
   }
 
   function connect() {
     if (stopped) return;
-    ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+    var url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
+    ws = window.PartyLink ? PartyLink.open(url) : new WebSocket(url); // PartyLink: 허브가 /hub.js로 주는 '웹소켓 + 빠른 길' (쓰는 법은 웹소켓과 같음)
     ws.onopen = function () {
       retry = 0; outQ = []; clearTimeout(outT); outT = 0;
       $('net').classList.remove('on');

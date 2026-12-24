@@ -20,6 +20,9 @@ const TICK_MS = 33; // 위치 동기화 주기 (초당 30회) — 짧을수록 �
 // 와이파이 부담 줄이기: 폰이 많으면 위치를 덜 자주 주고받음. 폰 수 ≤ 앞 숫자면 뒤 간격(ms) (폰 → 서버, 서버 → 폰 모두)
 // 와이파이는 보내는 '개수'가 많을 때 막힘. 다른 사람은 받은 위치 사이를 이어 그리므로(game.js) 간격이 길어져도 부드러움. 메인 화면은 같은 컴퓨터라 언제나 매 박자
 const NET_STEPS = [[4, 33], [Infinity, 50]];
+const NET_MS = Number(process.env.NET_MS) > 0 ? Math.max(TICK_MS, Math.min(100, Number(process.env.NET_MS))) : 0; // 시험용: 폰 수와 상관없이 이 간격(ms)으로 (NET_MS=50 node server.js)
+// 폰은 위치마다 '이 자리에 있던 서버 시각'(tm)을 적어 보냄(game.js). 이 창을 벗어난 값은 잘라 냄: 아주 오래된 것 · 앞으로 올 시각
+const STAMP_OLD = 1000, STAMP_AHEAD = 50;
 
 // ----- 게임 규칙 (여기 숫자만 바꾸면 밸런스 조정 가능) -----
 // 승리 점수 3가지와 개인전·깃발 뺏기 시간은 큰 화면 ⚙ 설정(목표 점수 · 한 판 시간)과 폰 혼자 하기에서 바꿀 수 있음. 아래는 서버를 켰을 때의 기본값
@@ -70,7 +73,8 @@ const REWIND_MAX = 1000;    // 보고가 와이파이에서 늦게 온 경우: �
 const REWIND_PAD = 200;     // vt 앞뒤로 봐주는 여유 (ms)
 const HIT_SLACK = 1.2;      // 보고된 탄착점과 상대가 지나온 길 사이 허용 거리 (m) = 피격 반지름 0.56 + 여유
 const RPG_SLACK = 1.5;      // 폭발 반경에 더하는 여유 (m)
-const WORLD_BACKLOG = 4096; // 폰으로 보낼 데이터가 이만큼 밀려 있으면 위치 소식은 건너뜀 (밀린 만큼 계속 늦어지는 것을 막음)
+const WORLD_BACKLOG = 4096; // (빠른 길이 없을 때) 폰으로 보낼 데이터가 이만큼 밀려 있으면 위치 소식은 건너뜀 (밀린 만큼 계속 늦어지는 것을 막음)
+const ITEMS_AGAIN = 2;      // 아이템이 바뀌면 폰에는 목록을 이만큼 이어서 보냄 (위치 소식은 하나쯤 사라질 수 있음. 다 사라져도 0.5초 안에 또 감)
 const COLORS = ['#ff3d8b', '#2f8bff', '#3ddc5b', '#ffc21a', '#9b5cff', '#ff7a1a'];
 
 let port = Number(process.env.PORT) || 3000;
@@ -79,6 +83,8 @@ let port = Number(process.env.PORT) || 3000;
 // 허브로 켜지면 HUB_URL이 넘어옴. 로그인은 허브에서 하고, 여기는 폰이 가져온 표(token)를 허브에 물어 누구인지 앎.
 // 허브 계정은 개인 코드 하나와 연결됨 (record.acct = 아이디) → 어느 폰에서 들어와도 같은 기록이 이어짐
 const HUB_URL = process.env.HUB_URL || null, HUB_PORT = Number(process.env.HUB_PORT) || 0, HUB_DIR = process.env.HUB_DIR || null;
+// 빠른 길(허브의 link/server.js): 위치 소식처럼 새것이 오면 옛것은 쓸모없는 것이, 와이파이에서 하나 사라졌다고 뒤의 것까지 기다리지 않게 함. 없으면(허브 없이 켬 · 예전 허브) 웹소켓으로만
+const LINK = (() => { try { return require(path.join(HUB_DIR, 'link', 'server.js')); } catch { return null; } })();
 function hubWho(token, cb) { // 허브에 '이 표는 누구 거예요?' → cb(아이디 | null)
   if (!HUB_URL || typeof token !== 'string' || token.length < 10 || token.length > 100) return cb(null);
   let done = false; const fin = (v) => { if (!done) { done = true; cb(v); } };
@@ -413,7 +419,7 @@ function send(ws, msg) { out(ws, JSON.stringify(msg)); }
 
 // ---------- 폰으로 보내기: 경기 중 자잘한 소식은 모아서 ----------
 // 와이파이는 보내는 '개수'가 많을 때 막힘: 머신건전에서 6명이 쏘면 쏠 때마다 가는 'fire'만 폰마다 초당 100개가 넘음.
-// 경기 중 sendAll · sendPlayers로 보내는 소식은 폰마다 모아 두었다가 다음 박자(0.033초 안)에 위치 소식과 한 덩어리([..])로 보냄.
+// 경기 중 sendAll · sendPlayers로 보내는 소식은 폰마다 모아 두었다가 다음 박자(0.033초 안)에 한 덩어리([..])로 보냄. 위치 소식(w)은 길이 달라서 여기 안 붙음(fast).
 // 그 폰에 다른 것을 보낼 때는 모아 둔 것을 앞에 붙여 같이 보내므로 순서는 그대로. 메인 화면에는 모으지 않고 바로
 function out(ws, data) {
   if (!ws || ws.readyState !== 1) return;
@@ -427,8 +433,15 @@ function flushQ(ws) {
   ws.q.length = 0;
   if (ws.readyState === 1) ws.send(data);
 }
+// 위치 · 지연 재기처럼 늦으면 버려도 되는 소식은 빠른 길로. 사건(쏘기 · 맞힘 · 부활 · 점수 …)은 절대 여기 싣지 않음: 사라질 수 있고, 사건 소식과 누가 먼저 도착할지도 모름
+function fast(ws, data) {
+  if (LINK) return LINK.fast(ws, data);
+  if (!ws || ws.readyState !== 1 || ws.bufferedAmount >= WORLD_BACKLOG) return false;
+  ws.send(data); return true;
+}
 // 지금 연결된 폰 수에 맞는 위치 주고받기 간격
 function netMs() {
+  if (NET_MS) return NET_MS;
   let n = 0; for (const p of players.values()) if (!p.bot && !p.ai && p.ws && p.ws.readyState === 1) n++;
   for (const [max, ms] of NET_STEPS) if (n <= max) return ms;
   return 50;
@@ -504,7 +517,7 @@ function attach(ws, p) {
   p.connected = true;
   ws.player = p;
   send(ws, { t: 'you', id: p.id, name: p.name, color: p.color, rec: myRecord(p) });
-  if (phase === 'game') send(ws, { t: 'spawn', x: p.x, z: p.z, yaw: p.yaw });
+  if (phase === 'game') send(ws, { t: 'spawn', x: p.x, z: p.z, yaw: p.yaw, y: p.y || 0, l: p.life });
 }
 
 function validKey(k) { return typeof k === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(k); }
@@ -568,7 +581,7 @@ function onPlayerMessage(ws, m) {
       if (humans().length >= MAX_PLAYERS || players.size >= capacity()) return send(ws, { t: 'error', code: 'full' });
       p = { key: m.key, id: nextId++, name: uniqueName(name, m.key), color: freeColor(), team: smallerTeam(),
             ws: null, connected: false, dropTimer: null,
-            x: 0, z: 0, yaw: 0, pitch: 0, score: 0, kills: 0, deaths: 0,
+            x: 0, z: 0, yaw: 0, pitch: 0, life: 0, score: 0, kills: 0, deaths: 0,
             hp: MAX_HP, respawnAt: 0, safeUntil: 0, lastShot: 0, regenAt: 0, mag: 0, reloadUntil: 0, proj: new Map() };
       p.code = code || newRecord(p.name).code;
       if (ws.acct && !records[p.code].acct) { records[p.code].acct = ws.acct; saveRecords(); } // (새로 만든 기록을 계정에 연결)
@@ -584,6 +597,7 @@ function onPlayerMessage(ws, m) {
   if (m.t === 'pos') {
     const p = ws.player;
     if (!p || phase !== 'game' || p.hp <= 0) return;
+    if (m.l !== undefined && m.l !== p.life) return; // 부활하기 전에 보낸 위치가 늦게 온 것 → 새 자리에서 옛 자리로 끌려가지 않게 버림
     const lim = (v, half) => Math.max(-half, Math.min(half, v));
     if ([m.x, m.z, m.yaw, m.pitch].every(Number.isFinite)) {
       p.x = lim(m.x, MAP.w / 2 - MAP.playerR);
@@ -591,8 +605,8 @@ function onPlayerMessage(ws, m) {
       p.yaw = m.yaw;
       p.pitch = lim(m.pitch, 1.5);
       p.y = Math.max(0, Math.min(9, Number(m.y) || 0)); // 2층·계단 높이
-      remember(p, Date.now());
-      p.posAt = performance.now();
+      stamp(p, m.tm);
+      remember(p, p.posAt);
       // 다리가 아닌 곳으로 강을 건너면 낙사. 폰이 '떨어지는 중'(f)이라고 알렸고 가장자리 1cm 안이면 폰 판단을 따름
       // (폰은 좌표를 반올림해서 보내므로, 경계선 위에서는 폰과 서버 판단이 엇갈릴 수 있음)
       if (p.y < 0.3 && (!onGround(p.x, p.z) || (m.f === 1 && atEdge(p.x, p.z)))) fallDeath(p);
@@ -624,7 +638,7 @@ function onPlayerMessage(ws, m) {
     send(ws, { t: 'special', ok: true, skin });
     return send(ws, { t: 'you', id: p.id, name: p.name, color: p.color, rec: myRecord(p) });
   }
-  if (m.t === 'ping') return send(ws, { t: 'pong', c: Number(m.c) || 0 }); // 지연 측정
+  if (m.t === 'ping') { fast(ws, JSON.stringify({ t: 'pong', c: Number(m.c) || 0 })); return; } // 지연 측정
   if (m.t === 'net') { // 폰이 잰 자기 통신 상태 (지연, 끊김, 화면 속도) → 메인 화면에 보여 줌
     const p = ws.player, n = (v, max) => (Number.isFinite(v) ? Math.max(-1, Math.min(max, Math.round(v))) : -1);
     if (p) p.nq = [n(m.p, 9999), n(m.j, 9999), n(m.f, 240), Date.now()];
@@ -674,11 +688,18 @@ function atEdge(x, z) {
   const E = 0.01;
   return !onGround(x + E, z) || !onGround(x - E, z) || !onGround(x, z + E) || !onGround(x, z - E);
 }
-// 각 플레이어가 최근에 지나온 길 (시각, x, z를 차례로 넣은 배열). 맞혔다는 보고가 오면 이 길과 견줘 봄.
-function remember(p, now) {
-  const h = p.hist || (p.hist = []);
-  h.push(now, p.x, p.z);
-  while (h.length > 3 && h[3] <= now - REWIND_MAX) h.splice(0, 3); // 기억 구간이 시작될 때의 위치 하나는 남김
+// p가 지금 자리에 '있던' 서버 시각(p.posAt, performance.now 기준). 폰이 적어 보낸 tm을 쓰면 와이파이가 들쭉날쭉 늦어도 움직임의 시간 간격은 그대로임.
+// 도착한 시각으로 적으면(예전) 늦게 온 만큼 다른 폰 화면에서 느려졌다 빨라졌다 함. tm이 없으면(예전 화면) 도착한 지금. 시간은 거꾸로 가지 않게
+function stamp(p, tm) {
+  const now = performance.now();
+  p.posAt = Math.max((p.posAt || 0) + 1, Number.isFinite(tm) ? Math.max(now - STAMP_OLD, Math.min(now + STAMP_AHEAD, tm)) : now);
+}
+// 각 플레이어가 최근에 지나온 길 (그 자리에 있던 시각 = posAt, x, z를 차례로 넣은 배열). 맞혔다는 보고가 오면 이 길과 견줘 봄.
+// 폰 화면도 같은 시각(위치 소식의 '묵은 시간')으로 그리므로, 쏜 사람 화면에 보였던 시각(vt)을 여기서 그대로 찾으면 됨
+function remember(p, at) {
+  const h = p.hist || (p.hist = []), old = performance.now() - REWIND_MAX;
+  h.push(at, p.x, p.z);
+  while (h.length > 3 && h[3] <= old) h.splice(0, 3); // 기억 구간이 시작될 때의 위치 하나는 남김
 }
 // 맞힘 보고에 실려 온 '쏜 사람 화면에 그 상대가 보였던 서버 시각'(vt)으로, 얼마나 과거까지 인정할지 정함.
 // 평소에는 REWIND_MS 그대로. 보고가 와이파이에서 밀려 늦게 왔을 때만 그만큼 더 과거를 봄 (쏜 사람 화면에서는 정상적으로 맞힌 것)
@@ -693,10 +714,10 @@ function distSeg(px, pz, ax, az, bx, bz) {
 }
 // (x, z)가 t가 최근 REWIND_MS 동안 지나온 길에서 r 이내인지.
 // 쏜 사람 화면에는 상대가 조금 과거 위치로 보이므로 그만큼은 인정하되, 오래전에 떠난 자리는 인정하지 않음.
-function wasNear(t, x, z, r, now, rewind) {
+function wasNear(t, x, z, r, rewind) {
   let bx = t.x, bz = t.z;
   if (Math.hypot(bx - x, bz - z) <= r) return true;
-  const h = t.hist || [], from = now - (rewind || REWIND_MS);
+  const h = t.hist || [], from = performance.now() - (rewind || REWIND_MS);
   for (let i = h.length - 3; i >= 0; i -= 3) {
     if (distSeg(x, z, h[i + 1], h[i + 2], bx, bz) <= r) return true;
     if (h[i] <= from) break;
@@ -765,8 +786,9 @@ function placeAt(p, s) {
   p.hp = MAX_HP; p.respawnAt = 0; p.regenAt = 0; p.shield = 0; p.invisUntil = 0; refill(p);
   if (!isBr()) { p.inv = { invis: 0, band: 0 }; sendInv(p); } // 부활하면 가진 물약은 없어짐 (배틀로얄은 부활 없음)
   p.safeUntil = Date.now() + SPAWN_SAFE_MS;
-  p.hist = []; remember(p, Date.now()); p.posAt = performance.now();
-  send(p.ws, { t: 'spawn', x: p.x, z: p.z, yaw: p.yaw, y: p.y });
+  p.life = (p.life || 0) + 1; // 몇 번째 목숨인지: 폰은 위치마다 적어 보내고(l), 위치 소식에도 실림(14번째) → 부활 전후의 소식이 뒤바뀌어 와도 섞이지 않음
+  p.posAt = performance.now(); p.hist = []; remember(p, p.posAt);
+  send(p.ws, { t: 'spawn', x: p.x, z: p.z, yaw: p.yaw, y: p.y, l: p.life });
 }
 
 function isEnemy(a, b) {
@@ -2817,7 +2839,7 @@ const SUPPLY_AT = [90, 210, 330];  // 보급품이 떨어지기 시작하는 시
 const SUPPLY_FALL_MS = 10000;      // 떨어지는 데 걸리는 시간
 const SUPPLY_ITEMS = ['sniper', 'rpgun', 'invis', 'invis', 'shield'];
 const BR_SPEED = Number(process.env.PP_BR_SPEED) || 1; // 시험용: 자기장·보급품 시간을 빠르게
-let zone = null, supplies = [], brStartAt = 0, brAliveN = 0, itemsVer = 0, itemsSentVer = -1, itemsSentAt = 0;
+let zone = null, supplies = [], brStartAt = 0, brAliveN = 0, itemsVer = 0;
 const isBr = () => mode === 'br';
 
 function pickLoot() {
@@ -3132,7 +3154,7 @@ function onHit(p, m) {
   const now = Date.now();
   const out = { t: 'shot', k: rec.k, id: p.id, pid: m.pid, e: m.e, n: isVec(m.n) ? m.n : null, hit: null, dmg: false, kill: false };
   const target = Number.isInteger(m.hit) ? findPlayer(m.hit) : null;
-  if (!validTarget(p, target) || !wasNear(target, m.e[0], m.e[2], HIT_SLACK, now, rewindFor(m.vt))) {
+  if (!validTarget(p, target) || !wasNear(target, m.e[0], m.e[2], HIT_SLACK, rewindFor(m.vt))) {
     if (out.n) sendHosts(out); // 벽·바닥에 맞은 자국은 메인 화면 지도에만 필요
     return;
   }
@@ -3154,7 +3176,7 @@ function onBoom(p, m) {
   const now = Date.now();
   const out = { t: 'shot', k: 'rpg', id: p.id, pid: m.pid, e: m.e, n: isVec(m.n) ? m.n : null, boom: [] };
   const rew = rewindFor(m.vt);
-  const near = (t) => wasNear(t, m.e[0], m.e[2], RPG_RADIUS + RPG_SLACK, now, rew); // 최근에 폭발 반경 근처에 있었던 사람만
+  const near = (t) => wasNear(t, m.e[0], m.e[2], RPG_RADIUS + RPG_SLACK, rew); // 최근에 폭발 반경 근처에 있었던 사람만
   const direct = Number.isInteger(m.direct) ? findPlayer(m.direct) : null;
   const hitOne = (t, amount, isDirect) => {
     if (!validTarget(p, t) || !near(t)) return;
@@ -3183,7 +3205,7 @@ function onShot(p, m) {
   const out = { t: 'shot', id: p.id, o: m.o, e: m.e, n: isVec(m.n) ? m.n : null, hit: null, dmg: false, kill: false, sn: true };
   if (!p.ai) botsHear(p, now);
   const target = Number.isInteger(m.hit) ? findPlayer(m.hit) : null;
-  if (validTarget(p, target) && wasNear(target, m.e[0], m.e[2], HIT_SLACK, now, rewindFor(m.vt))) {
+  if (validTarget(p, target) && wasNear(target, m.e[0], m.e[2], HIT_SLACK, rewindFor(m.vt))) {
     out.hit = target.id;
     const head = m.hs === true;
     const r = damage(p, target, isBr() ? (head ? BR_SNIPE_HS : BR_SNIPE_DMG) : Math.round(head ? SNIPE_DAMAGE * HEADSHOT_X : SNIPE_DAMAGE), now);
@@ -3225,12 +3247,10 @@ function tick() {
   const now = Date.now();
   if (mode === 'ffa' && now >= endsAt) return endGame(null); // 훈련장은 끝이 없음
   // 움직이는 다리: 시작부터 20초 펴짐, 10초 접힘을 반복. 접히는 순간 위에 있던 사람은 떨어짐.
-  let brLeft = 0;
   if (hasMovingBridge()) {
     const cyc = (now - gameStartAt) % (BRIDGE_OPEN_MS + BRIDGE_CLOSED_MS);
     const open = cyc < BRIDGE_OPEN_MS;
-    brLeft = open ? BRIDGE_OPEN_MS - cyc : BRIDGE_OPEN_MS + BRIDGE_CLOSED_MS - cyc;
-    bridgeLeftMs = brLeft;
+    bridgeLeftMs = open ? BRIDGE_OPEN_MS - cyc : BRIDGE_OPEN_MS + BRIDGE_CLOSED_MS - cyc;
     if (open !== bridgeOpen) {
       bridgeOpen = open;
       if (!open) for (const p of players.values()) if (!dummy(p) && !p.benched && p.connected && p.hp > 0 && !onGround(p.x, p.z)) fallDeath(p);
@@ -3238,14 +3258,9 @@ function tick() {
   } else bridgeOpen = true;
   if (siteOn()) { siteTick(now); if (phase !== 'game') return; }
   if (ctf) { ctfTick(now); if (phase !== 'game') return; }
-  const zn = isBr() && zone ? brTick(now) : null;
+  zoneNow = isBr() && zone ? brTick(now) : null;
   if (phase !== 'game') return;
   itemTick(now);
-  const r = (v) => Math.round(v * 1000) / 1000;
-  const tmNow = Math.round(performance.now());
-  // 이 위치가 폰에서 온 지 몇 ms 됐는지 (탈락한 사람은 0). 폰이 움직임을 실제 시간 간격대로 이어 그리는 데 씀
-  const ageOf = (p) => (p.hp > 0 ? Math.max(0, Math.min(1000, tmNow - Math.round(p.posAt || tmNow))) : 0);
-  const list = [];
   botsTick(now, TICK_MS / 1000);
   if (phase !== 'game') return;
   for (const p of players.values()) {
@@ -3257,26 +3272,44 @@ function tick() {
         const k = Math.sin(((now - gameStartAt) / 1000) * p.move.w);
         p.x = p.home.x + k * p.move.ax; p.z = p.home.z + k * p.move.az;
       }
-      remember(p, now);
-      list.push([p.id, r(p.x), r(p.z), r(p.yaw), 0, p.hp, 0, 0]);
+      p.posAt = performance.now(); remember(p, p.posAt);
       continue;
     }
-    if (p.ai) { remember(p, now); p.posAt = performance.now(); } // 봇도 지나온 길을 남김 (사람이 봇을 맞힌 판정에 씀)
+    if (p.ai) { p.posAt = performance.now(); remember(p, p.posAt); } // 봇도 지나온 길을 남김 (사람이 봇을 맞힌 판정에 씀)
     if (p.hp <= 0 && p.respawnAt && now >= p.respawnAt) placeAt(p, pickSpawn(p));
     if (p.reloadUntil && now >= p.reloadUntil) refill(p);
     if (p.hp > 0 && p.hp < MAX_HP && p.regenAt && now >= p.regenAt && !isBr()) { // 배틀로얄은 붕대로만 회복
       p.hp = Math.min(MAX_HP, p.hp + REGEN_HP);
       p.regenAt = now + 1000;
     }
-    if (p.connected) list.push([p.id, r(p.x), r(p.z), r(p.yaw), r(p.pitch), p.hp, p.shield || 0, (p.invisUntil > now ? 1 : 0) | (now < p.safeUntil ? 2 : 0), p.mag || 0, p.reloadUntil > now ? 1 : 0, ageOf(p), r(p.y || 0), p.gun ? GUN_CODE[p.gun] : -1]); // 8번째: 1 투명, 2 부활 직후 무적 · 11: 위치가 묵은 시간(ms) · 12: 높이 · 13: 배틀로얄 총
   }
-  // tm: 이 위치들을 만든 서버 시각(ms). 폰은 도착 시각 대신 이 값으로 움직임을 이어 그려서, 소식이 몰려 와도 끊기지 않음
-  const msg = { t: 'w', tm: tmNow, p: list };
-  // 아이템 목록은 바뀌었을 때(+0.5초마다 한 번)만 보냄 — 배틀로얄은 아이템이 100개가 넘어서 매번 보내면 데이터가 몇 배로 늘어남
-  if (itemsVer !== itemsSentVer || now - itemsSentAt > 500) {
-    msg.it = items.map((q) => (q.y ? [q.id, ITEM_CODE[q.kind], q.x, q.z, q.y] : [q.id, ITEM_CODE[q.kind], q.x, q.z]));
-    itemsSentVer = itemsVer; itemsSentAt = now;
+  const msg = worldMsg(now, itemsDue(itHost, 1, now));
+  // 폰들의 통신 상태를 메인 화면에 2초마다 (어느 폰의 와이파이가 느린지 보이게)
+  if (now - netSentAt >= 2000) {
+    netSentAt = now;
+    msg.nq = [...players.values()].filter((p) => !p.bot && !p.ai && p.connected && p.nq && now - p.nq[3] < 6000).map((p) => [p.id, p.nq[0], p.nq[1], p.nq[2]]);
   }
+  const data = JSON.stringify(msg);
+  for (const ws of hosts) if (ws.readyState === 1) ws.send(data);
+}
+
+// 위치 소식 한 장: 지금 모두의 자리 · 체력과 맵 상태. 새것이 오면 옛것은 쓸모없으므로 폰에는 빠른 길로 감 (중간이 빠져도 다음 장에 다 들어 있음)
+let zoneNow = null; // 자기장의 지금 모습 (배틀로얄, 박자마다 brTick이 돌려준 것)
+function worldMsg(now, withItems) {
+  const r = (v) => Math.round(v * 1000) / 1000;
+  // tm: 이 소식을 만든 서버 시각(ms). 폰은 도착 시각 대신 이 값으로 움직임을 이어 그려서, 소식이 몰려 와도 끊기지 않음
+  const tm = Math.round(performance.now());
+  // 그 자리에 있던 것이 몇 ms 전인지 (탈락한 사람은 0). 폰은 tm에서 이만큼 뺀 시각에 그 자리를 놓고 이어 그림. 자르지 않음: 같은 위치는 몇 번을 실어 보내도 늘 같은 시각이어야 함
+  const ageOf = (p) => (p.hp > 0 ? tm - Math.round(p.posAt || tm) : 0);
+  const list = [];
+  for (const p of players.values()) {
+    if (p.benched) continue;
+    if (dummy(p)) list.push([p.id, r(p.x), r(p.z), r(p.yaw), 0, p.hp, 0, 0, 0, 0, ageOf(p)]);
+    else if (p.connected) list.push([p.id, r(p.x), r(p.z), r(p.yaw), r(p.pitch), p.hp, p.shield || 0, (p.invisUntil > now ? 1 : 0) | (now < p.safeUntil ? 2 : 0), p.mag || 0, p.reloadUntil > now ? 1 : 0, ageOf(p), r(p.y || 0), p.gun ? GUN_CODE[p.gun] : -1, p.life || 0]); // 8번째: 1 투명, 2 부활 직후 무적 · 11: 위치가 묵은 시간(ms) · 12: 높이 · 13: 배틀로얄 총 · 14: 몇 번째 목숨
+  }
+  const msg = { t: 'w', tm, p: list };
+  if (withItems) msg.it = items.map((q) => (q.y ? [q.id, ITEM_CODE[q.kind], q.x, q.z, q.y] : [q.id, ITEM_CODE[q.kind], q.x, q.z]));
+  const zn = zoneNow;
   if (zn) { // 자기장: 지금 원, 다음 원, 다음 변화까지 초, 줄어드는 중, 단계, 밖 데미지 · 생존 인원 · 보급품
     const r1 = (v) => Math.round(v * 10) / 10;
     msg.zn = [r1(zn.cx), r1(zn.cz), r1(zn.r), r1(zn.next.x), r1(zn.next.z), r1(zn.next.r), Math.ceil(zn.left), zn.shrink ? 1 : 0, zn.i, zn.dmg];
@@ -3284,7 +3317,7 @@ function tick() {
     msg.sp = supplies.map((q) => [r1(q.x), r1(q.z), q.landed ? 0 : Math.ceil((q.landAt - now) / 1000)]);
   }
   if (rpg) msg.rg = rpg.holder !== undefined ? [1, rpg.holder, rpg.ammo] : [0, rpg.x, rpg.z, rpg.y || 0];
-  if (hasMovingBridge()) msg.br = [bridgeOpen ? 1 : 0, brLeft];
+  if (hasMovingBridge()) msg.br = [bridgeOpen ? 1 : 0, bridgeLeftMs];
   if (mode === 'team') { msg.ts = [teamScore.blue, teamScore.red]; msg.site = siteOn() ? siteState : -1; } // -1: 거점 없는 팀전
   else if (mode === 'ffa') msg.left = Math.ceil((endsAt - now) / 1000);
   if (ctf) {
@@ -3294,25 +3327,38 @@ function tick() {
     msg.cs = [ctf.score.blue, ctf.score.red];
     msg.left = ctf.sudden ? -1 : Math.max(0, Math.ceil((endsAt - now) / 1000));
   }
-  // 폰들의 통신 상태를 메인 화면에 2초마다 (어느 폰의 와이파이가 느린지 보이게)
-  if (now - netSentAt >= 2000) {
-    netSentAt = now;
-    msg.nq = [...players.values()].filter((p) => !p.bot && !p.ai && p.connected && p.nq && now - p.nq[3] < 6000).map((p) => [p.id, p.nq[0], p.nq[1], p.nq[2]]);
-  }
-  // 위치 소식은 새것이 오면 옛것이 쓸모없으므로, 보낼 것이 밀린 폰에는 이번 것을 건너뜀
-  let data = JSON.stringify(msg);
-  for (const ws of hosts) if (ws.readyState === 1) ws.send(data);
-  if (msg.nq) { delete msg.nq; data = JSON.stringify(msg); } // 통신 상태 표는 메인 화면에만
-  const ms = netMs(); wCredit += TICK_MS;
-  if (wCredit < ms - 1) return;
-  wCredit = Math.min(wCredit - ms, TICK_MS);
-  for (const p of players.values()) if (p.ws && p.ws.readyState === 1 && p.ws.bufferedAmount < WORLD_BACKLOG) out(p.ws, data);
+  return msg;
 }
-let netSentAt = 0, wCredit = 0;
+// 아이템 목록은 바뀌었을 때(+0.5초마다 한 번)만 실음 — 배틀로얄은 아이템이 100개가 넘어서 매번 보내면 데이터가 몇 배로 늘어남. 메인 화면과 폰은 보내는 박자가 달라 따로 셈
+const itHost = { ver: -1, at: 0, left: 0 }, itPhone = { ver: -1, at: 0, left: 0 };
+function itemsDue(o, again, now) {
+  if (o.ver !== itemsVer) { o.ver = itemsVer; o.left = again; }
+  if (o.left <= 0 && now - o.at <= 500) return false;
+  o.left--; o.at = now; return true;
+}
+function sendWorld() {
+  const now = Date.now(), data = JSON.stringify(worldMsg(now, itemsDue(itPhone, ITEMS_AGAIN, now)));
+  for (const p of players.values()) if (p.ws) fast(p.ws, data);
+}
+// 폰으로 위치 소식을 보낼 때가 됐는지 (박자마다 부름). 간격이 박자와 같으면 바로, 더 길면(0.05초) 박자 사이의 정확한 때에 예약해서 보냄.
+// 예전에는 박자에 맞춰서만 보내서 0.033초 · 0.066초가 번갈아 됐음 → 위치 다섯 개 중 하나는 못 실리고, 폰은 그만큼 더 과거를 그려야 했음
+let wAt = 0, wTimer = null;
+function worldTick() {
+  if (phase !== 'game' || wTimer) return;
+  const ms = netMs(), t = performance.now();
+  if (ms <= TICK_MS) { wAt = 0; return sendWorld(); }
+  if (wAt < t - ms || wAt > t + ms) wAt = t; // 처음이거나 서버가 오래 밀렸음 → 밀린 것을 몰아 보내지 않고 지금부터 다시
+  const wait = wAt - t;
+  if (wait >= TICK_MS) return; // 다음 박자에서
+  const go = () => { wTimer = null; if (phase !== 'game') return; wAt = Math.max(wAt + ms, performance.now() + ms / 2); sendWorld(); }; // (조금 늦었으면 다음 것은 제때로 돌아가되, 두 장을 붙여 보내지는 않음)
+  if (wait < 1) go(); else wTimer = setTimeout(go, wait);
+}
+let netSentAt = 0;
 const PROF = !!process.env.PP_PROF; let profMax = 0, profSum = 0, profN = 0;
 setInterval(() => {
-  const t0 = performance.now(); tick(); const dt = performance.now() - t0;
-  for (const p of players.values()) if (p.ws) flushQ(p.ws); // 위치 소식에 못 붙은 모아 둔 소식
+  const t0 = performance.now(); tick();
+  for (const p of players.values()) if (p.ws) flushQ(p.ws); // 모아 둔 사건 소식을 먼저 보내고 위치 소식
+  worldTick(); const dt = performance.now() - t0;
   if (PROF) { profMax = Math.max(profMax, dt); profSum += dt; if (++profN >= 150) { console.log(`tick avg ${(profSum / profN).toFixed(2)}ms max ${profMax.toFixed(1)}ms`); profMax = profSum = profN = 0; } }
 }, TICK_MS).unref();
 
@@ -3438,6 +3484,7 @@ const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
 wss.on('error', () => {}); // 포트가 이미 쓰이는 경우 등은 아래 server.on('error')에서 처리 (이 줄이 없으면 거기까지 가기 전에 꺼짐)
 
 wss.on('connection', (ws, req) => {
+  if (LINK) LINK.attach(ws, req); // 폰이 빠른 길로 보낸 것도 아래 'message'로 똑같이 들어옴 (맨 먼저 붙여야 함)
   ws.isAlive = true;
   ws.role = null;
   ws.player = null;
@@ -3448,9 +3495,10 @@ wss.on('connection', (ws, req) => {
   ws.on('message', (raw) => {
     let m;
     try { m = JSON.parse(raw.toString()); } catch { return; }
-    if (Array.isArray(m)) { for (const x of m.slice(0, 40)) onWsMessage(ws, x); return; } // 폰이 쏘기 · 맞힘을 위치와 한 덩어리로 보냄
-    onWsMessage(ws, m);
+    if (Array.isArray(m)) { for (const x of m.slice(0, 40)) safe(x); return; } // 폰이 쏘기 · 맞힘 몇 개를 한 덩어리로 보냄
+    safe(m);
   });
+  function safe(m) { try { onWsMessage(ws, m); } catch (e) { console.error('메시지 처리 오류:', e && e.message); } } // 메시지 하나가 잘못돼도 서버는 계속
   function onWsMessage(ws, m) {
     if (!m || typeof m.t !== 'string') return;
 
