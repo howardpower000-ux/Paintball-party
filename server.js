@@ -25,7 +25,7 @@ const NET_MS = Number(process.env.NET_MS) > 0 ? Math.max(TICK_MS, Math.min(100, 
 const STAMP_OLD = 1000, STAMP_AHEAD = 50;
 
 // ----- 게임 규칙 (여기 숫자만 바꾸면 밸런스 조정 가능) -----
-// 승리 점수 3가지와 개인전·깃발 뺏기 시간은 큰 화면 ⚙ 설정(목표 점수 · 한 판 시간)과 폰 혼자 하기에서 바꿀 수 있음. 아래는 서버를 켰을 때의 기본값
+// 승리 점수 3가지와 개인전·깃발 뺏기 시간은 큰 화면 ⚙ 설정(목표 점수 · 한 판 시간)과 폰 혼자 하기에서, 저격전 쿨타임(SNIPE_SEC)은 큰 화면 ⚙ 설정에서 바꿀 수 있음. 아래는 서버를 켰을 때의 기본값
 const ROUND_SEC = Number(process.env.ROUND_SEC) || 180; // 개인전 한 판 길이 (초)
 const TEAM_TARGET = Number(process.env.TEAM_TARGET) || 2000; // 팀전 승리 점수
 const TEAM_KILL_TARGET = Number(process.env.TEAM_KILL_TARGET) || 1500; // 거점을 끈 팀전 승리 점수 (킬로만 점수, 킬 1번 100점)
@@ -66,7 +66,7 @@ const SPAWN_SAFE_MS = 1500; // 부활 직후 무적 시간
 const SHOT_MIN_MS = 150;    // 연사 속도 제한
 const HEADSHOT_X = 1.5;     // 헤드샷 데미지 배수
 const SNIPE_DAMAGE = 100;   // 저격전: 한 발 데미지 (몸에 맞아도 탈락)
-const SNIPE_MIN_MS = 1000;  // 저격전: 연사 제한
+const SNIPE_SEC = Number(process.env.SNIPE_SEC) || 1.1; // 저격전: 한 발 쏘고 다음 발까지 (초, 설정에서 바꿀 수 있음)
 const SHOT_BURST_MS = 600;  // 연사 제한 여유: 와이파이가 밀려 한꺼번에 도착한 정상 탄환을 이만큼까지 인정
 const REWIND_MS = 400;      // 맞혔다는 보고를 인정하는 최대 과거 (이보다 전에 떠난 자리는 맞은 걸로 치지 않음)
 const REWIND_MAX = 1000;    // 보고가 와이파이에서 늦게 온 경우: 쏜 사람 화면에 보였던 시각(vt)까지는 더 과거도 인정하되 이만큼까지만
@@ -231,9 +231,10 @@ let nextItemAt = 0, nextItemId = 1;
 // site: 팀전 거점 (끄면 거점이 없고 킬로만 점수를 내는 순수 팀 대결)
 // 목표 점수(숫자): target 거점 켠 팀전 점수 · killTarget 거점 끈 팀전 점수(킬 1번 100점이라 1500이면 15킬) · ctfTarget 깃발 뺏기 득점 수
 // 한 판 시간(초): ffaSec 개인전 · ctfSec 깃발 뺏기 (팀전은 시간 제한 없이 목표 점수까지)
-const settings = { site: true, rpg: true, ff: false, shield: true, invis: true, lite: false, target: TEAM_TARGET, killTarget: TEAM_KILL_TARGET, ctfTarget: CTF_TARGET, ffaSec: ROUND_SEC, ctfSec: CTF_SEC, aceName: '' }; // aceName: 맨 위 봇 단계의 이름 (큰 화면 ⚙에서 적음, 비어 있으면 '불가능') · lite: 가벼운 그래픽 (폰이 캐릭터·맵 장식을 단순하게 그림, 게임 규칙은 같음)
+// 저격전 쿨타임(ms): snipeMs 한 발 쏘고 다음 발까지. 저격전에서만 쓰고, 배틀로얄에서 줍는 저격총은 늘 BR_SNIPE_MS
+const settings = { site: true, rpg: true, ff: false, shield: true, invis: true, lite: false, target: TEAM_TARGET, killTarget: TEAM_KILL_TARGET, ctfTarget: CTF_TARGET, ffaSec: ROUND_SEC, ctfSec: CTF_SEC, snipeMs: Math.round(SNIPE_SEC * 1000), aceName: '' }; // aceName: 맨 위 봇 단계의 이름 (큰 화면 ⚙에서 적음, 비어 있으면 '불가능') · lite: 가벼운 그래픽 (폰이 캐릭터·맵 장식을 단순하게 그림, 게임 규칙은 같음)
 // 숫자 설정으로 받아 주는 범위 [가장 작게, 가장 크게, 단위]. 큰 화면·폰의 −/+ 단계는 host.html·play.html의 NUM_STEPS
-const NUM_RANGE = { target: [100, 20000, 100], killTarget: [100, 10000, 100], ctfTarget: [1, 20, 1], ffaSec: [30, 1800, 30], ctfSec: [60, 1800, 30] };
+const NUM_RANGE = { target: [100, 20000, 100], killTarget: [100, 10000, 100], ctfTarget: [1, 20, 1], ffaSec: [30, 1800, 30], ctfSec: [60, 1800, 30], snipeMs: [300, 10000, 100] };
 function numValue(k, v) { // 범위 밖이면 끝으로, 단위에 맞게 반올림. 숫자가 아니면 null
   const r = NUM_RANGE[k];
   if (!r || typeof v !== 'number' || !Number.isFinite(v)) return null;
@@ -517,7 +518,7 @@ function attach(ws, p) {
   p.connected = true;
   ws.player = p;
   send(ws, { t: 'you', id: p.id, name: p.name, color: p.color, rec: myRecord(p) });
-  if (phase === 'game') send(ws, { t: 'spawn', x: p.x, z: p.z, yaw: p.yaw, y: p.y || 0, l: p.life });
+  if (phase === 'game') send(ws, { t: 'spawn', x: p.x, z: p.z, yaw: p.yaw, y: p.y || 0, l: p.life, cd: Math.max(0, (p.shotDue || 0) - Date.now()) }); // cd: 다시 들어온 폰도 남은 쿨타임(ms)은 마저 기다림
 }
 
 function validKey(k) { return typeof k === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(k); }
@@ -784,6 +785,7 @@ function placeAt(p, s) {
   if (nav && navCache.get(MAP) === nav && !nav.multi && !walkableAt(s.x, s.z)) { const c = nearestWalk(...cellOf(s.x, s.z)); if (c) [p.x, p.z] = cellPos(c[0], c[1]); } // 상자 안에 찍힌 시작 자리(배틀로얄 컨테이너)면 바로 옆 빈자리로
   p.yaw = Math.atan2(p.x, p.z); // 맵 가운데를 바라보게
   p.hp = MAX_HP; p.respawnAt = 0; p.regenAt = 0; p.shield = 0; p.invisUntil = 0; refill(p);
+  p.lastShot = 0; p.shotDue = 0; if (p.b) p.b.fireAt = 0; // 부활하면 바로 쏠 수 있음 (폰도 쿨타임을 0으로 되돌림. 저격전 쿨타임이 부활 시간보다 길 수도 있어서)
   if (!isBr()) { p.inv = { invis: 0, band: 0 }; sendInv(p); } // 부활하면 가진 물약은 없어짐 (배틀로얄은 부활 없음)
   p.safeUntil = Date.now() + SPAWN_SAFE_MS;
   p.life = (p.life || 0) + 1; // 몇 번째 목숨인지: 폰은 위치마다 적어 보내고(l), 위치 소식에도 실림(14번째) → 부활 전후의 소식이 뒤바뀌어 와도 섞이지 않음
@@ -889,6 +891,7 @@ const BOT_EYE = 1.55, BOT_CHEST = 1.0, BOT_HEADY = 1.45;
 const HIT_R_S = 0.5625, HIT_H_S = 1.75, HEAD_Y_S = 1.2; // 폰과 같은 피격 범위
 const SPEED_BASIC = 165, SPEED_MG = 132, SPEED_RPG = 55;
 const FLY_MS = 15; // 날아가는 탄환을 확인하는 간격
+const DUCK_MAX_MS = 3000; // 봇이 쏘고 나서 모서리 뒤에 숨어 있는 가장 긴 시간 (저격전 쿨타임이 아주 길어도 거점 · 깃발을 잊고 숨어만 있지 않게)
 const BULLET = { basic: SPEED_BASIC, pistol: SPEED_BASIC, mg: SPEED_MG, rpg: SPEED_RPG, snipe: 1e9 }; // 권총도 일반 총과 같은 속도, 저격총은 쏘는 순간 바로 닿음
 let botLevel = 'normal';
 const levelName = (k) => (BOT_LEVELS[k].ace && settings.aceName) || BOT_LEVELS[k].label; // 화면에 보이는 난이도 이름
@@ -1664,7 +1667,11 @@ function rayPlayers(p, o, d, maxLen, except, from = 0) {
   }
   return { t: best, who, head };
 }
-const HAND_MS = { basic: 192, mg: 70, snipe: 1100, rpg: 850, pistol: 260 }; // 사람이 발사 단추를 누르고 있을 때의 연사 간격 (폰 game.js의 *_CD와 같은 값)
+const BR_SNIPE_MS = 1100;          // 배틀로얄 저격총의 쿨타임 (저격전은 settings.snipeMs)
+const HAND_MS = { basic: 192, mg: 70, rpg: 850, pistol: 260 }; // 사람이 발사 단추를 누르고 있을 때의 연사 간격 (폰 game.js의 *_CD와 같은 값)
+const snipeMs = () => (isBr() ? BR_SNIPE_MS : settings.snipeMs);
+const snipeMinMs = () => { const ms = snipeMs(); return ms - Math.min(100, Math.round(ms / 11)); }; // 서버의 연사 제한은 조금 짧게 (폰과 서버 시간 차이. 1.1초면 1초)
+const handMs = (kind) => (kind === 'snipe' ? snipeMs() : HAND_MS[kind]);
 function botShoot(p, t, L, now, aim) { // aim: 불가능 봇이 미리 정한 { o, d }
   const kind = botWeapon(p);
   const speed = BULLET[kind], noTree = !!aim && !MAP.br;
@@ -1673,7 +1680,7 @@ function botShoot(p, t, L, now, aim) { // aim: 불가능 봇이 미리 정한 { 
   const wall120 = rayWorld(o, d, 120, noTree), firstHit = rayPlayers(p, o, d, wall120);
   if (firstHit.who && !isEnemy(p, firstHit.who) && firstHit.who !== t) return false;
   if (kind === 'snipe') {
-    if (now - p.lastShot < SNIPE_MIN_MS) return false;
+    if (now - p.lastShot < snipeMinMs()) return false;
     const before = p.lastShot;
     const wall = rayWorld(o, d, 150, noTree), hit = rayPlayers(p, o, d, wall);
     const end = hit.who ? hit.t : wall;
@@ -2197,6 +2204,7 @@ function botThink(p, now, dt) {
   const lurk = foe && b.amb && b.amb.at && !(b.hurtAt > b.amb.from) && !(b.amb.shot && now - b.amb.shot > 2600); // 부시에 숨어서 노리는 중: 움직이지 않음 (쏘기 시작한 뒤에도 잠깐은 그 자리에서)
   if (foe && b.amb && !lurk && (b.amb.shot || b.hurtAt > b.amb.from)) leaveBush(b, now);
   const way = pathDir(p, b);
+  if (b.duck && foe && now - b.duck.from > 1200) b.duck = null; // (쿨타임이 길 때) 숨은 자리까지 들켰으면 가만히 서 있지 않고 피하며 싸움
   const duck = b.duck && now < b.duck.until ? b.duck : null; // 한 발 쏘고 다음 발을 준비하는 동안 모서리 뒤로 (저격총·RPG)
   if (duck) { const dx = duck.x - p.x, dz = duck.z - p.z, l = Math.hypot(dx, dz); if (l > 0.25) { mx = dx / l; mz = dz / l; } }
   else if (lurk) { /* 가만히 */ } else if (fighting) {
@@ -2266,16 +2274,16 @@ function botThink(p, now, dt) {
     if (botShoot(p, foe, L, now)) {
       if (b.amb && b.amb.at && !b.amb.shot) b.amb.shot = now;
       if (b.perch) b.perch.shots += kind === 'snipe' ? 1 : 0.15;
-      const gap = L.rate ? HAND_MS[kind] : kind === 'mg' ? (b.burst = (b.burst || 0) + 1) % 10 === 0 ? 350 + Math.random() * 250 : 75
+      const gap = L.rate ? handMs(kind) : kind === 'mg' ? (b.burst = (b.burst || 0) + 1) % 10 === 0 ? 350 + Math.random() * 250 : 75
         : kind === 'rpg' ? RPG_MIN_MS + 150 + Math.random() * 300
-        : kind === 'snipe' ? 1100 + Math.random() * 500
+        : kind === 'snipe' ? snipeMs() + Math.random() * 500
         : kind === 'pistol' ? Math.max(PISTOL_MIN_MS + 30, L.gap * 1.1) * (0.85 + Math.random() * 0.4)
         : L.gap * (0.85 + Math.random() * 0.4);
       b.fireAt = (L.rate && now - b.fireAt < 60 ? b.fireAt : now) + gap; // (rate: 박자 사이에 늦은 만큼은 다음 간격에서 빼 줌)
       if (kind === 'snipe') b.aimStart = now;
       if (L.peek && (kind === 'snipe' || kind === 'rpg') && !b.amb && !carrying(p)) { // 가까운 모서리 뒤에 숨었다가 다음 발 때 다시 나옴
         const g = findCover(p, foe.x, foe.z, 4.5, flY(foe));
-        b.duck = g && straight(p.x, p.z, g[0], g[1], flY(p), g[2]) ? { x: g[0], z: g[1], until: b.fireAt - L.peek } : null;
+        b.duck = g && straight(p.x, p.z, g[0], g[1], flY(p), g[2]) ? { x: g[0], z: g[1], from: now, until: Math.min(b.fireAt - L.peek, now + DUCK_MAX_MS) } : null;
       }
     } else b.fireAt = now + 120;
   }
@@ -2516,7 +2524,7 @@ function aceThink(p, now, dt, L) {
   const range = kind === 'pistol' ? 60 : sight, flight = T ? foe.d / speed * 1000 : 0;
   if (T && foe.d < range && now >= b.fireAt && now + flight >= T.safeUntil && Math.abs(angDiff(yawTo(T.x - p.x, T.z - p.z), p.yaw)) < 0.25) {
     if (botShoot(p, T, L, now, aceAim(p, eye, T, foe.at, kind, spot))) {
-      b.fireAt = (now - b.fireAt < 60 ? b.fireAt : now) + HAND_MS[kind];
+      b.fireAt = (now - b.fireAt < 60 ? b.fireAt : now) + handMs(kind);
       if (kind === 'snipe' || kind === 'rpg') b.duckAt = now;
     } else b.fireAt = Math.max(b.fireAt, now + (p.reloadUntil > now ? 60 : 33));
   }
@@ -2550,7 +2558,7 @@ function aceThink(p, now, dt, L) {
   const ready = Math.max(0, b.fireAt - now, (p.reloadUntil || 0) - now, T && T.safeUntil > now ? T.safeUntil - now - flight : 0) / 1000; // 다음 발까지 (초)
   let way = pathDir(p, b);
   if (b.duckAt && now - b.duckAt < 40 && T) { // 저격총 · RPG: 쏘고 나서 바로 숨을 자리
-    b.duckAt = 0; const g = aceCover(p, seen.map((f) => f.t), 5.5); b.duck = g ? { x: g[0], z: g[1], until: b.fireAt - Math.hypot(g[0] - p.x, g[1] - p.z) / BOT_SPEED * 1000 } : null;
+    b.duckAt = 0; const g = aceCover(p, seen.map((f) => f.t), 5.5); b.duck = g ? { x: g[0], z: g[1], until: Math.min(b.fireAt - Math.hypot(g[0] - p.x, g[1] - p.z) / BOT_SPEED * 1000, now + DUCK_MAX_MS) } : null;
   }
   let duck = false;
   if (b.duck) { const dx = b.duck.x - p.x, dz = b.duck.z - p.z, l = Math.hypot(dx, dz); if (now > b.duck.until || !seen.length && l < 0.3) b.duck = l < 0.3 && now < b.duck.until ? b.duck : null; if (b.duck) { duck = true; way = l > 0.25 ? [dx / l, dz / l] : null; } }
@@ -2585,7 +2593,7 @@ function aceMove(p, b, seen, foe, kind, now, way, ready, duck) {
   }
   if ((!seen.length || safe) && !bul.length) { b.dir = null; return b.hold || !way ? [0, 0] : way; }
   const th = seen.slice().sort((a, c) => a.d - c.d).slice(0, 4).map((f) => {
-    const t = f.t, k = botWeapon(t), gap = HAND_MS[k] || 200, next = Math.max((t.lastShot || 0) + gap, t.reloadUntil || 0) - now;
+    const t = f.t, k = botWeapon(t), gap = handMs(k) || 200, next = Math.max((t.lastShot || 0) + gap, t.reloadUntil || 0) - now;
     return { t, d: f.d, k, next, R: k === 'rpg' ? 2.7 : 0.85, dmg: Math.min(1.5, aceDamage(k, true) / Math.max(20, aceHp(p)) * (k === 'mg' ? 2.5 : 1)) };
   });
   const hide = duck || (ready > 0.22 && th.length > 0), F = foe && foe.t;
@@ -3045,6 +3053,7 @@ function itemTick(now) {
     }
     if (rpg && rpg.holder === undefined && Math.hypot(p.x - rpg.x, p.z - rpg.z) < PICKUP_R && sameFloor(p.y, rpg.y)) {
       rpg = { holder: p.id, ammo: rpg.ammo || RPG_SHOTS }; // 떨어진 RPG는 남은 탄 그대로
+      p.shotDue = Math.min(p.shotDue || 0, now + RPG_MIN_MS); if (p.b) p.b.fireAt = Math.min(p.b.fireAt, now + HAND_MS.rpg); // 저격총의 긴 쿨타임은 주운 RPG까지 묶지 않음 (폰도 같음)
       sendAll({ t: 'item', k: 'rpg', ev: 'take', by: p.id, n: rpg.ammo });
       console.log(`  ${p.name} RPG 획득`);
     }
@@ -3199,7 +3208,7 @@ function onShot(p, m) {
   if (!isVec(m.o) || !isVec(m.e)) return;
   const now = Date.now();
   if (!shotReady(p, now)) return;
-  shotUsed(p, now, SNIPE_MIN_MS);
+  shotUsed(p, now, snipeMinMs());
   p.lastShot = now;
   if (isBr()) { p.gunAmmo--; if (p.gunAmmo <= 0) setGun(p, 'pistol'); else sendInv(p); }
   const out = { t: 'shot', id: p.id, o: m.o, e: m.e, n: isVec(m.n) ? m.n : null, hit: null, dmg: false, kill: false, sn: true };

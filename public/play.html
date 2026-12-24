@@ -340,7 +340,7 @@
     if (snap.mode === 'ffa' && snap.roundSec) $('modeline').textContent += ' · ' + minText(snap.roundSec); // 큰 화면에서 정한 한 판 시간
     if (teamish && st.rpg) on.push('RPG');
     if (teamish && st.ff) on.push('팀킬');
-    on.unshift({ normal: '일반전', sniper: '저격전', mg: '머신건전', rpg: 'RPG전' }[snap.weapon || 'normal']);
+    on.unshift({ normal: '일반전', sniper: '저격전' + (st.snipeMs && snap.mode !== 'br' ? '(쿨타임 ' + st.snipeMs / 1000 + '초)' : ''), mg: '머신건전', rpg: 'RPG전' }[snap.weapon || 'normal']);
     if (st.shield) on.push('보호막');
     if (st.invis) on.push('투명 물약');
     if (st.lite) on.push('가벼운 그래픽');
@@ -443,7 +443,7 @@
     };
     function onMsg(m) {
       if (!m || typeof m !== 'object') return;
-      if (m.t === 'spawn') { lastSpawn = m; }
+      if (m.t === 'spawn') { lastSpawn = m; m.at = performance.now(); } // at: 게임 화면이 늦게 켜져도 남은 쿨타임(cd)을 받은 때부터 셈
       if (m.t === 'inv') lastInv = m; // 게임 화면이 켜지기 전에 온 소지품도 기억
       if (m.t === 'w' || m.t === 'spawn' || m.t === 'shot' || m.t === 'fall' || m.t === 'item' || m.t === 'fire' || m.t === 'flag' || m.t === 'pong' || m.t === 'inv' || m.t === 'sup' || m.t === 'out' || m.t === 'zonek') { if (game) game.onMessage(m); return; }
       if (m.t === 'acct') { hubAcct = m.ok ? m.id : null; hubAuthed = true; hubAutoJoin(); render(); return; }

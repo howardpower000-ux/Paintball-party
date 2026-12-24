@@ -40,7 +40,7 @@ const SITE_COLOR = ['#ffd84a', TEAM_COLOR.blue, TEAM_COLOR.red, '#ffffff']; // �
 const SITE_TEXT = ['거점 비어 있음', '블루 점령 중', '레드 점령 중', '교전 중'];
 const HIT_R = 0.5625, HIT_H = 1.75; // 플레이어 피격 범위 (가로 반지름, 키)
 const HEAD_Y = 1.2;          // 이 높이보다 위를 맞히면 헤드샷 (머리)
-const SNIPE_CD = 1.1;        // 저격전: 발사 간격 (초)
+const SNIPE_CD = 1.1;        // 저격총: 발사 간격 (초). 저격전에서는 큰 화면 ⚙ 설정(settings.snipeMs)이 정한 값을 씀 → snipeCd
 const SCOPE_FOV = 24;        // 저격전: 조준경 확대 시야각 (기본 60)
 const KILLCAM_BACK = 2.8;    // 킬캠: 상대 뒤로 떨어지는 거리
 const RPG_CD = 0.85;        // RPG 연사 간격 (초)
@@ -119,6 +119,7 @@ const CSS = `
 #game .shoot.rpg.on { background: rgba(255,140,30,.75); }
 #game .ammo { right: calc(28px + var(--sa-r)); bottom: calc(164px + var(--sa-b)); width: 132px; text-align: center; font-weight: 900; font-size: 18px; color: #ffc21a; text-shadow: 0 1px 3px rgba(0,0,0,.7); display: none; }
 #game .ammo.on { display: block; }
+#game .ammo.cool { z-index: 1; } /* 저격전의 남은 쿨타임은 조준경의 어두운 테두리 위에서도 보이게 */
 #game .shbar { width: 130px; height: 6px; border-radius: 3px; background: rgba(20,21,28,.45); overflow: hidden; margin-top: 3px; display: none; }
 #game .shbar.on { display: block; }
 #game .shbar i { display: block; height: 100%; background: #46a0ff; }
@@ -275,6 +276,8 @@ let locked = false;
 let trainMode = false;         // 훈련장: 표적만 맞힐 수 있고, 명중률을 보여줌
 const stats = { shots: 0, hits: 0, hs: 0, kills: 0 };
 let sniper = false, scoping = false, fov = 60; // 저격전
+let snipeCd = SNIPE_CD, coolShown = false; // 이번 판의 저격총 쿨타임 (초) · 남은 쿨타임을 글자로 보여 주는 중인지
+const coolLong = () => !brMode && sniper && !special() && me.alive && !ended && fireCd > 0 && snipeCd > SNIPE_CD; // 기본보다 길게 정했을 때만 남은 시간을 보여 줌 (기본은 짧아서 버튼만 흐려짐)
 let killcam = null;           // 나를 잡은 사람 id (킬캠)
 const kcPos = new THREE.Vector3(), kcLook = new THREE.Vector3();
 let nextHeart = 0, spectAt = 0;
@@ -2017,7 +2020,7 @@ function fire() {
 
   if (kind === 'snipe') {
     // 저격전: 쏘는 순간 바로 판정 (히트스캔)
-    fireCd = SNIPE_CD; recoil = 2;
+    fireCd = snipeCd; recoil = 2;
     if (brMode) { brAmmo = Math.max(0, brAmmo - 1); lastSpecial = performance.now(); renderAmmo(); }
     SFX.play('snipe', 0.9);
     const w = castWorld(r.ox, r.oy, r.oz, r.dx, r.dy, r.dz);
@@ -2393,6 +2396,7 @@ function step(dt, now) {
   els.scope.classList.toggle('on', scoping && fov < 40);
   els.cross.style.visibility = me.alive ? '' : 'hidden';
   els.shoot.classList.toggle('cool', sniper && !special() && fireCd > 0);
+  if (coolShown || coolLong()) { coolShown = coolLong(); renderAmmo(); }
   recoil = Math.max(0, recoil - dt * 7);
 
   camera.position.set(me.x, map.eye + me.viewY + me.fallY - landDip + (moving ? Math.sin(bob) * 0.035 : 0), me.z);
@@ -2590,7 +2594,7 @@ function frame(t) {
   if (!running) return;
   raf = requestAnimationFrame(frame);
   const frameMs = t - lastT;
-  const dt = Math.min(0.1, frameMs / 1000 || 0);
+  const dt = Math.max(0, Math.min(0.1, frameMs / 1000 || 0)); // (게임 화면을 켠 직후 첫 장은 시각이 lastT보다 앞설 수 있음 → 거꾸로 가지 않게)
   lastT = t;
   if (!me.spawned) return;
   if (frameMs > 0) tuneQuality(frameMs, t);
@@ -2650,11 +2654,14 @@ function sendPing() {
 
 function renderAmmo() {
   if (!els.ammo) return;
+  const cool = coolLong();
+  els.ammo.classList.toggle('cool', cool);
   if (brMode) return renderBrAmmo();
   const item = me.rpg > 0, bk = baseKind(), magged = !item && magSize() > 0;
-  els.ammo.classList.toggle('on', item || magged);
+  els.ammo.classList.toggle('on', item || magged || cool);
   setText(els.ammo, item ? 'RPG × ' + me.rpg
-    : magged ? (me.reload > 0 ? '장전 중… ' + me.reload.toFixed(1) + '초' : (bk === 'rpg' ? 'RPG ' : '머신건 ') + me.mag + ' / ' + magSize()) : '');
+    : magged ? (me.reload > 0 ? '장전 중… ' + me.reload.toFixed(1) + '초' : (bk === 'rpg' ? 'RPG ' : '머신건 ') + me.mag + ' / ' + magSize())
+    : cool ? '다음 발 ' + (Math.ceil(fireCd * 10) / 10).toFixed(1) + '초' : '');
   els.shoot.classList.toggle('rpg', item || bk === 'mg' || bk === 'rpg');
   els.shoot.classList.toggle('dim', magged && me.reload > 0);
   const label = item ? 'RPG' : bk === 'mg' ? 'MG' : bk === 'rpg' ? 'RPG' : bk === 'snipe' ? 'SNIPE' : 'SHOOT';
@@ -3082,7 +3089,10 @@ function syncItems(list, rg) {
   const my = api.me();
   const mine = rpgHolder !== null && my && rpgHolder === my.id ? rg[2] : 0;
   // 방금 쏜 직후에는 서버 숫자가 한 박자 늦으므로 잠깐 기다렸다가 맞춤
-  if (mine !== me.rpg && performance.now() - lastSpecial > 450) { me.rpg = mine; renderAmmo(); }
+  if (mine !== me.rpg && performance.now() - lastSpecial > 450) {
+    if (!me.rpg) fireCd = Math.min(fireCd, RPG_CD); // 막 주웠음: 저격총의 긴 쿨타임은 RPG까지 묶지 않음 (서버도 같음)
+    me.rpg = mine; renderAmmo();
+  }
 }
 
 function hurtFlash(color) {
@@ -3139,7 +3149,7 @@ function onItem(m, my) {
 
 function applySpawn(m) {
   me.x = m.x; me.z = m.z; me.yaw = m.yaw; me.pitch = 0; me.spawned = true; me.life = m.l;
-  me.hp = 100; me.shield = 0; me.invis = false; me.mag = magSize(); me.reload = 0; fireCd = 0;
+  me.hp = 100; me.shield = 0; me.invis = false; me.mag = magSize(); me.reload = 0; fireCd = m.cd ? (m.cd - (performance.now() - (m.at || performance.now()))) / 1000 : 0; // cd: 경기 중에 다시 들어왔을 때 남은 쿨타임(ms)
   if (!brMode) { inv.invis = 0; renderInv(); }
   vig.invis.target = 0; vig.invis.v = 0;
   me.falling = false; me.fallY = 0; me.fallV = 0; me.y = m.y || 0; me.vy = 0; me.viewY = me.y; landDip = 0; // (여러 층 맵은 위층에서 시작하기도 함)
@@ -3449,6 +3459,7 @@ export async function start(a) {
   weaponMode = snap.weapon || 'normal';
   brMode = snap.mode === 'br';
   sniper = !brMode && weaponMode === 'sniper';
+  snipeCd = !brMode && snap.settings && snap.settings.snipeMs ? snap.settings.snipeMs / 1000 : SNIPE_CD; coolShown = false;
   brGun = 'pistol'; brAmmo = 0; brOut = false; brPlace = 0; zn = null; brAlive = 0; brSup = []; swapId = null; inv.invis = inv.band = 0;
   els.shoot.classList.toggle('snipe', sniper);
   scoping = false; fov = 60; camera.fov = 60; camera.updateProjectionMatrix();

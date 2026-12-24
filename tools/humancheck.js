@@ -6,7 +6,7 @@
 //
 //  node tools/humancheck.js                      기본: 1:1 개인전, 여러 맵 × 여러 방식
 //  node tools/humancheck.js ffa:yard dm:team     고른 것만 (모드 = ffa team dm ctf br, dm은 거점 끈 팀전)
-//  LVL=doom       봇 난이도      BOTS=1  봇 수      WEAPON=normal|sniper|mg|rpg
+//  LVL=doom       봇 난이도      BOTS=1  봇 수      WEAPON=normal|sniper|mg|rpg      SNIPE_SEC=3  저격전 쿨타임(초)
 //  SKILL=pro      good(잘하는 사람) · pro(아주 잘하는 사람) · alien(사람이 아닌 수준, 한계 시험)
 //  STYLE=rush,strafe,jig,corner,camp,kite   노는 방식 (쉼표로 여럿. 배틀로얄은 hide = 끝까지 숨어 있기, 깃발은 flag = 깃발만 노리기도 있음)
 //  SECS=120  GAMES=2  SEED=1  JOBS=4  SERVER=예전/server.js  BY=map|style  MATES=1(팀전에서 사람 편 봇 수)
@@ -49,7 +49,7 @@ class Human {
     const C = 4, g = this.grid = new Map(); // 충돌용 칸
     const boxes = this.MAP.boxes.map((b) => ({ x0: b.x - b.sx / 2, x1: b.x + b.sx / 2, z0: b.z - b.sz / 2, z1: b.z + b.sz / 2, y0: b.y0 || 0, y1: (b.y0 || 0) + b.h }));
     for (const b of boxes) for (let i = Math.floor((b.x0 - 1) / C); i <= Math.floor((b.x1 + 1) / C); i++) for (let j = Math.floor((b.z0 - 1) / C); j <= Math.floor((b.z1 + 1) / C); j++) { const k = i * 1000 + j; if (!g.has(k)) g.set(k, []); g.get(k).push(b); }
-    this.C = C; this.br = !!this.MAP.br; this.gun = null;
+    this.C = C; this.br = !!this.MAP.br; this.gun = null; this.snipeCd = this.br ? CD.snipe : (this.S.ev('settings').snipeMs || CD.snipe * 1000) / 1000; // (저격전 쿨타임은 서버 설정)
   }
   near(x, z) { return this.grid.get(Math.floor(x / this.C) * 1000 + Math.floor(z / this.C)) || []; }
   // 폰 collide()와 같은 규칙
@@ -182,7 +182,7 @@ class Human {
   fire() {
     if (this.magSize) { if (this.reload > 0) return; if (this.mag <= 0) { this.reload = this.reloadSec; return; } this.mag--; if (this.mag <= 0) this.reload = this.reloadSec; }
     const cp = Math.cos(this.pitch), o = [this.x, EYE + this.y, this.z]; let d = [-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp];
-    this.fired++; this.cd = CD[this.weapon] + (this.cd > -FRAME / 1000 ? this.cd : 0);
+    this.fired++; this.cd = (this.weapon === 'snipe' ? this.snipeCd : CD[this.weapon]) + (this.cd > -FRAME / 1000 ? this.cd : 0);
     if (this.weapon === 'snipe') { const w = this.fn.rayWorld(o, d, 140, !this.MAP.br), h = this.cast(o, d, w); this.say({ t: 'shot', o, e: d.map((v, i) => o[i] + v * h.t), n: h.id ? null : [0, 1, 0], hit: h.id, hs: h.head, vt: h.id ? this.vt() : undefined }); return; }
     if (this.weapon === 'mg') { d = d.map((v) => v + (Math.random() - 0.5) * 0.028); const l = Math.hypot(...d); d = d.map((v) => v / l); }
     const pid = this.pid++; this.shots.push({ pid, p: o.slice(), d, left: this.fn.rayWorld(o, d, 140, !this.MAP.br) }); this.say({ t: 'fire', pid, k: this.weapon, o, d });
@@ -278,7 +278,7 @@ const STYLES = {
 // ---------- 한 판 ----------
 function play(job) {
   const { file, mode, map, lvl, bots, mates, weapon, secs, seed, skill, style, K } = job, md = mode === 'dm' ? 'team' : mode;
-  const S = boot(file, { seed, env: { ROUND_SEC: String(secs), CTF_SEC: String(secs) } });
+  const S = boot(file, { seed, env: { ROUND_SEC: String(secs), CTF_SEC: String(secs), SNIPE_SEC: process.env.SNIPE_SEC } });
   const host = S.sock(); host.got.push = () => 0; host.say({ t: 'host' }); host.say({ t: 'mode', mode: md }); if (map) host.say({ t: 'map', map }); host.say({ t: 'weapon', w: weapon });
   if (mode === 'dm') host.say({ t: 'set', k: 'site', v: false });
   for (const k of ['target', 'killTarget']) host.say({ t: 'set', k, v: 20000 }); host.say({ t: 'set', k: 'ctfTarget', v: 20 });
