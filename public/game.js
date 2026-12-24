@@ -9,6 +9,7 @@ import * as Roof from './roofdeco.js'; // 꾸민 맵(루프탑 라운지)의 그
 import * as Site from './sitedeco.js'; // 꾸민 맵(고층 공사장)의 그림
 import * as School from './schooldeco.js'; // 꾸민 맵(3층 학교)의 그림
 import * as Kmla from './kmladeco.js'; // 꾸민 맵(민사고)의 그림
+import * as Minjok from './minjokdeco.js'; // 꾸민 맵(민족교육관 한옥)의 그림
 
 // ----- 조작감 / 밸런스 숫자 -----
 const SPEED = 7.0;          // 이동 속도 (m/s)
@@ -382,6 +383,9 @@ const THEMES = {
   // 민사고: 맑은 봄 아침. 여러 층. 다산관 · 충무관(기와지붕 건물 둘) · 소나무 쉼터 · 연못 · 학교 둘레는 kmladeco.js가 그림 (sunPos를 바꾸면 거기 SUN · SHX · SHZ도)
   kmla: { sky: '#dbe9f3', fog: [95, 330], light: [2.0, 2.5], outer: '#d8d5ca', kinds: {}, bush: ['#5f8a44', '#6f9a4c'],
     sun: '#fff0d8', hemi: ['#f3f8ff', '#c4b79c'], sunPos: [6, 22, 15], deco: Kmla },
+  // 민족교육관: 맑은 봄 낮의 한옥 마당. 받은 3D 파일을 구운 것(minjok.bin)을 minjokdeco.js가 올림 (sunPos는 거기 SUN과 같은 방향)
+  minjok: { sky: '#dbe9f3', fog: [95, 330], light: [2.0, 2.5], outer: '#d8d5ca', kinds: {}, bush: ['#5f8a44', '#6f9a4c'],
+    sun: '#fff0d8', hemi: ['#f3f8ff', '#c4b79c'], sunPos: [-1.7, 14.4, -13.8], deco: Minjok },
 };
 // 꾸민 맵이면 그 맵의 그림 모듈 (THEMES의 deco). buildWorld가 정하고 step이 매 화면 tick을 부름
 let DECO = null;
@@ -3106,7 +3110,7 @@ function onItem(m, my) {
   } else if (m.k === 'mg') {
     if (mine) { feed('머신건 획득! 100발', true); SFX.play('pickup'); }
   } else if (m.k === 'rpg') {
-    if (m.ev === 'spawn') { feed(ctfMode || !siteOn ? '가운데에 RPG 등장!' : '거점에 RPG 등장!', true); SFX.play('alarm'); }
+    if (m.ev === 'spawn') { feed((map && map.rpgName || (ctfMode || !siteOn ? '가운데' : '거점')) + '에 RPG 등장!', true); SFX.play('alarm'); }
     else if (m.ev === 'take') { if (mine) SFX.play('pickup'); }
     if (m.ev === 'take') feed(mine ? 'RPG 획득! ' + (m.n || 5) + '발' : (by ? by.name : '?') + ' RPG 획득', mine);
     else if (m.ev === 'gone' && by && !mine) feed(by.name + '의 RPG가 사라짐', false);

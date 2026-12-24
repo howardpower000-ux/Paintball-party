@@ -71,7 +71,8 @@ const CSS = `
 // 맵을 작은 칸으로 나누고, 벽 · 지붕 · 나뭇잎 · 부시처럼 그려진 것이 지나가는 칸을 채워 둠 (맵을 지을 때 한 번)
 const TOP = 16;                // 이 높이(m)까지만 따짐
 class Occ {
-  constructor(world, map) {
+  constructor(world, map, late) { // late: 경기 중에 다시 만듦 → 움직이는 것(공 · 로켓) 말고 맵 그림(keep)만 봄
+    this.rev = world.userData.rev || 0;
     const c = this.c = Math.max(map.w, map.d) > 150 ? 0.5 : 0.34, M = 4;
     this.x0 = -map.w / 2 - M; this.z0 = -map.d / 2 - M;
     this.nx = Math.ceil((map.w + M * 2) / c); this.nz = Math.ceil((map.d + M * 2) / c); this.ny = Math.ceil(TOP / c);
@@ -80,6 +81,7 @@ class Occ {
     const a = V(), b = V(), d = V();
     const visit = (node) => {
       for (const o of node.children) {
+        if (late && !o.userData.keep) continue;
         if (o.userData.keep && !o.userData.solid) continue; // 물 · 하늘 · 꽃잎 · 유리 · 먼 도시 (solid: 학교 건물처럼 한 덩어리로 그린 벽 · 바닥)
         if (o.isInstancedMesh && o.userData.solid) this.many(o); // 민사고의 소나무 · 덤불처럼 같은 모양을 여러 개 찍어 놓은 것
         if (o.isMesh && !o.isInstancedMesh && !(o.material.transparent)) {
@@ -801,6 +803,7 @@ export function step(now, draw = true) {
   if (hero) stepHero(dtw);
   aim(clip ? Math.max(dtw, dt * 0.5) : dt);
   tickFx(dtw); S.tick(dtw, clock);
+  if (occ && occ.rev !== (S.world.userData.rev || 0)) occ = new Occ(S.world, S.map, true); // 맵 그림을 늦게 받아 바꿔 끼웠음 (민족교육관) → 카메라가 새 나무 · 처마 속으로 안 들어가게
   hud();
   if (draw) S.render();
 }

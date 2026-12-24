@@ -33,7 +33,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MODE = process.env.MODE || '';
 const BOTS = Number(process.env.BOTS || 0), LVL = process.env.LVL || 'hard', WEAPON = process.env.WEAPON || '';
 const SECS = Number(process.env.SECS || 12), SLOW = Number(process.env.SLOW || 1), LOBBY = Number(process.env.LOBBY || 12000);
-const DEFAULT = ['ffa', 'team', 'yard', 'maze', 'factory', 'ice', 'bridge', 'blossom', 'rooftop', 'school', 'kmla', 'br'];
+const DEFAULT = ['ffa', 'team', 'yard', 'maze', 'factory', 'ice', 'bridge', 'blossom', 'rooftop', 'school', 'kmla', 'minjok', 'br'];
 
 // 폰 화면 안에서 도는 계측기 (페이지가 뜨기 전에 넣음)
 function probe(pin) {

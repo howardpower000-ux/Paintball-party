@@ -23,7 +23,7 @@ const DIR = path.resolve(__dirname, '..');
 const WebSocket = require(path.join(DIR, 'node_modules', 'ws'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const LVL = process.env.LVL || 'hard', SECS = Number(process.env.SECS || 40), SHOTS = process.env.SHOTS || '';
-const DEFAULT = ['team', 'yard', 'factory', 'blossom', 'rooftop:sniper', 'bridge:rpg', 'kmla'];
+const DEFAULT = ['team', 'yard', 'factory', 'blossom', 'rooftop:sniper', 'bridge:rpg', 'kmla', 'minjok'];
 const PAGE = '<!DOCTYPE html><style>body{margin:0;overflow:hidden}#cast{position:absolute;inset:0}</style><div id="cast" class="cast"></div><script>window.SFX={play(){},unlock(){}}</script>';
 
 // 1) 봇 경기를 하며 큰 화면이 받는 소식을 [받은 시각, 소식]으로 모음
