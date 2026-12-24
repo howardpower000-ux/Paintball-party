@@ -16,7 +16,7 @@ const SPEED = 7.0;          // 이동 속도 (m/s)
 const LOOK_SENS = 0.0054;   // 시점 감도 (rad/px)
 const PITCH_MAX = 1.25;
 const STICK_R = 52;         // 조이스틱 최대 반경 (px)
-const SEND_MS = 33;           // 내 위치를 서버에 알리는 가장 짧은 간격 (초당 30회). 폰이 많으면 서버가 더 긴 간격을 알려 줌(net)
+const SEND_MS = 33;           // 내 위치를 서버에 알리는 간격 (초당 30회). 폰이 많으면 서버가 더 긴 간격을 알려 줌(net)
 const sendMs = () => { const s = api && api.snap(); return Math.max(SEND_MS, Math.min(100, (s && Number(s.net)) || SEND_MS)); };
 // 화면 선명도 자동 조절: 그리는 점의 개수를 제한하고, 초당 60장을 못 지키면 더 낮춤. 여유가 생기면 다시 올려 봄 (tuneQuality)
 const MAX_PIXELS = 1.4e6;     // 한 번에 그리는 점 개수 상한 (폰 가로 화면 정도)
@@ -50,12 +50,14 @@ const MAX_SPLATS = 120;
 const SPLAT_SEC = 3;        // 물감 자국이 남아 있는 시간 (초)
 let splatSec = SPLAT_SEC;   // (큰 화면 중계는 stage가 더 길게 바꿈)
 // 다른 플레이어는 조금 과거 위치로 그려서 통신이 들쭉날쭉해도 부드럽게 이어 보이게 함.
-// 과거로 가는 폭은 사람마다 '평소' 통신 상태에 맞춰 자동으로 정함 (소식이 고르게 오면 30ms까지 줄고, 늘 들쭉날쭉해도 90ms까지만)
-// 가끔 한 번 크게 늦는 것(와이파이가 순간 끊김)에는 폭을 늘리지 않고, 그 순간만 마지막 속도로 이어 그림.
+// 과거로 가는 폭은 사람마다 '평소' 통신 상태에 맞춰 자동으로 정함 (소식이 고르게 오면 30ms까지 줄고, 늘 들쭉날쭉해도 100ms까지만).
+// 이 폭에는 상대 폰이 위치를 보내서 와이파이를 두 번 건너오는 시간까지 들어 있음 (위치마다 '있던 시각'이 적혀 오므로)
+// 가끔 한 번 크게 늦거나 하나가 사라진 것(와이파이가 순간 끊김)에는 폭을 늘리지 않고, 그 순간만 마지막 속도로 이어 그림(EXTRAP_*).
 // (예전에는 최근 가장 늦었던 한 번에 맞춰 폭을 늘려서, 0.3초 한 번 끊기면 그 뒤 15초 넘게 모두가 0.2초씩 늦게 보였음)
-const INTERP_MIN = 30, INTERP_MAX = 90;
-const PEAK_N = 72, PEAK_Q = 0.65; // 최근 소식 72번(2~4초) 가운데 65%가 끊기지 않을 만큼만 과거를 그림 (나머지는 잠깐 이어 그림)
-const EXTRAP_FULL = 60, EXTRAP_MS = 170; // 소식이 늦으면 마지막 속도로 이어 그리는 시간: 0.06초까지 그대로, 그 뒤 서서히 멈춰 0.17초에 정지
+// 이어 그리기로 못 메우는 구멍이 최근 몇 초에 LATE_N번 넘게 났을 때만(정말 자주 끊기는 폰) INTERP_MAX까지 더 과거를 그림 → 좋은 와이파이에서는 조금도 더 늦어지지 않음
+const INTERP_MIN = 30, INTERP_CALM = 100, INTERP_MAX = 130;
+const PEAK_N = 72, PEAK_Q = 0.65, LATE_N = 3; // 최근 소식 72번(2~4초) 가운데 65%가 끊기지 않을 만큼만 과거를 그림 (나머지는 잠깐 이어 그림). LATE_N번째로 늦었던 것까지는 이어 그리기로 메워지게
+const EXTRAP_FULL = 80, EXTRAP_MS = 220; // 소식이 늦으면 마지막 속도로 이어 그리는 시간: 0.08초까지 그대로(하나가 사라져도 0.05초라 티가 안 남), 그 뒤 서서히 멈춰 0.22초에 정지
 const CORR_SEC = 0.09;   // 이어 그린 자리와 실제 자리가 다를 때 이 시간에 걸쳐 부드럽게 맞춤
 const TAP_BUFFER_MS = 220;  // 쿨다운 중에 누른 발사를 이만큼 기억해 뒀다가, 쿨다운이 끝나자마자 쏨
 const QUALITY_MIN = 0.3;    // 화면 선명도 자동 조절의 최저값 (느린 기기는 더 흐리게 해서라도 속도를 지킴)
@@ -240,9 +242,9 @@ let sun = null, siteGroup = null, siteMesh = null, siteShown = null, siteOn = tr
 // 깃발 뺏기
 let ctfMode = false, flagObjs = null, flagState = null, carriers = new Set(), iCarry = false;
 const CARRIER_SPEED = 0.85; // 깃발을 들면 이동 속도 0.85배
-let running = false, raf = 0, lastT = 0, lastSend = 0, built = false;
+let running = false, raf = 0, lastT = 0, nextSend = 0, built = false; // nextSend: 내 위치를 다음에 보낼 때
 let gw = 0, gh = 0, rotated = false, vw = 0;
-const me = { x: 0, z: 0, y: 0, vy: 0, viewY: 0, yaw: 0, pitch: 0, spawned: false, hp: 100, shield: 0, invis: false, alive: true, rpg: 0, mag: 0, reload: 0, falling: false, fallY: 0, fallV: 0 };
+const me = { x: 0, z: 0, y: 0, vy: 0, viewY: 0, yaw: 0, pitch: 0, spawned: false, hp: 100, shield: 0, invis: false, alive: true, rpg: 0, mag: 0, reload: 0, falling: false, fallY: 0, fallV: 0, life: undefined, killer: null }; // life: 몇 번째 목숨인지(서버가 부활 소식에 실어 줌) · killer: 나를 잡은 사람
 const others = new Map();
 const keys = {};
 const stick = { id: null, ox: 0, oy: 0, x: 0, y: 0 };
@@ -288,7 +290,7 @@ function where(x, z, base, y) { // y: 소리 난 높이 (여러 층 맵에서 �
 let firing = 0, recoil = 0, bob = 0, fireCd = 0, deadUntil = 0, hitUntil = 0, ended = false;
 let tapUntil = 0, lastDt = 0.016, landDip = 0;
 // 서버 시각 ↔ 내 시각 맞추기 (상대 움직임을 서버 시각 기준으로 이어 그림)
-let clockOff = Infinity, lateRun = 0, interpMs = 0;
+let clockOff = Infinity, lateRun = 0, interpMs = 0, wTm = 0, wGot = 0; // wTm · wGot: 마지막 위치 소식이 만들어진 서버 시각 · 받은 내 시각
 let teamSig = '', ctfSig = '';
 const setText = (el, s) => { if (el.textContent !== s) el.textContent = s; }; // 같은 글자를 다시 쓰지 않음 (화면 다시 그리기 줄이기)
 let solids = [];           // 총알이 막히는 상자들 (엄폐물 + 바깥벽)
@@ -2371,7 +2373,7 @@ function step(dt, now) {
   renderFloor();
   if (landDip > 0) landDip = Math.max(0, landDip - dt * (0.6 + landDip * 4));
   // 발밑이 비면 떨어짐 (걷다가 빠지거나, 서 있던 다리가 접힐 때)
-  if (me.alive && !ended && !me.falling && me.y < 0.05 && !onGround(me.x, me.z)) { me.falling = true; me.fallY = 0; me.fallV = 0; lastSend = 0; SFX.play('fall'); }
+  if (me.alive && !ended && !me.falling && me.y < 0.05 && !onGround(me.x, me.z)) { me.falling = true; me.fallY = 0; me.fallV = 0; nextSend = 0; SFX.play('fall'); }
   // 떨어진다고 봤는데 서버는 살려 두었고 지금은 발밑이 있으면(다리가 막 펴진 순간 등) 다시 올려놓음 → 떨어지는 화면에 갇히지 않음
   if (me.falling && me.alive && !ended && onGround(me.x, me.z)) { me.falling = false; me.fallY = 0; me.fallV = 0; }
   if (me.falling) {
@@ -2449,22 +2451,9 @@ function step(dt, now) {
   // 지금의 서버 시각 (추정). 화면 그리기가 밀려 늦게 시작된 경우에도 정확하도록, 그리기 예정 시각(now)이 아니라 실제 지금 시각을 씀
   const srvNow = performance.now() - clockOff;
   let interpSum = 0, interpN = 0;
-  const corrK = Math.exp(-dt / CORR_SEC);
   shadows.begin();
   for (const o of others.values()) {
-    if (o.buf.length) {
-      // 과거 보정 폭: 그 사람의 소식이 '평소' 얼마나 묵어서 오는지(o.want, 소식이 올 때마다 다시 셈)에 맞춤. 늘릴 때는 빨리, 줄일 때는 천천히
-      const want = Math.max(INTERP_MIN, Math.min(INTERP_MAX, o.want));
-      o.interp = o.interp ? o.interp + Math.max(-dt * 60, Math.min(dt * 200, want - o.interp)) : want;
-      interpSum += o.interp; interpN++;
-      sampleAt(o, srvNow - o.interp, o);
-      // 이어 그리던 자리와 새로 온 실제 자리의 차이는 한 번에 옮기지 않고 잠깐에 걸쳐 줄임 (순간이동처럼 튀지 않게)
-      if (o.cx || o.cz || o.cy || o.cyaw || o.cpitch) {
-        o.cx *= corrK; o.cz *= corrK; o.cy *= corrK; o.cyaw *= corrK; o.cpitch *= corrK;
-        if (Math.abs(o.cx) + Math.abs(o.cz) + Math.abs(o.cy) < 0.004 && Math.abs(o.cyaw) + Math.abs(o.cpitch) < 0.004) o.cx = o.cz = o.cy = o.cyaw = o.cpitch = 0;
-        o.x += o.cx; o.z += o.cz; o.y += o.cy; o.yaw += o.cyaw; o.pitch += o.cpitch;
-      }
-    }
+    if (o.buf.length) { follow(o, dt, srvNow); interpSum += o.interp; interpN++; }
     // 근처 사람 발소리 (투명해도 들림 → 소리로 위치를 짐작할 수 있음)
     if (o.lx !== undefined && o.hp > 0) {
       const moved = Math.hypot(o.x - o.lx, o.z - o.lz);
@@ -2560,7 +2549,8 @@ function pushSample(o, smp, arr) {
       // 작은 것부터 줄 세웠을 때 PEAK_Q 자리의 값 (소식이 올 때마다 하는 일이라 새 배열을 만들지 않고 미리 둔 칸에 끼워 넣으며 정렬)
       const n = o.peaks.length;
       for (let i = 0; i < n; i++) { const v = o.peaks[i]; let j = i - 1; while (j >= 0 && _pk[j] > v) { _pk[j + 1] = _pk[j]; j--; } _pk[j + 1] = v; }
-      o.want = _pk[Math.min(n - 1, Math.floor(n * PEAK_Q))];
+      const often = Math.min(INTERP_CALM, _pk[Math.min(n - 1, Math.floor(n * PEAK_Q))]);
+      o.want = n > LATE_N * 4 ? Math.max(often, _pk[n - LATE_N] - EXTRAP_FULL) : often;
     }
   }
   const rt = arr - o.interp;
@@ -2568,6 +2558,32 @@ function pushSample(o, smp, arr) {
   sampleAt(o, rt, SA); b.push(smp); if (b.length > 16) b.shift(); sampleAt(o, rt, SB);
   o.cx += SA.x - SB.x; o.cz += SA.z - SB.z; o.cy += SA.y - SB.y; o.cyaw += SA.yaw - SB.yaw; o.cpitch += SA.pitch - SB.pitch;
   if (Math.hypot(o.cx, o.cz) > 3) o.cx = o.cz = o.cy = 0; // 너무 멀면 그냥 옮김
+}
+// 위치 소식 한 줄(a)을 그 사람의 받은 자리들에 넣음. tm: 소식이 만들어진 서버 시각, arr: 지금의 서버 시각(추정)
+function takeRow(o, a, tm, arr) {
+  const last = o.buf[o.buf.length - 1];
+  // 부활했거나(a[13] = 몇 번째 목숨) 멀리 순간이동했으면 미끄러지지 않게 지난 자리를 모두 버리고 바로 옮김
+  if (last && (a[13] !== o.life || Math.hypot(a[1] - last.x, a[2] - last.z) > 8)) { o.buf.length = 0; o.cx = o.cz = o.cy = o.cyaw = o.cpitch = 0; }
+  o.life = a[13];
+  // 이 자리에 '있던' 시각 = 소식이 만들어진 시각 - 묵은 시간. 같은 위치가 두 번 실려 와도 한 번만 넣음
+  // → 상대 폰이 위치를 보내는 박자나 와이파이가 들쭉날쭉해도, 소식 하나가 사라져도 움직임이 덜컥거리지 않음
+  const st = tm - (a[10] || 0);
+  if (o.buf.length && st <= last.t) { if (st < last.t - 1000) { o.buf.length = 0; o.peaks.length = 0; } else return; }
+  pushSample(o, { t: st, x: a[1], z: a[2], y: a[11] || 0, yaw: a[3], pitch: a[4] }, arr);
+}
+// 이번 화면에 그 사람을 그릴 자리를 o에 적음
+function follow(o, dt, srvNow) {
+  // 과거 보정 폭: 그 사람의 소식이 '평소' 얼마나 묵어서 오는지(o.want, 소식이 올 때마다 다시 셈)에 맞춤. 늘릴 때는 빨리, 줄일 때는 천천히
+  const want = Math.max(INTERP_MIN, Math.min(INTERP_MAX, o.want));
+  o.interp = o.interp ? o.interp + Math.max(-dt * 60, Math.min(dt * 200, want - o.interp)) : want;
+  sampleAt(o, srvNow - o.interp, o);
+  // 이어 그리던 자리와 새로 온 실제 자리의 차이는 한 번에 옮기지 않고 잠깐에 걸쳐 줄임 (순간이동처럼 튀지 않게)
+  if (o.cx || o.cz || o.cy || o.cyaw || o.cpitch) {
+    const k = Math.exp(-dt / CORR_SEC);
+    o.cx *= k; o.cz *= k; o.cy *= k; o.cyaw *= k; o.cpitch *= k;
+    if (Math.abs(o.cx) + Math.abs(o.cz) + Math.abs(o.cy) < 0.004 && Math.abs(o.cyaw) + Math.abs(o.cpitch) < 0.004) o.cx = o.cz = o.cy = o.cyaw = o.cpitch = 0;
+    o.x += o.cx; o.z += o.cz; o.y += o.cy; o.yaw += o.cyaw; o.pitch += o.cpitch;
+  }
 }
 
 function frame(t) {
@@ -2601,19 +2617,22 @@ function frame(t) {
     gapMax = 0;
   }
   step(dt, t);
+  // 내 위치 보내기 (그리기 전에: 느린 폰은 한 장 그리는 데 오래 걸려서 그만큼 늦게 나감). 정해진 박자(nextSend)가 된 첫 화면에서. 화면 속도가 30 · 45 · 90이어도 평균은 정해진 횟수가 됨. 늦었다고 몰아 보내지는 않음(적어도 반 박자는 띄움)
+  // 보낼 것이 밀려 있으면(와이파이가 막힌 순간) 위치는 건너뜀 → 발사·명중 소식이 밀린 위치 뒤에 줄 서지 않음
+  if (t >= nextSend - 2 && me.alive && !ended && !(api.backlog && api.backlog() > 2048)) {
+    const ms = sendMs(); nextSend = Math.max(nextSend + ms, t + ms / 2);
+    const pm = { t: 'pos', x: +me.x.toFixed(3), z: +me.z.toFixed(3), yaw: +me.yaw.toFixed(3), pitch: +me.pitch.toFixed(3) };
+    if (Number.isFinite(clockOff)) pm.tm = Math.round(t - clockOff); // 이 자리에 있던 때를 서버 시각으로 (화면 한 장의 시각 t에 맞춰 움직였으므로 보내는 순간이 아니라 t) → 늦게 도착해도 남의 화면에서 제때 움직임
+    pm.l = me.life; // 몇 번째 목숨인지 → 부활하기 전 위치가 늦게 도착하면 서버가 버림
+    if (me.y > 0.01) pm.y = +me.y.toFixed(2); // 2층·계단 높이
+    if (me.falling) pm.f = 1; // 떨어지는 중 (가장자리에서 서버와 판단이 엇갈리지 않게 알림)
+    api.fast(pm);
+  }
   renderer.render(scene, camera);
   if (updateVignettes(dt)) { // 테두리 번쩍임이 있을 때만 한 번 더 겹쳐 그림
     renderer.autoClear = false;
     renderer.render(vig.scene, vig.cam);
     renderer.autoClear = true;
-  }
-  // 보낼 것이 밀려 있으면(와이파이가 막힌 순간) 위치는 건너뜀 → 발사·명중 소식이 밀린 위치 뒤에 줄 서지 않음
-  if (t - lastSend >= sendMs() - 2 && me.alive && !ended && !(api.backlog && api.backlog() > 2048)) {
-    lastSend = t;
-    const pm = { t: 'pos', x: +me.x.toFixed(3), z: +me.z.toFixed(3), yaw: +me.yaw.toFixed(3), pitch: +me.pitch.toFixed(3) };
-    if (me.y > 0.01) pm.y = +me.y.toFixed(2); // 2층·계단 높이
-    if (me.falling) pm.f = 1; // 떨어지는 중 (가장자리에서 서버와 판단이 엇갈리지 않게 알림)
-    api.send(pm);
   }
 }
 
@@ -2622,7 +2641,7 @@ function frame(t) {
 // → 숫자에 '화면 한 장 그리는 시간'이 섞여, 화면이 버벅일 때마다(예: 맞는 순간) 통신이 느려진 것처럼 튀었음
 function sendPing() {
   if (!running) return;
-  if (api && api.send) api.send({ t: 'ping', c: Math.round(performance.now() * 10) / 10 });
+  if (api && api.fast) api.fast({ t: 'ping', c: Math.round(performance.now() * 10) / 10 });
   // 간격을 매번 조금씩 다르게: 화면 그리는 박자와 겹쳐서 늘 바쁜 순간에만 재는 일을 피함
   pingTimer = setTimeout(sendPing, sendMs() > SEND_MS ? 450 + Math.random() * 200 : 170 + Math.random() * 120); // 폰이 많을 때는 덜 자주 (와이파이 부담)
 }
@@ -3021,20 +3040,21 @@ function setEnded(v) {
 }
 
 function die(killerName, killerId, how) {
-  if (!me.alive) return;
-  me.alive = false;
-  scoping = false;
-  deadUntil = performance.now() + RESPAWN_SEC * 1000;
+  // 위치 소식(체력 0)과 '누가 맞혔다'는 소식은 길이 달라서 순서가 바뀔 수 있음 → 이미 쓰러졌으면 누가 잡았는지만 채움
+  const late = !me.alive;
+  if (late && (me.killer || !killerName)) return;
+  me.killer = killerName || null;
+  if (!late) { me.alive = false; scoping = false; deadUntil = performance.now() + RESPAWN_SEC * 1000; }
   killcam = killerId !== undefined && others.has(killerId) ? killerId : null;
   els.deadTitle.textContent = me.falling ? fallText(false) : killerName ? killerName + '에게 당했어요' + (how ? ' · ' + how : '') : '탈락!';
   els.kc.textContent = '';
   els.kcTag.style.display = killcam !== null ? '' : 'none';
   els.dead.classList.add('on');
-  SFX.play('death');
+  if (!late) SFX.play('death');
 }
 
 function revive() {
-  me.alive = true;
+  me.alive = true; me.killer = null;
   killcam = null;
   els.dead.classList.remove('on');
 }
@@ -3118,7 +3138,7 @@ function onItem(m, my) {
 }
 
 function applySpawn(m) {
-  me.x = m.x; me.z = m.z; me.yaw = m.yaw; me.pitch = 0; me.spawned = true;
+  me.x = m.x; me.z = m.z; me.yaw = m.yaw; me.pitch = 0; me.spawned = true; me.life = m.l;
   me.hp = 100; me.shield = 0; me.invis = false; me.mag = magSize(); me.reload = 0; fireCd = 0;
   if (!brMode) { inv.invis = 0; renderInv(); }
   vig.invis.target = 0; vig.invis.v = 0;
@@ -3133,10 +3153,14 @@ export function onMessage(m) {
   if (m.t === 'spawn') {
     applySpawn(m);
   } else if (m.t === 'w') {
+    const tw = performance.now();
+    if (m.tm <= wTm && m.tm > wTm - 3000) return; // 더 새것을 이미 받음 (위치 소식은 뒤바뀌어 올 수 있음. 훨씬 옛날이면 서버를 껐다 켠 것)
+    const hole = wGot ? tw - wGot - sendMs() : 0; // 위치 소식이 끊겨 있던 시간 (빠른 길에서는 늦는 대신 사라지므로 이것도 '끊김'으로 셈)
+    if (hole > lateMax && hole < 3000) lateMax = hole;
+    wTm = m.tm; wGot = tw;
     const seen = new Set();
     const infos = api.snap().players;
     // 이 위치들이 만들어진 서버 시각. 가장 빨리 도착한 소식을 기준으로 서버 시각과 내 시각의 차이를 잡음
-    const tw = performance.now();
     let tm = tw;
     if (typeof m.tm === 'number') {
       tm = m.tm;
@@ -3148,12 +3172,13 @@ export function onMessage(m) {
     for (const a of m.p) {
       const id = a[0];
       if (my && id === my.id) {
+        if (a[13] !== me.life) continue; // 부활 소식(spawn)과 이 소식은 길이 달라서, 부활 직후에 옛 체력(0)이 오거나 부활 소식보다 먼저 올 수 있음 → 같은 목숨 것만 봄
         if (a[5] !== me.hp || (a[6] || 0) !== me.shield) { me.hp = a[5]; me.shield = a[6] || 0; renderHp(); }
         // 탄창은 내 폰이 직접 세고, 오래 쏘지 않았는데 서버와 다르면 서버 숫자에 맞춤
         if (magSize() && performance.now() - lastSpecial > 600 && me.reload <= 0 && !a[9] && (a[8] || 0) !== me.mag) { me.mag = a[8] || 0; renderAmmo(); }
         const inv = !!(a[7] & 1);
         if (inv !== me.invis) { me.invis = inv; vig.invis.target = inv ? 1 : 0; gun.traverse((x) => { if (x.material) { const u = x.material.userData; x.material.transparent = inv || !!u.tr0; x.material.opacity = inv ? Math.min(0.35, u.op0 ?? 1) : (u.op0 ?? 1); } }); }
-        if (me.hp <= 0) die(null); else if (!me.alive) revive();
+        if (me.hp <= 0) die(null); // (다시 살아나는 것은 부활 소식으로만)
         continue;
       }
       seen.add(id);
@@ -3163,14 +3188,7 @@ export function onMessage(m) {
       if (o && (o.name !== info.name || o.color !== dispColor(info) || o.team !== info.team)) { disposeGroup(o.group); others.delete(id); o = null; }
       if (!o) { o = makeAvatar(info); others.set(id, o); }
       o.hp = a[5]; o.shield = a[6] || 0; o.invis = !!(a[7] & 1); o.safe = !!(a[7] & 2); o.gunCode = a[12];
-      const last = o.buf[o.buf.length - 1];
-      // 부활처럼 멀리 순간이동한 경우는 미끄러지지 않게 바로 옮김
-      if (last && Math.hypot(a[1] - last.x, a[2] - last.z) > 8) { o.buf.length = 0; o.cx = o.cz = o.cy = o.cyaw = o.cpitch = 0; }
-      // 이 위치가 실제로 만들어진 시각 = 서버가 보낸 시각 - 묵은 시간. 같은 위치가 두 번 실려 와도 한 번만 넣음
-      // → 상대 폰이 위치를 보내는 박자와 서버 박자가 어긋나도 움직임이 덜컥거리지 않음
-      const st = tm - (a[10] || 0);
-      if (o.buf.length && st <= last.t) { if (st < last.t - 1000) { o.buf.length = 0; o.peaks.length = 0; } else continue; }
-      pushSample(o, { t: st, x: a[1], z: a[2], y: a[11] || 0, yaw: a[3], pitch: a[4] }, tw - clockOff);
+      takeRow(o, a, tm, tw - clockOff);
     }
     for (const [id, o] of others) if (!seen.has(id)) { disposeGroup(o.group); others.delete(id); }
     if (m.ts) renderTeams(m.ts, m.site || 0);
@@ -3421,7 +3439,7 @@ export async function start(a) {
   teamMode = snap.mode === 'team' || ctfMode; // 팀이 나뉘는 모드 (아군 표시, 팀 색)
   trainMode = snap.mode === 'train';
   stats.shots = stats.hits = stats.hs = stats.kills = 0;
-  clockOff = Infinity; lateRun = 0; interpMs = 0; teamSig = ''; ctfSig = ''; siteShown = null; tapUntil = 0; pingBuf = []; gapMax = 0;
+  clockOff = Infinity; lateRun = 0; interpMs = 0; wTm = 0; wGot = 0; nextSend = 0; teamSig = ''; ctfSig = ''; siteShown = null; tapUntil = 0; pingBuf = []; gapMax = 0;
   lateMax = 0; spikePrev = 0; spikeNow = 0; netBadRun = 0; netTold = false; netSentAt = 0;
   resetVignettes(); hiding = false; if (els.hide) els.hide.classList.remove('on');
   ff = !!(snap.settings && snap.settings.ff);
