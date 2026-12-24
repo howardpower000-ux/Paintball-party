@@ -125,14 +125,14 @@ async function one(DIR, SC) {
   const fakes = [];
   for (let i = 0; i < PHONES - 1; i++) {
     const ws = await open(i === 0 ? MP : OP);
-    const f = { ws, i, id: null, net: 33, hp: 100, x: 0, z: 0, outQ: [], outT: null };
+    const f = { ws, i, id: null, net: 33, hp: 100, x: 0, z: 0, off: Infinity, life: undefined, outQ: [], outT: null };
     ws.on('message', (raw) => {
       let m; try { m = JSON.parse(raw.toString()); } catch { return; }
       for (const x of Array.isArray(m) ? m : [m]) {
         if (x.t === 'you' && x.id) f.id = x.id;
         if (x.t === 'state' && x.net) f.net = x.net;
-        if (x.t === 'spawn') { f.sx = x.x; f.sz = x.z; }
-        if (x.t === 'w') { const a = x.p.find((r) => r[0] === f.id); if (a) f.hp = a[5]; }
+        if (x.t === 'spawn') { f.sx = x.x; f.sz = x.z; f.life = x.l; }
+        if (x.t === 'w') { f.off = Math.min(f.off, Date.now() - x.tm); const a = x.p.find((r) => r[0] === f.id); if (a) f.hp = a[5]; }
       }
     });
     ws.send(JSON.stringify({ t: 'join', key: `lagcheck${PORT}n${i}`, name: i === 0 ? '무버' : '폰' + i }));
@@ -171,23 +171,24 @@ async function one(DIR, SC) {
   await page.waitForFunction(() => window.__game && window.__game.debug().running && window.__game.debug().me.spawned, null, { timeout: 30000 });
   await page.evaluate((id) => { window.__moverId = id; }, mover.id);
 
-  // 가짜 폰 움직이기: 진짜 폰처럼 서버가 알려 준 간격으로 위치를, 쏘기는 다음 위치에 붙여서
+  // 가짜 폰 움직이기: 진짜 폰처럼 서버가 알려 준 간격으로 위치를(언제 있던 자리인지 · 몇 번째 목숨인지와 함께), 쏘기는 따로(첫 발은 바로, 그 뒤 34ms 안의 것은 모아서)
   const startAt = Date.now() + 300;
   for (const f of fakes) {
     const sendNow = (s) => { if (f.ws.readyState === 1) f.ws.send(s); };
-    const flush = () => { clearTimeout(f.outT); f.outT = null; if (!f.outQ.length) return; const d = f.outQ.length === 1 ? f.outQ[0] : '[' + f.outQ.join(',') + ']'; f.outQ = []; sendNow(d); };
-    f.send = (m) => { const s = JSON.stringify(m); if (m.t === 'fire') { f.outQ.push(s); if (!f.outT) f.outT = setTimeout(flush, 34); return; } if (f.outQ.length) { f.outQ.push(s); flush(); return; } sendNow(s); };
+    const flush = () => { clearTimeout(f.outT); f.outT = null; if (!f.outQ.length) return; const d = f.outQ.length === 1 ? f.outQ[0] : '[' + f.outQ.join(',') + ']'; f.outQ = []; f.outAt = Date.now(); sendNow(d); };
+    f.send = (m) => { const s = JSON.stringify(m); if (m.t === 'fire') { f.outQ.push(s); if (!f.outT) f.outT = setTimeout(flush, Math.max(0, (f.outAt || 0) + 34 - Date.now())); return; } if (f.outQ.length) { f.outQ.push(s); flush(); return; } sendNow(s); };
+    const sendPos = (now, m) => { if (Number.isFinite(f.off)) m.tm = now - f.off; m.l = f.life; sendNow(JSON.stringify(m)); };
     let next = startAt + f.i * 7, pid = 1, lastFire = 0;
     const loop = () => {
       const now = Date.now(), tt = (now - T0) / 1000;
       if (f.hp > 0) {
         if (f === mover) { // 초속 7m로 좌우 왕복. 고개 방향(yaw)에 '지금 시각'을 실어 보냄
           const span = 30, ph = (tt * 7) % (span * 2); f.x = -15 + (ph < span ? ph : span * 2 - ph); f.z = 6;
-          f.send({ t: 'pos', x: +f.x.toFixed(3), z: +f.z.toFixed(3), yaw: +tt.toFixed(3), pitch: 0 });
+          sendPos(now, { t: 'pos', x: +f.x.toFixed(3), z: +f.z.toFixed(3), yaw: +tt.toFixed(3), pitch: 0 });
           if (now - lastFire > 240) { lastFire = now; f.send({ t: 'fire', pid: pid++, k: 'basic', o: [+f.x.toFixed(2), +(tt % 300).toFixed(3), +f.z.toFixed(2)], d: [0, 0, 1] }); }
         } else {
           f.x = (f.sx || 0) * 0.8 + Math.sin(tt * 0.9 + f.i) * 2; f.z = (f.sz || 0) * 0.8 + Math.cos(tt * 0.7 + f.i) * 2;
-          f.send({ t: 'pos', x: +f.x.toFixed(3), z: +f.z.toFixed(3), yaw: +(tt * 0.5).toFixed(3), pitch: 0 });
+          sendPos(now, { t: 'pos', x: +f.x.toFixed(3), z: +f.z.toFixed(3), yaw: +(tt * 0.5).toFixed(3), pitch: 0 });
         }
       }
       next += f.net; if (next < Date.now() - 200) next = Date.now();
