@@ -2396,7 +2396,7 @@ function step(dt, now) {
   els.scope.classList.toggle('on', scoping && fov < 40);
   els.cross.style.visibility = me.alive ? '' : 'hidden';
   els.shoot.classList.toggle('cool', sniper && !special() && fireCd > 0);
-  if (coolShown || coolLong()) { coolShown = coolLong(); renderAmmo(); }
+  if (coolShown || coolLong()) renderAmmo();
   recoil = Math.max(0, recoil - dt * 7);
 
   camera.position.set(me.x, map.eye + me.viewY + me.fallY - landDip + (moving ? Math.sin(bob) * 0.035 : 0), me.z);
@@ -2595,6 +2595,7 @@ function frame(t) {
   raf = requestAnimationFrame(frame);
   const frameMs = t - lastT;
   const dt = Math.max(0, Math.min(0.1, frameMs / 1000 || 0)); // (게임 화면을 켠 직후 첫 장은 시각이 lastT보다 앞설 수 있음 → 거꾸로 가지 않게)
+  if (sniper && fireCd > 0 && frameMs > 100) fireCd = Math.max(0, fireCd - (frameMs / 1000 - dt)); // 저격총 쿨타임은 진짜 시간으로: 다른 앱에 다녀오거나 화면이 멈춘 동안에도 줄어듦 (서버도 그렇게 셈)
   lastT = t;
   if (!me.spawned) return;
   if (frameMs > 0) tuneQuality(frameMs, t);
@@ -2654,7 +2655,7 @@ function sendPing() {
 
 function renderAmmo() {
   if (!els.ammo) return;
-  const cool = coolLong();
+  const cool = coolShown = coolLong();
   els.ammo.classList.toggle('cool', cool);
   if (brMode) return renderBrAmmo();
   const item = me.rpg > 0, bk = baseKind(), magged = !item && magSize() > 0;
@@ -3090,7 +3091,7 @@ function syncItems(list, rg) {
   const mine = rpgHolder !== null && my && rpgHolder === my.id ? rg[2] : 0;
   // 방금 쏜 직후에는 서버 숫자가 한 박자 늦으므로 잠깐 기다렸다가 맞춤
   if (mine !== me.rpg && performance.now() - lastSpecial > 450) {
-    if (!me.rpg) fireCd = Math.min(fireCd, RPG_CD); // 막 주웠음: 저격총의 긴 쿨타임은 RPG까지 묶지 않음 (서버도 같음)
+    if (!me.rpg && sniper && snipeCd > SNIPE_CD) fireCd = Math.min(fireCd, RPG_CD); // 막 주웠음: 저격총의 긴 쿨타임은 RPG까지 묶지 않음 (서버도 같음)
     me.rpg = mine; renderAmmo();
   }
 }

@@ -785,7 +785,7 @@ function placeAt(p, s) {
   if (nav && navCache.get(MAP) === nav && !nav.multi && !walkableAt(s.x, s.z)) { const c = nearestWalk(...cellOf(s.x, s.z)); if (c) [p.x, p.z] = cellPos(c[0], c[1]); } // 상자 안에 찍힌 시작 자리(배틀로얄 컨테이너)면 바로 옆 빈자리로
   p.yaw = Math.atan2(p.x, p.z); // 맵 가운데를 바라보게
   p.hp = MAX_HP; p.respawnAt = 0; p.regenAt = 0; p.shield = 0; p.invisUntil = 0; refill(p);
-  p.lastShot = 0; p.shotDue = 0; if (p.b) p.b.fireAt = 0; // 부활하면 바로 쏠 수 있음 (폰도 쿨타임을 0으로 되돌림. 저격전 쿨타임이 부활 시간보다 길 수도 있어서)
+  p.snipeAt = 0; p.shotDue = 0; if (p.b) p.b.fireAt = 0; // 부활하면 바로 쏠 수 있음 (폰도 쿨타임을 0으로 되돌림. 저격전 쿨타임이 부활 시간보다 길 수도 있어서)
   if (!isBr()) { p.inv = { invis: 0, band: 0 }; sendInv(p); } // 부활하면 가진 물약은 없어짐 (배틀로얄은 부활 없음)
   p.safeUntil = Date.now() + SPAWN_SAFE_MS;
   p.life = (p.life || 0) + 1; // 몇 번째 목숨인지: 폰은 위치마다 적어 보내고(l), 위치 소식에도 실림(14번째) → 부활 전후의 소식이 뒤바뀌어 와도 섞이지 않음
@@ -1680,7 +1680,7 @@ function botShoot(p, t, L, now, aim) { // aim: 불가능 봇이 미리 정한 { 
   const wall120 = rayWorld(o, d, 120, noTree), firstHit = rayPlayers(p, o, d, wall120);
   if (firstHit.who && !isEnemy(p, firstHit.who) && firstHit.who !== t) return false;
   if (kind === 'snipe') {
-    if (now - p.lastShot < snipeMinMs()) return false;
+    if (now - (p.snipeAt || 0) < snipeMinMs() || now - p.lastShot < Math.min(1000, snipeMinMs())) return false; // (다른 총을 쏜 뒤에는 길어도 1초만)
     const before = p.lastShot;
     const wall = rayWorld(o, d, 150, noTree), hit = rayPlayers(p, o, d, wall);
     const end = hit.who ? hit.t : wall;
@@ -2593,7 +2593,7 @@ function aceMove(p, b, seen, foe, kind, now, way, ready, duck) {
   }
   if ((!seen.length || safe) && !bul.length) { b.dir = null; return b.hold || !way ? [0, 0] : way; }
   const th = seen.slice().sort((a, c) => a.d - c.d).slice(0, 4).map((f) => {
-    const t = f.t, k = botWeapon(t), gap = handMs(k) || 200, next = Math.max((t.lastShot || 0) + gap, t.reloadUntil || 0) - now;
+    const t = f.t, k = botWeapon(t), gap = Math.min(BR_SNIPE_MS, handMs(k)) || 200, next = Math.max((t.lastShot || 0) + gap, k === 'snipe' ? (t.snipeAt || 0) + snipeMs() : 0, t.reloadUntil || 0) - now;
     return { t, d: f.d, k, next, R: k === 'rpg' ? 2.7 : 0.85, dmg: Math.min(1.5, aceDamage(k, true) / Math.max(20, aceHp(p)) * (k === 'mg' ? 2.5 : 1)) };
   });
   const hide = duck || (ready > 0.22 && th.length > 0), F = foe && foe.t;
@@ -3053,7 +3053,7 @@ function itemTick(now) {
     }
     if (rpg && rpg.holder === undefined && Math.hypot(p.x - rpg.x, p.z - rpg.z) < PICKUP_R && sameFloor(p.y, rpg.y)) {
       rpg = { holder: p.id, ammo: rpg.ammo || RPG_SHOTS }; // 떨어진 RPG는 남은 탄 그대로
-      p.shotDue = Math.min(p.shotDue || 0, now + RPG_MIN_MS); if (p.b) p.b.fireAt = Math.min(p.b.fireAt, now + HAND_MS.rpg); // 저격총의 긴 쿨타임은 주운 RPG까지 묶지 않음 (폰도 같음)
+      if (weapon === 'sniper' && settings.snipeMs > BR_SNIPE_MS) { p.shotDue = Math.min(p.shotDue || 0, now + RPG_MIN_MS); if (p.b) p.b.fireAt = Math.min(p.b.fireAt, now + HAND_MS.rpg); } // 저격총의 긴 쿨타임은 주운 RPG까지 묶지 않음 (폰도 같음)
       sendAll({ t: 'item', k: 'rpg', ev: 'take', by: p.id, n: rpg.ammo });
       console.log(`  ${p.name} RPG 획득`);
     }
@@ -3209,7 +3209,7 @@ function onShot(p, m) {
   const now = Date.now();
   if (!shotReady(p, now)) return;
   shotUsed(p, now, snipeMinMs());
-  p.lastShot = now;
+  p.lastShot = p.snipeAt = now;
   if (isBr()) { p.gunAmmo--; if (p.gunAmmo <= 0) setGun(p, 'pistol'); else sendInv(p); }
   const out = { t: 'shot', id: p.id, o: m.o, e: m.e, n: isVec(m.n) ? m.n : null, hit: null, dmg: false, kill: false, sn: true };
   if (!p.ai) botsHear(p, now);
