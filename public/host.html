@@ -281,6 +281,7 @@
       <div class="opt" data-k="site"><div class="tx"><b>거점<em>팀전</em></b><span id="site-desc">가운데 거점을 지키면 점수 · 끄면 거점 없이 킬로만 겨루는 팀 대결</span></div><button class="sw" aria-label="거점 켜기"></button></div>
       <div class="opt goalopt" id="goalopt"><div class="tx"><b>목표 점수<em id="goal-tag">팀전</em></b><span id="goal-desc">먼저 달성한 팀이 승리</span></div><div class="goalstep"><button id="goal-minus" type="button" aria-label="목표 점수 내리기">−</button><b id="goal-v">2000점</b><button id="goal-plus" type="button" aria-label="목표 점수 올리기">+</button></div></div>
       <div class="opt goalopt" id="timeopt"><div class="tx"><b>한 판 시간<em id="time-tag">개인전</em></b><span id="time-desc">시간이 끝나면 점수로 승부</span></div><div class="goalstep"><button id="time-minus" type="button" aria-label="한 판 시간 줄이기">−</button><b id="time-v">3분</b><button id="time-plus" type="button" aria-label="한 판 시간 늘리기">+</button></div></div>
+      <div class="opt goalopt" id="snipeopt"><div class="tx"><b>저격 쿨타임<em>저격전</em></b><span id="snipe-desc">한 발 쏘고 다음 발까지 걸리는 시간</span></div><div class="goalstep"><button id="snipe-minus" type="button" aria-label="저격 쿨타임 줄이기">−</button><b id="snipe-v">1.1초</b><button id="snipe-plus" type="button" aria-label="저격 쿨타임 늘리기">+</button></div></div>
       <div class="opt" data-k="rpg"><div class="tx"><b>RPG<em>팀전</em></b><span id="rpg-desc">어느 팀이든 1000점이면 거점에 1개 등장 (5발, 직격 100 · 폭발 80)</span></div><button class="sw" aria-label="RPG 켜기"></button></div>
       <div class="opt" data-k="ff"><div class="tx"><b>팀킬<em>팀전</em></b><span>같은 팀도 맞힐 수 있어요 (점수는 없음)</span></div><button class="sw" aria-label="팀킬 켜기"></button></div>
       <div class="opt" data-k="shield"><div class="tx"><b>보호막 아이템</b><span>체력보다 먼저 깎이는 보호막 50 · 30초마다 등장</span></div><button class="sw" aria-label="보호막 켜기"></button></div>
@@ -453,7 +454,7 @@
     renderAceName();
     $('bot-note').textContent = snap.mode === 'train' ? '훈련장에서는 봇이 쉬어요' : nBots ? '봇이 있는 판은 랭크가 바뀌지 않아요' : '빈자리를 봇으로 채울 수 있어요';
     var st = snap.settings || {};
-    var WTXT = { normal: '페인트볼 총', sniper: '저격총 한 방 · 누르면 조준경, 떼면 발사', mg: '머신건 50발 · 다 쓰면 2초 장전', rpg: 'RPG 5발 · 다 쓰면 2.5초 장전 · 직격 100, 폭발 80' }[snap.weapon || 'normal'];
+    var WTXT = { normal: '페인트볼 총', sniper: '저격총 한 방 · 누르면 조준경, 떼면 발사 · 쿨타임 ' + numText('snipeMs', st.snipeMs || NUM_DEF.snipeMs), mg: '머신건 50발 · 다 쓰면 2초 장전', rpg: 'RPG 5발 · 다 쓰면 2.5초 장전 · 직격 100, 폭발 80' }[snap.weapon || 'normal'];
     Array.prototype.forEach.call(document.querySelectorAll('#weapons button'), function (b) { b.classList.toggle('on', b.getAttribute('data-w') === (snap.weapon || 'normal')); });
     $('modehint').textContent = (snap.mode === 'br' ? '' : WTXT + ' · ') + (snap.mode === 'train' ? '혼자서도 가능 · 고정·이동 표적, 아이템 연습 · 시간제한 없음' : snap.mode === 'team'
       ? (st.site !== false ? (snap.target || 2000) + '점 먼저 달성하면 승리 · 거점 1인당 초당 25점 · 팀 이름표를 누르면 팀 변경'
@@ -552,19 +553,20 @@
     }
   }
 
-  // 목표 점수 · 한 판 시간: 지금 고른 모드의 값을 −/+로 바꿈. 서버는 server.js NUM_RANGE 안의 어떤 숫자든 받음
+  // 목표 점수 · 한 판 시간 · 저격 쿨타임: −/+로 바꿈 (목표와 시간은 지금 고른 모드의 값). 서버는 server.js NUM_RANGE 안의 어떤 숫자든 받음
   var NUM_STEPS = {
     target: [500, 1000, 1500, 2000, 2500, 3000, 4000, 5000, 7000, 10000], // 거점 켠 팀전 (점수)
     killTarget: [300, 500, 1000, 1500, 2000, 2500, 3000, 4000, 5000],     // 거점 끈 팀전 (킬 1번 100점 → 3킬 ~ 50킬)
     ctfTarget: [1, 2, 3, 4, 5, 7, 10],                                      // 깃발 뺏기 (득점 수)
     ffaSec: [60, 120, 180, 240, 300, 420, 600, 900],                        // 개인전 한 판 (초 → 1분 ~ 15분)
-    ctfSec: [120, 180, 240, 300, 420, 600, 900]                             // 깃발 뺏기 한 판 (초 → 2분 ~ 15분)
+    ctfSec: [120, 180, 240, 300, 420, 600, 900],                            // 깃발 뺏기 한 판 (초 → 2분 ~ 15분)
+    snipeMs: [300, 500, 700, 900, 1000, 1100, 1300, 1500, 2000, 2500, 3000, 4000, 5000, 7000, 10000] // 저격전 쿨타임 (ms → 0.3초 ~ 10초)
   };
-  var NUM_DEF = { target: 2000, killTarget: 1500, ctfTarget: 3, ffaSec: 180, ctfSec: 300 };
+  var NUM_DEF = { target: 2000, killTarget: 1500, ctfTarget: 3, ffaSec: 180, ctfSec: 300, snipeMs: 1100 };
   function goalKey(st) { return snap.mode === 'ctf' ? 'ctfTarget' : st.site !== false ? 'target' : 'killTarget'; }
   function timeKey() { return snap.mode === 'ctf' ? 'ctfSec' : 'ffaSec'; }
   function minText(sec) { var m = Math.floor(sec / 60), r = sec % 60; return (m ? m + '분' : '') + (r ? (m ? ' ' : '') + r + '초' : ''); }
-  function numText(k, v) { return k === 'killTarget' ? Math.round(v / 100) + '킬' : k === 'ffaSec' || k === 'ctfSec' ? minText(v) : v + '점'; }
+  function numText(k, v) { return k === 'killTarget' ? Math.round(v / 100) + '킬' : k === 'ffaSec' || k === 'ctfSec' ? minText(v) : k === 'snipeMs' ? v / 1000 + '초' : v + '점'; }
   function numNext(k, v, dir) { // 단계 목록에서 지금 값보다 한 칸 위·아래 (목록에 없는 값이어도 가까운 칸으로)
     var list = NUM_STEPS[k], i;
     if (dir > 0) { for (i = 0; i < list.length; i++) if (list[i] > v) return list[i]; }
@@ -605,11 +607,17 @@
     $('time-desc').textContent = !tUsable ? '개인전 · 깃발 뺏기에서 써요 (팀전은 시간 없음)'
       : tk === 'ctfSec' ? minText(tv) + ' 뒤엔 점수 → 킬 수 → 연장전' + tbase
       : minText(tv) + ' 동안 점수를 가장 많이 모은 사람이 우승' + tbase;
+    // 저격 쿨타임: 값이 하나라 언제든 바꿀 수 있게 두고, 지금 안 쓰는 판이면 흐리게만
+    var sv = st.snipeMs || NUM_DEF.snipeMs, sUsed = snap.weapon === 'sniper' && snap.mode !== 'br';
+    renderStep('snipe', 'snipeMs', sv, true);
+    $('snipeopt').classList.toggle('na', !sUsed);
+    $('snipe-desc').textContent = (sUsed ? '한 발 쏘고 다음 발까지 ' + numText('snipeMs', sv) : '전투에서 저격전을 고르면 써요 (배틀로얄은 그대로)') + ' (기본 ' + numText('snipeMs', NUM_DEF.snipeMs) + ')';
   }
   function stepNum(kind, dir) {
     if (snap.phase !== 'lobby') return;
     var st = snap.settings || {}, k;
-    if (kind === 'goal') { if (snap.mode !== 'team' && snap.mode !== 'ctf') return; k = goalKey(st); }
+    if (kind === 'snipe') k = 'snipeMs';
+    else if (kind === 'goal') { if (snap.mode !== 'team' && snap.mode !== 'ctf') return; k = goalKey(st); }
     else { if (snap.mode !== 'ffa' && snap.mode !== 'ctf') return; k = timeKey(); }
     var v = numNext(k, st[k] || NUM_DEF[k], dir);
     if (v !== null) send({ t: 'set', k: k, v: v });
@@ -1300,6 +1308,8 @@
   $('goal-plus').onclick = function () { stepNum('goal', 1); };
   $('time-minus').onclick = function () { stepNum('time', -1); };
   $('time-plus').onclick = function () { stepNum('time', 1); };
+  $('snipe-minus').onclick = function () { stepNum('snipe', -1); };
+  $('snipe-plus').onclick = function () { stepNum('snipe', 1); };
   Array.prototype.forEach.call(document.querySelectorAll('.opt[data-k]'), function (el) {
     el.onclick = function () {
       var k = el.getAttribute('data-k');
