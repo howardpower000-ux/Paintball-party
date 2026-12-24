@@ -3495,9 +3495,10 @@ wss.on('connection', (ws, req) => {
   ws.on('message', (raw) => {
     let m;
     try { m = JSON.parse(raw.toString()); } catch { return; }
-    if (Array.isArray(m)) { for (const x of m.slice(0, 40)) onWsMessage(ws, x); return; } // 폰이 쏘기 · 맞힘 몇 개를 한 덩어리로 보냄
-    onWsMessage(ws, m);
+    if (Array.isArray(m)) { for (const x of m.slice(0, 40)) safe(x); return; } // 폰이 쏘기 · 맞힘 몇 개를 한 덩어리로 보냄
+    safe(m);
   });
+  function safe(m) { try { onWsMessage(ws, m); } catch (e) { console.error('메시지 처리 오류:', e && e.message); } } // 메시지 하나가 잘못돼도 서버는 계속
   function onWsMessage(ws, m) {
     if (!m || typeof m.t !== 'string') return;
 
