@@ -547,9 +547,8 @@
     $('so-goal-note').textContent = gk === 'ctfTarget' ? '깃발 ' + gv + '번 먼저' : gk === 'killTarget' ? gv + '점 먼저' : '먼저 내면 승리';
     opts($('so-weapon'), [['normal', '일반'], ['sniper', '저격'], ['mg', '머신건'], ['rpg', 'RPG']], soloCfg.weapon, function (v) { soloCfg.weapon = v; });
     opts($('so-lite'), [[false, '예쁘게'], [true, '가볍게 · 버벅일 때']], soloCfg.lite, function (v) { soloCfg.lite = v; }); // 가벼운 그래픽
-    var lvls = snap.botLevels ? Object.keys(snap.botLevels).map(function (k) { return [k, snap.botLevels[k]]; }) : [['normal', '보통'], ['hard', '어려움'], ['hell', '지옥']]; // 서버가 알려 주는 난이도 목록 (지옥 위: 불지옥 · 심연 · 신 · 초월 · 종말 · 불가능)
-    if (!lvls.some(function (x) { return x[0] === soloCfg.level; })) soloCfg.level = 'normal';
-    opts($('so-level'), lvls, soloCfg.level, function (v) { soloCfg.level = v; });
+    var lvls = snap.botLevels ? Object.keys(snap.botLevels).filter(soloLvOk).map(function (k) { return [k, snap.botLevels[k]]; }) : [['normal', '보통'], ['hard', '어려움'], ['hell', '지옥']]; // 서버가 알려 주는 난이도 목록 (지옥 위: 불지옥 · 심연 · 신 · 초월 · 종말 · 불가능)
+    opts($('so-level'), lvls, soloLv(), function (v) { soloCfg.level = v; });
     $('so-n').textContent = soloCfg.n;
     $('so-weapon').parentNode.style.display = soloCfg.mode === 'br' ? 'none' : '';
     var train = soloCfg.mode === 'train'; // 훈련장: 봇 없이 표적만 (끝은 '나가기')
@@ -559,6 +558,9 @@
     $('so-teams').textContent = mine;
     premap();
   }
+  // AI 봇은 저격전에서만 고름. 다른 전투로 바꾸면 비슷한 봇이 대신하고, 저격전으로 돌아오면 고른 것이 그대로 있음
+  function soloLvOk(k) { return !!snap.botLevels[k] && ((soloCfg.weapon === 'sniper' && soloCfg.mode !== 'br') || (snap.snipeLevels || []).indexOf(k) < 0); }
+  function soloLv() { var k = soloCfg.level; return !snap.botLevels || soloLvOk(k) ? k : { ai2: 'hard', ai3: 'hell' }[k] || 'normal'; }
   $('solo-open').addEventListener('click', function () { soloOpen = !soloOpen; renderSolo(); });
   $('so-minus').addEventListener('click', function () { soloCfg.n = Math.max(1, soloCfg.n - 1); soloSave(); renderSolo(); });
   $('so-plus').addEventListener('click', function () { soloCfg.n = Math.min(soloCfg.mode === 'br' ? 9 : 5, soloCfg.n + 1); soloSave(); renderSolo(); });
@@ -568,7 +570,7 @@
   $('so-tplus').addEventListener('click', function () { soloStep(soloTimeKey(), 1); });
   $('solo-go').addEventListener('click', function () {
     if (window.SFX) SFX.unlock();
-    send({ t: 'solo', mode: soloCfg.mode, map: soloCfg.map, weapon: soloCfg.weapon, level: soloCfg.level, n: soloCfg.n, site: soloCfg.site, lite: soloCfg.lite, goal: soloCfg.mode === 'team' || soloCfg.mode === 'ctf' ? soloNum(soloGoalKey()) : undefined, sec: soloCfg.mode === 'ffa' || soloCfg.mode === 'ctf' ? soloNum(soloTimeKey()) : undefined });
+    send({ t: 'solo', mode: soloCfg.mode, map: soloCfg.map, weapon: soloCfg.weapon, level: soloLv(), n: soloCfg.n, site: soloCfg.site, lite: soloCfg.lite, goal: soloCfg.mode === 'team' || soloCfg.mode === 'ctf' ? soloNum(soloGoalKey()) : undefined, sec: soloCfg.mode === 'ffa' || soloCfg.mode === 'ctf' ? soloNum(soloTimeKey()) : undefined });
   });
 
   $('special').addEventListener('submit', function (e) {

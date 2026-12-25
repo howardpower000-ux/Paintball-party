@@ -11,6 +11,8 @@ const { performance } = require('perf_hooks');
 const { WebSocketServer } = require('ws');
 const qrcode = require('qrcode-generator');
 const MAPS = require('./public/maps.json'); // 개인전(ffa) 경기장과 팀전(team) 경기장
+const SnipeBrain = (() => { try { return require('./public/snipebrain.js'); } catch { return undefined; } })(); // 저격전 AI 봇의 눈 · 손 · 머리 (웹 혼자 연습에서 못 받았으면 AI 봇만 빠짐)
+const SNIPE_NET = (() => { try { return SnipeBrain.loadNet(require('./public/snipenet.js')); } catch { return null; } })(); // 배운 신경망
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MAX_PLAYERS = 6;
@@ -407,7 +409,7 @@ function snapshot() {
     max: capacity(),
     teamScore, target: teamTarget(), rpgAt: teamRpgAt(), roundSec: settings.ffaSec, winner, mvp, settings,
     ctf: ctf ? { score: ctf.score, kills: ctf.kills, target: settings.ctfTarget, sec: settings.ctfSec, bases: { blue: [ctf.flags.blue.bx, ctf.flags.blue.bz, ctf.flags.blue.by], red: [ctf.flags.red.bx, ctf.flags.red.bz, ctf.flags.red.by] }, sudden: ctf.sudden } : { target: settings.ctfTarget, sec: settings.ctfSec },
-    solo, botLevel, botLevels: Object.fromEntries(Object.keys(BOT_LEVELS).map((k) => [k, levelName(k)])),
+    solo, botLevel, botLevels: Object.fromEntries(Object.keys(BOT_LEVELS).filter((k) => !BOT_LEVELS[k].nn || SNIPE_NET).map((k) => [k, levelName(k)])), snipeLevels: Object.keys(BOT_LEVELS).filter((k) => BOT_LEVELS[k].nn), // snipeLevels: 저격전에서만 고르는 AI 봇
     net: netMs(), // 폰이 내 위치를 보내는 간격(ms)
     players: [...players.values()].filter((p) => !(p.benched && phase !== 'lobby')).map((p) => ({
       id: p.id, name: p.name, color: p.color, team: p.team, connected: p.connected, bot: !!p.bot, ai: p.ai ? 1 : 0,
@@ -883,6 +885,11 @@ const BOT_LEVELS = {
   doom: { label: '종말', react: 65, sigma: 0.0025, distK: 0.00008, lead: 1.0, head: 1, strafe: 1.0, fov: 200, hear: 60, retreat: 50, turn: 24, scope: 270, keep: 9, wise: 1, bush: 0.48, aim: 2, juke: 1, focus: 1, hold: 0.5, mem: 12000, cover: 1, heal: 1, flank: 0.6, call: 1, step: 20, read: 1, gang: 1, steady: 0.1, see: 33, rate: 1, duel: 1.5, weave: 0.8, dance: 250, habit: 1, fly: 1, weak: 1, ready: 1, loot: 30, peek: 500, margin: 1, brave: 1, track: 0.15, range: 60, sight: 75 },
   // 맨 위: 정말 아무도 못 이기게. 생각하는 방법이 따로 있음 (ace → aceThink). 아래 숫자는 다른 봇과 같이 쓰는 목표 고르기(botGoal)에만 쓰임
   impossible: { label: '불가능', ace: 1, react: 0, sigma: 0, distK: 0, lead: 1, head: 1, strafe: 1, fov: 360, hear: 0, retreat: 0, turn: 45, scope: 0, keep: 0, wise: 1, bush: 0, aim: 2, mem: 5000, rate: 1, fly: 1, loot: 26, sight: 130 },
+  // AI 봇 (저격전): 더 센 봇이 아니라 사람 같은 봇. 사람처럼 보고 겨누는 법은 public/snipebrain.js, 싸우는 법은 기존 봇들 · 자기 자신과 싸우며 스스로 배움 (tools/ai)
+  //   nn 신경망 봇 · sk 솜씨 범위 (0 처음 해 보는 사람 ~ 1 아주 잘하는 사람. 봇마다 이 안에서 아무 값) · as 저격전이 아닌 판에서 대신 움직일 봇
+  ai1: { label: 'AI 초보', nn: 1, sk: [0, 0.25], as: 'normal' },
+  ai2: { label: 'AI 보통', nn: 1, sk: [0.4, 0.65], as: 'hard' },
+  ai3: { label: 'AI 고수', nn: 1, sk: [0.85, 1], as: 'hell' },
 };
 const BOT_NAMES = ['번개', '도토리', '망고', '콩떡', '호떡', '감자', '치즈', '모찌', '쿠키', '두부', '라떼', '젤리', '만두', '누룽지'];
 const BOT_SPEED = 7.0;        // 사람과 같은 이동 속도 (m/s)
@@ -1042,6 +1049,16 @@ function canSee(ax, az, bx, bz, by, ay = 0) {
     }
   });
   return !hidden;
+}
+// 눈(o)과 그 자리(x, y, z) 사이에 덤불이 있어서 가리는지. 그 사람이 들어가 있는 덤불은 빼고 봄 (inBushS가 따로 따짐)
+function bushBetween(o, x, y, z) {
+  if (!MAP.bushes || !MAP.bushes.length) return false;
+  const dx = x - o[0], dy = y - o[1], dz = z - o[2], len = Math.hypot(dx, dy, dz) || 1, d = [dx / len, dy / len, dz / len], stamp = ++wstamp;
+  let hidden = false;
+  eachCell(o[0], o[2], x, z, (c) => {
+    if (!hidden) for (const bu of wgrid.bcells[c]) { if (bu._s === stamp) continue; bu._s = stamp; if (segCircle(o, d, len, bu.x, bu.z, bu.r * 0.85, 2.0) < len - 0.3 && Math.hypot(x - bu.x, z - bu.z) > bu.r * 0.85) { hidden = true; return; } }
+  });
+  return hidden;
 }
 function inBushS(x, z, y) { return !(y > 1.5) && (MAP.bushes || []).some((bu) => Math.hypot(x - bu.x, z - bu.z) < bu.r * 0.85); }
 
@@ -1515,7 +1532,8 @@ function botSees(p, t, L, now) {
 function botsHear(shooter, now) {
   for (const p of players.values()) {
     if (!p.ai || !p.b || p.hp <= 0 || !isEnemy(p, shooter)) continue;
-    const L = BOT_LEVELS[p.lvl || botLevel];
+    const L0 = BOT_LEVELS[p.lvl || botLevel], L = L0.as ? BOT_LEVELS[L0.as] : L0;
+    if (L0.nn && aiSnipe(p)) { snipe.hear(p, shooter, now); continue; }
     if (dist3(shooter.x - p.x, shooter.z - p.z, flY(shooter) - flY(p)) <= L.hear) p.b.heard = { x: shooter.x, z: shooter.z, y: flY(shooter), t: now };
   }
 }
@@ -2106,7 +2124,7 @@ function footsteps(p, L, now) {
   if (best) p.b.heard = { x: best.x, z: best.z, y: flY(best), t: now };
 }
 function botThink(p, now, dt) {
-  const L = BOT_LEVELS[p.lvl || botLevel];
+  const L0 = BOT_LEVELS[p.lvl || botLevel], L = L0.as ? BOT_LEVELS[L0.as] : L0;
   if (!p.b) p.b = newBrain(p, now);
   const b = p.b;
   if (p.hp <= 0 || p.out) { b.path = null; b.goal = null; b.target = null; b.foeId = null; b.cover = null; b.lost = null; b.duck = null; b.flank = null; b.mem = null; b.heard = null; b.post = null; b.route = null; b.amb = null; b.perch = null; b.hold = false; b.patrol = null; return; }
@@ -2630,6 +2648,24 @@ function aceMove(p, b, seen, foe, kind, now, way, ready, duck) {
   return best;
 }
 
+// ======================= AI 봇 (저격전) =======================
+// 사람처럼 보고 겨누는 봇. 눈 · 손 · 머리는 public/snipebrain.js, 배운 신경망은 public/snipenet.js, 배우는 곳은 tools/ai. 저격전이 아닌 판에서는 as에 적힌 봇처럼 움직임
+const aiSnipe = (p) => weapon === 'sniper' && !isBr() && !!(SNIPE_NET || aiExt) && !(rpg && rpg.holder === p.id); // 지금 AI 봇답게 움직이는지 (RPG를 들면 as에 적힌 봇처럼)
+let aiExt = false; // 학습장에서만 켬: 신경망 대신 밖에서 결정을 넣어 줌
+const AI_GOAL = { wise: 1, bush: 0.2, loot: 16 }, AI_TEAM = [0, 0, 0, 0, 0];
+const snipe = SnipeBrain && SnipeBrain.create({
+  players, isEnemy, carrying, inBushS, bushBetween, onGround, rayBlocked, castWorld, settle, useItem, findPath, routeSpots, newBrain, snipeMs,
+  get MAP() { return MAP; }, get nav() { return nav; }, get rayHit() { return rayHit; }, get bridgeOpen() { return bridgeOpen; }, get bridgeLeftMs() { return bridgeLeftMs; },
+  grid: () => (pgridOf === MAP ? pgrid : physGrid()),
+  wet: () => !!(MAP.holes || MAP.pools || MAP.river || MAP.canyon),
+  busy: () => pathsThisTick >= PATHS_PER_TICK && !aiExt,
+  // 어디로 갈지: 가까운 아이템 → 거점 · 깃발(다른 봇과 같은 목표) → 돌아다니기
+  goal: (p, now, foe) => (ctf ? ctfGoal(p, AI_GOAL, now, foe) : siteOn() && MAP.site ? (!foe && nearItem(p, now, 9)) || siteGoal(p, AI_GOAL, now, foe) : (!foe && nearItem(p, now, 16)) || patrolGoal(p, now)),
+  team: (p) => { AI_TEAM[0] = teamish() ? 1 : 0; AI_TEAM[1] = siteOn() && MAP.site ? 1 : 0; AI_TEAM[2] = ctf ? 1 : 0; AI_TEAM[3] = carrying(p) ? 1 : 0; AI_TEAM[4] = AI_TEAM[1] && inSite(p) ? 1 : 0; return AI_TEAM; },
+  stand: (p, x, z) => (nav.multi ? !bodyHit(x, z, p.y || 0, 0.41) : walkableAt(x, z, p.x, p.z)),
+  shoot: (p, now, aim) => botShoot(p, null, BOT_LEVELS.normal, now, aim),
+});
+
 let botTurn = 0;
 function botsTick(now, dt) {
   // 모든 사람의 속도 (미리 보고 쏘기용)
@@ -2653,7 +2689,8 @@ function botsTick(now, dt) {
   }
   for (let k = 0; k < list.length; k++) {
     const p = list[(k + botTurn) % list.length], L = BOT_LEVELS[p.lvl || botLevel];
-    if (L.ace) { if (!p.b) p.b = newBrain(p, now); if (!p.b.aceW) p.b.aceW = new Map(); aceThink(p, now, dt, L); } else botThink(p, now, dt);
+    if (L.ace) { if (!p.b) p.b = newBrain(p, now); if (!p.b.aceW) p.b.aceW = new Map(); aceThink(p, now, dt, L); } else if (L.nn && aiSnipe(p)) snipe.think(p, now, dt, aiExt ? null : SNIPE_NET);
+    else botThink(p, now, dt);
   }
 }
 
@@ -2726,6 +2763,7 @@ function startGame() {
     if (p.ai) { // AI 봇: 훈련장에서는 쉬고, 깃발 뺏기에서는 공격·수비를 번갈아 맡음
       p.benched = mode === 'train';
       p.b = newBrain(p, Date.now());
+      const nn = BOT_LEVELS[p.lvl || botLevel]; p.sk = nn.nn && SnipeBrain ? SnipeBrain.persona(nn.sk[0] + Math.random() * (nn.sk[1] - nn.sk[0]), Math.random()) : null; // AI 봇: 판마다 솜씨와 성격이 조금씩 다름
       p.b.role = roleN[p.team]++ % 2 === 1 ? 'def' : 'att'; p.b.roleSet = true;
       if (p.benched) { p.hp = 0; continue; }
     }
