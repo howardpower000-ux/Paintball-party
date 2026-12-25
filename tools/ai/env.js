@@ -77,7 +77,7 @@ class World {
     Object.assign(this, { L, S, o, W: Object.assign({}, W0, o.W), ev: boot(), a: [], left: 0 });
     this.set = this.ev('((md, map, ms) => { mode = md === "dm" ? "team" : md; weapon = "sniper"; mapSel[mode] = map; settings.site = md !== "dm"; settings.target = settings.killTarget = 20000; settings.ctfTarget = 20; settings.ctfSec = 1800; settings.rpg = false; settings.snipeMs = ms; settings.ffaSec = 1800; botLevel = "normal"; aiExt = true; for (const k of [...players.keys()]) players.delete(k); })');
     for (const f of ['startGame', 'addAiBot', 'tick', 'players', 'snipe', 'supports']) this[f] = this.ev(f);
-    this.find = this.ev('findPlayer'); this.shoot = this.ev('botShoot'); this.nlv = this.ev('BOT_LEVELS').normal;
+    this.find = this.ev('findPlayer'); this.canSee = this.ev('canSee'); this.inBush = this.ev('inBushS'); this.foe = this.ev('isEnemy'); this.shoot = this.ev('botShoot'); this.nlv = this.ev('BOT_LEVELS').normal;
   }
   reset(first) {
     const o = this.o, pick = (l) => l[Math.floor(Math.random() * l.length)], all = this.L + this.S >= 4;
@@ -99,15 +99,26 @@ class World {
   }
 }
 const MODES = ['ffa', 'team', 'dm', 'ctf'], STAT = ['steps', 'alive', 'kills', 'deaths', 'shots', 'hits', 'calm', 'flip', 'spin', 'stuck', 'idle', 'speed', 'scope', 'blind', 'early', 'halt', 'probe', 'probeHit', 'hide'];
+const FOES = 4, NPRIV = FOES * 14 + 2; // 채점하는 신경망만 보는 것 (상대의 진짜 자리 · 나를 봤는지). 판단하는 신경망은 못 봄 → 봇이 반칙을 배우지 않으면서 상과 벌이 덜 흔들려 빨리 배움
 class Fleet {
   constructor(layout, seed, o = {}) {
     let sd = (Number(seed) || 1) >>> 0; Math.random = () => { sd = (sd + 0x6D2B79F5) | 0; let t = Math.imul(sd ^ (sd >>> 15), 1 | sd); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; // 같은 씨앗이면 같은 판
-    this.o = o; this.w = layout.map(([l, s]) => new World(l, s, o)); this.N = layout.reduce((s, q) => s + q[0], 0); this.clear();
+    this.o = o; this.X = NOBS + (o.priv ? NPRIV : 0); this.w = layout.map(([l, s]) => new World(l, s, o)); this.N = layout.reduce((s, q) => s + q[0], 0); this.clear();
     for (const w of this.w) w.reset(true);
   }
   clear() { this.stat = {}; for (const k of STAT) this.stat[k] = 0; this.vs = {}; }
-  observe(obs) { let i = 0; for (const w of this.w) for (const q of w.a) { this.see(q, w, obs, i * NOBS); i++; } }
-  see(q, w, obs, at) { if (q.p.hp > 0 && q.p.b.sn && q.p.b.sn.life === q.p.life) w.snipe.observe(q.p, clock.now, obs, at); else obs.fill(0, at, at + NOBS); }
+  observe(obs) { let i = 0; for (const w of this.w) for (const q of w.a) { this.see(q, w, obs, i * this.X); i++; } }
+  see(q, w, obs, at) { if (q.p.hp > 0 && q.p.b.sn && q.p.b.sn.life === q.p.life) { w.snipe.observe(q.p, clock.now, obs, at); if (this.o.priv) this.priv(q.p, w, obs, at + NOBS); } else obs.fill(0, at, at + this.X); }
+  priv(p, w, o, i) {
+    const now = clock.now, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw), L = [], end = i + NPRIV; let n = 0;
+    for (const t of w.players.values()) if (t !== p && t.hp > 0 && w.foe(p, t)) { n++; L.push([Math.hypot(t.x - p.x, t.z - p.z), t]); } L.sort((a, b) => a[0] - b[0]);
+    for (let k = 0; k < FOES && k < L.length; k++) {
+      const [d0, t] = L[k], d = d0 || 1, dx = t.x - p.x, dz = t.z - p.z, me = t.b && t.b.sn && t.b.sn.en.get(p.id), fx = -Math.sin(t.yaw), fz = -Math.cos(t.yaw), vx = t.vx || 0, vz = t.vz || 0;
+      o[i++] = 1; o[i++] = (cy * dx - sy * dz) / d; o[i++] = (-sy * dx - cy * dz) / d; o[i++] = d / 30; o[i++] = Math.exp(-d / 7); o[i++] = (cy * vx - sy * vz) / 7; o[i++] = (-sy * vx - cy * vz) / 7;
+      o[i++] = w.canSee(p.x, p.z, t.x, t.z, 1.2 + (t.y || 0), p.y || 0) ? 1 : 0; o[i++] = -(fx * dx + fz * dz) / d; o[i++] = Math.max(0, Math.min(3, ((t.snipeAt || 0) + w.ms - now) / 1000)); o[i++] = (t.hp + (t.shield || 0)) / 100; o[i++] = w.inBush(t.x, t.z, t.y) ? 1 : 0; o[i++] = me ? (me.on ? 1 : 0) : t.b && t.b.foe === p ? 1 : 0; o[i++] = Math.max(-1.5, Math.min(1.5, ((t.y || 0) - (p.y || 0)) / 3));
+    }
+    while (i < end - 2) o[i++] = 0; o[i++] = n / 8; o[i++] = w.inBush(p.x, p.z, p.y) ? 1 : 0;
+  }
   // 가끔 시켜 보기 (옵션 force = 0.1초마다의 확률): 한가할 때 안 살펴본 덤불을 겨눠 한 발. 저절로는 안 해 보는 일이라, 따라 해 보게 함(train.py가 이 걸음은 흉내 내기로 배움). 그다음 좋은지 나쁜지는 스스로 해 본 것으로 배움
   force(q, act, at) {
     const p = q.p, s = p.b.sn, now = clock.now, e = s.slots[0], u = s.bs[0];
@@ -181,7 +192,7 @@ class Fleet {
     return r;
   }
 }
-module.exports = { Fleet, World, boot, clock, Brain, MAPS, NOBS, HEADS };
+module.exports = { NPRIV, Fleet, World, boot, clock, Brain, MAPS, NOBS, HEADS };
 if (require.main === module) { // 빠르기 재기: node tools/ai/env.js
   const F = new Fleet(JSON.parse(process.argv[2] || '[[1,3],[2,3],[3,2],[5,0],[4,1],[2,2]]'), 1, {}), n = F.N, obs = new Float32Array(n * NOBS), rew = new Float32Array(n), flag = new Uint8Array(n), act = new Uint8Array(n * 3); F.observe(obs);
   const t = process.hrtime.bigint(); let bad = 0, T = Number(process.argv[3] || 1500);

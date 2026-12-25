@@ -3,8 +3,8 @@
 'use strict';
 const fs = require('fs');
 const [, , dir, id, seed, layout, opt] = process.argv;
-const { Fleet, NOBS, HEADS } = require('./env.js'), F = new Fleet(JSON.parse(layout), Number(seed), JSON.parse(opt || '{}')), N = F.N, H = HEADS.length;
-const obs = new Float32Array(N * NOBS), rew = new Float32Array(N), flag = new Uint8Array(N), act = new Uint8Array(N * H), raw = (a) => Buffer.from(a.buffer), bo = raw(obs), br = raw(rew), bf = raw(flag), ba = raw(act);
+const { Fleet, HEADS } = require('./env.js'), F = new Fleet(JSON.parse(layout), Number(seed), { ...JSON.parse(opt || '{}'), priv: 1 }), N = F.N, H = HEADS.length;
+const obs = new Float32Array(N * F.X), rew = new Float32Array(N), flag = new Uint8Array(N), act = new Uint8Array(N * H), raw = (a) => Buffer.from(a.buffer), bo = raw(obs), br = raw(rew), bf = raw(flag), ba = raw(act);
 const open = (n) => fs.openSync(`${dir}/${n}${id}`, 'r+'), fo = open('obs'), fr = open('rew'), fa = open('act'), cmd = Buffer.alloc(1), ok = Buffer.from('k');
 F.observe(obs); fs.writeSync(fo, bo, 0, bo.length, 0); fs.writeSync(1, ok);
 for (;;) {
