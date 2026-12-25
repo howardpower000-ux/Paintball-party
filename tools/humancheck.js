@@ -40,7 +40,7 @@ class Human {
     this.magSize = { mg: 50, rpg: 5 }[this.weapon] || 0; this.reloadSec = { mg: 2, rpg: 2.5 }[this.weapon] || 0;
     const inbox = this.inbox = [];
     ws.send = (d) => { if (!/"t":"(spawn|fire|shot)"/.test(d)) return; const a = JSON.parse(d); for (const m of Array.isArray(a) ? a : [a]) if (m.t === 'spawn' || m.t === 'fire' || m.t === 'shot') inbox.push([S.now() + this.down, m]); }; // (서버가 여러 소식을 [..]로 묶어 보내기도 함)
-    this.fn = {}; for (const f of ['rayWorld', 'walkableAt', 'findPath', 'findCover', 'randomWalkPoint', 'onGround', 'floorY', 'bodyHit', 'inBushS', 'canSee', 'canReach']) this.fn[f] = S.ev(f);
+    this.fn = {}; for (const f of ['rayWorld', 'walkableAt', 'findPath', 'findCover', 'randomWalkPoint', 'onGround', 'floorY', 'bodyHit', 'inBushS', 'bushBetween', 'canSee', 'canReach']) this.fn[f] = S.ev(f);
     this.players = S.ev('players');
   }
   get now() { return this.S.now(); }
@@ -91,7 +91,7 @@ class Human {
     const px = -dz / d * 0.42, pz = dx / d * 0.42;
     for (const [ox, oz, h] of [[0, 0, 1.45], [0, 0, 0.95], [px, pz, 1.4], [-px, -pz, 1.4]]) {
       const e = [this.x, EYE + this.y, this.z], v = [o.x + ox - e[0], o.y + h - e[1], o.z + oz - e[2]], l = Math.hypot(...v);
-      if (this.fn.rayWorld(e, v.map((k) => k / l), l, !this.MAP.br) >= l - 0.05) return [o.x + ox, o.y + h, o.z + oz];
+      if (this.fn.rayWorld(e, v.map((k) => k / l), l, !this.MAP.br) >= l - 0.05 && !this.fn.bushBetween(e, o.x + ox, o.y + h, o.z + oz)) return [o.x + ox, o.y + h, o.z + oz];
     }
     return null;
   }

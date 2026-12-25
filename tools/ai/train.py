@@ -9,6 +9,7 @@ ap.add_argument('--workers', type=int, default=4); ap.add_argument('--layout', d
 ap.add_argument('--lr', type=float, default=4e-4); ap.add_argument('--lr1', type=float, default=5e-5); ap.add_argument('--ent', type=float, default=0.006); ap.add_argument('--ent1', type=float, default=0.002)
 ap.add_argument('--gamma', type=float, default=0.99); ap.add_argument('--lam', type=float, default=0.95); ap.add_argument('--epochs', type=int, default=3); ap.add_argument('--mb', type=int, default=8192); ap.add_argument('--clip', type=float, default=0.2)
 ap.add_argument('--hidden', default='192,128'); ap.add_argument('--vhidden', default='256,192'); ap.add_argument('--opt', default='{}'); ap.add_argument('--seed', type=int, default=1); ap.add_argument('--early', type=int, default=0); ap.add_argument('--freeze-norm', type=float, default=30e6)
+ap.add_argument('--since', type=float, default=0); ap.add_argument('--until', type=float, default=0) # 시계로 정한 시작 · 끝 (초). 중간에 멈췄다 다시 켜도 줄어드는 속도가 이어짐
 a = ap.parse_args()
 import jax, jax.numpy as jnp, optax
 here = os.path.dirname(os.path.abspath(__file__)); os.makedirs(a.out, exist_ok=True)
@@ -43,6 +44,13 @@ if a.init:
     z = np.load(a.init); base = int(z['steps'])
     for k in ('pi', 'v'): params[k] = [{'w': jnp.asarray(z[f'{k}{i}w']), 'b': jnp.asarray(z[f'{k}{i}b'])} for i in range(len(params[k]))]
     norm = {k: (z['n_' + k] if k in ('mean', 'var') else float(z['n_' + k])) for k in norm}
+def widen(L, sizes, key): # 이어서 배우며 신경망을 키움: 새 칸은 아무렇게나 보기 시작하지만, 나가는 쪽을 0으로 두어서 지금 실력은 그대로
+    out = []; big = mlp_init(key, sizes, 1.0)
+    for i, l in enumerate(L):
+        x, y = l['w'].shape; w = np.array(big[i]['w']); w[:, :y] = 0; w[:x, :y] = np.asarray(l['w']); b = np.zeros(w.shape[1], np.float32); b[:y] = np.asarray(l['b']); out.append({'w': jnp.asarray(w), 'b': jnp.asarray(b)})
+    return out
+for k, sz in (('pi', [NOBS, *hid, NOUT]), ('v', [NOBS, *vh, 1])):
+    if [l['w'].shape[1] for l in params[k]] != sz[1:]: params[k] = widen(params[k], sz, jax.random.PRNGKey(a.seed + 99)); print('키움', k, sz, flush=True)
 def nz(x, m, s): return jnp.clip((x - m) * s, -6, 6)
 def stats(): return jnp.asarray(norm['mean'], jnp.float32), jnp.asarray(1 / np.sqrt(np.maximum(norm['var'], 0.01)), jnp.float32)
 def split(y): return [jax.nn.log_softmax(y[:, cuts[h]:cuts[h + 1]]) for h in range(H)]
@@ -70,8 +78,8 @@ O = np.zeros((T, N, NOBS), np.float32); A = np.zeros((T, N, H), np.uint8); LP = 
 rs = np.random.default_rng(a.seed); key = jax.random.PRNGKey(a.seed + 7); sync(); steps = 0; it = 0; t0 = time.time(); total = int(a.steps); log = open(a.out + '/log.jsonl', 'a'); print(f'배우는 봇 {N}, 한 번에 {N * T}걸음, 입력 {NOBS}', flush=True)
 cur = np.zeros((N, NOBS), np.float32); tr = tl = 0.0; klv = 0.0
 try:
-    while steps < total and time.time() - t0 < a.minutes * 60:
-        f = max(steps / total, (time.time() - t0) / (a.minutes * 60)); lr = a.lr * (a.lr1 / a.lr) ** f; ent = a.ent * (a.ent1 / a.ent) ** f; t1 = time.time(); m, s = stats(); rm, rsd = norm['rm'], norm['rs']
+    while steps < total and time.time() - t0 < a.minutes * 60 and not (a.until and time.time() > a.until):
+        f = min(1, max(0, (time.time() - a.since) / (a.until - a.since))) if a.until else max(steps / total, (time.time() - t0) / (a.minutes * 60)); lr = a.lr * (a.lr1 / a.lr) ** f; ent = a.ent * (a.ent1 / a.ent) ** f; t1 = time.time(); m, s = stats(); rm, rsd = norm['rm'], norm['rs']
         for t in range(T):
             for i in range(W): O[t, i * n:(i + 1) * n] = mo[i]
             key, k = jax.random.split(key); x, lp, v = policy(params, m, s, O[t], k); x = np.asarray(x); A[t] = x; LP[t] = lp; V[t] = v
@@ -101,7 +109,7 @@ try:
                 for k, v in j.pop('vs').items(): q = vs.setdefault(k, [0, 0]); q[0] += v[0]; q[1] += v[1]
                 for k, v in j.items(): S[k] = S.get(k, 0) + v
             g = max(1, S['alive']); mn = g / 600
-            rec = dict(M=round((steps + base) / 1e6, 2), min=round((time.time() - t0) / 60, 1), kpm=round(S['kills'] / mn, 2), dpm=round(S['deaths'] / mn, 2), acc=round(S['hits'] / max(1, S['shots']), 3), spm=round(S['shots'] / mn, 1), calm=round(S['calm'] / g, 2), flip=round(S['flip'] / g * 10, 2), spin=round(S['spin'] / g * 10, 2), stuck=round(S['stuck'] / g, 3), idle=round(S['idle'] / g, 3), spd=round(S['speed'] / g, 2), blind=round(S['blind'] / max(1, S['shots']), 2), early=round(S['early'] / mn, 1), halt=round(S['halt'] / mn, 1),
+            rec = dict(M=round((steps + base) / 1e6, 2), min=round((time.time() - t0) / 60, 1), kpm=round(S['kills'] / mn, 2), dpm=round(S['deaths'] / mn, 2), acc=round(S['hits'] / max(1, S['shots']), 3), spm=round(S['shots'] / mn, 1), calm=round(S['calm'] / g, 2), flip=round(S['flip'] / g * 10, 2), spin=round(S['spin'] / g * 10, 2), stuck=round(S['stuck'] / g, 3), idle=round(S['idle'] / g, 3), spd=round(S['speed'] / g, 2), blind=round(S['blind'] / max(1, S['shots']), 2), early=round(S['early'] / mn, 1), halt=round(S['halt'] / mn, 1), probe=round(S['probe'] / mn, 2), phit=round(S['probeHit'] / mn, 3), hide=round(S['hide'] / g, 3),
                 vs={k: round(v[0] / max(1, v[1]), 2) for k, v in sorted(vs.items())}, r=round(float(R.mean()), 4), vl=round(float(aux[0]), 3), H=round(float(aux[1]), 2), kl=round(float(aux[2]), 4), live=round(live, 2), sps=int(steps / (time.time() - t0)), roll=round(tr / 20, 2), learn=round(tl / 20, 2)); tr = tl = 0.0
             log.write(json.dumps(rec) + '\n'); log.flush(); print(json.dumps(rec), flush=True)
         if a.early and it <= a.early: save(f'{a.out}/e{steps + base}.npz', steps)

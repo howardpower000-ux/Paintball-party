@@ -2653,6 +2653,10 @@ function aceMove(p, b, seen, foe, kind, now, way, ready, duck) {
 const aiSnipe = (p) => weapon === 'sniper' && !isBr() && !!(SNIPE_NET || aiExt) && !(rpg && rpg.holder === p.id); // 지금 AI 봇답게 움직이는지 (RPG를 들면 as에 적힌 봇처럼)
 let aiExt = false; // 학습장에서만 켬: 신경망 대신 밖에서 결정을 넣어 줌
 const AI_GOAL = { wise: 1, bush: 0.2, loot: 16 }, AI_TEAM = [0, 0, 0, 0, 0];
+function aiBush(p, now, foe) { // 개인전: 가끔 덤불에 숨어 기다림 (숨는 성격일수록 자주). 쏘고 나면 자리를 옮김
+  const b = p.b, a = b.amb, K = p.sk || {}; if (a && (p.lastShot || 0) > a.from) a.shot = true; if (foe && !a) return null;
+  AI_GOAL.bush = K.hide !== undefined ? K.hide : 0.06 + 0.26 * (1 - (K.aggr === undefined ? 0.5 : K.aggr)); const g = bushGoal(p, AI_GOAL, now); AI_GOAL.bush = 0.2; return g;
+}
 const snipe = SnipeBrain && SnipeBrain.create({
   players, isEnemy, carrying, inBushS, bushBetween, onGround, rayBlocked, castWorld, settle, useItem, findPath, routeSpots, newBrain, snipeMs,
   get MAP() { return MAP; }, get nav() { return nav; }, get rayHit() { return rayHit; }, get bridgeOpen() { return bridgeOpen; }, get bridgeLeftMs() { return bridgeLeftMs; },
@@ -2660,7 +2664,7 @@ const snipe = SnipeBrain && SnipeBrain.create({
   wet: () => !!(MAP.holes || MAP.pools || MAP.river || MAP.canyon),
   busy: () => pathsThisTick >= PATHS_PER_TICK && !aiExt,
   // 어디로 갈지: 가까운 아이템 → 거점 · 깃발(다른 봇과 같은 목표) → 돌아다니기
-  goal: (p, now, foe) => (ctf ? ctfGoal(p, AI_GOAL, now, foe) : siteOn() && MAP.site ? (!foe && nearItem(p, now, 9)) || siteGoal(p, AI_GOAL, now, foe) : (!foe && nearItem(p, now, 16)) || patrolGoal(p, now)),
+  goal: (p, now, foe) => (ctf ? ctfGoal(p, AI_GOAL, now, foe) : siteOn() && MAP.site ? (!foe && nearItem(p, now, 9)) || siteGoal(p, AI_GOAL, now, foe) : (!foe && nearItem(p, now, 16)) || aiBush(p, now, foe) || patrolGoal(p, now)),
   team: (p) => { AI_TEAM[0] = teamish() ? 1 : 0; AI_TEAM[1] = siteOn() && MAP.site ? 1 : 0; AI_TEAM[2] = ctf ? 1 : 0; AI_TEAM[3] = carrying(p) ? 1 : 0; AI_TEAM[4] = AI_TEAM[1] && inSite(p) ? 1 : 0; return AI_TEAM; },
   stand: (p, x, z) => (nav.multi ? !bodyHit(x, z, p.y || 0, 0.41) : walkableAt(x, z, p.x, p.z)),
   shoot: (p, now, aim) => botShoot(p, null, BOT_LEVELS.normal, now, aim),
