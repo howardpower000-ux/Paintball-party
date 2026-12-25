@@ -1,6 +1,7 @@
 #!/bin/bash
 # 밤새 학습: 끝낼 시각까지 train.py를 돌리고, 멈추면 마지막 저장본에서 다시 켬. 5분마다 저장본을 다른 폴더에 복사하고, 한 시간마다 지금 신경망을 '예전' 상대로 끼워 넣음
 #   tools/ai/night.sh 학습폴더 복사할폴더 예전폴더 끝낼시각(초, date +%s) 처음.npz [train.py에 줄 것 …]
+#   (엉뚱함과 배우는 빠르기는 처음 켠 때부터 끝낼 시각까지 줄어듦. 처음부터 다시 줄이려면 학습폴더/since를 지우기)
 cd "$(dirname "$0")/../.." || exit 1
 OUT=$1 KEEP=$2 PAST=$3 END=$4 INIT=$5; shift 5; mkdir -p "$OUT" "$KEEP" "$PAST"; [ -f "$OUT/since" ] || date +%s > "$OUT/since"; SINCE=$(cat "$OUT/since")
 copy() { [ -f "$OUT/last.npz" ] && cp "$OUT/last.npz" "$KEEP/.tmp.npz" && mv "$KEEP/.tmp.npz" "$KEEP/last.npz"; cp "$OUT/log.jsonl" "$KEEP/log.jsonl" 2>/dev/null; }

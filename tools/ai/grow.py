@@ -1,14 +1,18 @@
 # 봇이 보는 것 · 고르는 것이 늘었을 때, 전에 배운 신경망(.npz)의 실력을 그대로 두고 새 칸만 끼워 넣음 (그다음 train.py --from으로 이어서 배움)
-#   python3 tools/ai/grow.py 옛것.npz 새것.npz [새 행동의 처음 세기(-4쯤)]
-# 2026-12-26: 덤불 (입력 195 → 227, 보기 11 → 12)
+#   python3 tools/ai/grow.py 옛것.npz 새것.npz [덤불 보기의 처음 세기(-4쯤)]
 import sys
 import numpy as np
 z = dict(np.load(sys.argv[1])); bias = float(sys.argv[3]) if len(sys.argv) > 3 else -4.0
-IN = [(57, 1), (195, 31)]; OUT = (20, 1) # (옛 번호 앞에, 몇 칸)
-assert z['pi0w'].shape[0] == 195, '이미 늘린 신경망이거나 다른 모양'
-pos = np.repeat([a for a, _ in IN], [n for _, n in IN])
-for k in ('pi0w', 'v0w'): z[k] = np.insert(z[k], pos, 0.0, axis=0).astype(np.float32)
-z['n_mean'] = np.insert(z['n_mean'], pos, 0.0); z['n_var'] = np.insert(z['n_var'], pos, 1.0)
-last = max(int(k[2]) for k in z if k.startswith('pi')); w, b = z[f'pi{last}w'], z[f'pi{last}b']
-z[f'pi{last}w'] = np.insert(w, OUT[0], 0.0, axis=1).astype(np.float32); z[f'pi{last}b'] = np.insert(b, OUT[0], bias).astype(np.float32)
-np.savez(sys.argv[2], **z); print(sys.argv[2], z['pi0w'].shape, z[f'pi{last}w'].shape)
+def ins(at): # at = [(옛 번호 앞에, 몇 칸)]
+    pos = np.repeat([a for a, _ in at], [n for _, n in at])
+    for k in ('pi0w', 'v0w'): z[k] = np.insert(z[k], pos, 0.0, axis=0).astype(np.float32) # (v0w 뒤쪽에 더 붙어 있는 '상대의 진짜 자리' 칸은 저절로 밀림)
+    z['n_mean'] = np.insert(z['n_mean'], pos, 0.0); z['n_var'] = np.insert(z['n_var'], pos, 1.0)
+if z['pi0w'].shape[0] == 195: # 2026-12-26 덤불: 입력 195 → 227, 보기 11 → 12
+    ins([(57, 1), (195, 31)]); last = max(int(k[2]) for k in z if k.startswith('pi')); w, b = z[f'pi{last}w'], z[f'pi{last}b']
+    z[f'pi{last}w'] = np.insert(w, 20, 0.0, axis=1).astype(np.float32); z[f'pi{last}b'] = np.insert(b, 20, bias).astype(np.float32)
+if z['pi0w'].shape[0] == 227: # 같은 날: 흔드는 박자 두 칸. 따라가는 손(16번 칸)의 방향이 거꾸로였던 것을 고쳤으니, 뜻이 이어지게 그 칸도 뒤집음
+    ins([(227, 2)])
+    for k in ('pi0w', 'v0w'): z[k][16] *= -1
+    z['n_mean'][16] *= -1
+assert z['pi0w'].shape[0] == 229, '모르는 모양'
+np.savez(sys.argv[2], **z); print(sys.argv[2], z['pi0w'].shape, z['v0w'].shape)

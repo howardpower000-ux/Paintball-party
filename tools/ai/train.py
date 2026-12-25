@@ -10,11 +10,13 @@ ap.add_argument('--lr', type=float, default=4e-4); ap.add_argument('--lr1', type
 ap.add_argument('--gamma', type=float, default=0.99); ap.add_argument('--lam', type=float, default=0.95); ap.add_argument('--epochs', type=int, default=3); ap.add_argument('--mb', type=int, default=8192); ap.add_argument('--clip', type=float, default=0.2)
 ap.add_argument('--hidden', default='192,128'); ap.add_argument('--vhidden', default='256,192'); ap.add_argument('--opt', default='{}'); ap.add_argument('--seed', type=int, default=1); ap.add_argument('--early', type=int, default=0); ap.add_argument('--freeze-norm', type=float, default=30e6)
 ap.add_argument('--bc', type=float, default=1.0) # 시킨 걸음(env.js force)을 흉내 내는 세기
+ap.add_argument('--idle', type=float, default=0.3) # 보이는 상대가 없을 때의 엉뚱함(ent)은 이만큼만. 한가할 때 헤매는 것보다 싸울 때 이것저것 해 보는 것이 중요함
+ap.add_argument('--sure', type=float, default=3e-4) # 한 가지만 너무 굳게 믿지 않게 함 (싸울 때 다른 때 쏴 보기를 아예 안 하게 되는 것을 막음). ent와 같이 줄어듦
 ap.add_argument('--since', type=float, default=0); ap.add_argument('--until', type=float, default=0) # 시계로 정한 시작 · 끝 (초). 중간에 멈췄다 다시 켜도 줄어드는 속도가 이어짐
 a = ap.parse_args()
 import jax, jax.numpy as jnp, optax
 here = os.path.dirname(os.path.abspath(__file__)); os.makedirs(a.out, exist_ok=True)
-NOBS, HEADS, NP = json.loads(subprocess.check_output(['node', '-e', "const B=require('" + here + "/env.js');console.log(JSON.stringify([B.NOBS,B.HEADS,B.NPRIV]))"])); NV = NOBS + NP # 채점하는 신경망(v)만 NP칸을 더 봄
+NOBS, HEADS, NP, FOE = json.loads(subprocess.check_output(['node', '-e', "const B=require('" + here + "/env.js');console.log(JSON.stringify([B.NOBS,B.HEADS,B.NPRIV,B.Brain.FOE_AT]))"])); NV = NOBS + NP # 채점하는 신경망(v)만 NP칸을 더 봄
 NOUT = sum(HEADS); H = len(HEADS); cuts = np.cumsum([0] + HEADS); lay = json.loads(a.layout); n = sum(q[0] for q in lay); W = a.workers; N = n * W; T = a.T
 shm = tempfile.mkdtemp(prefix='snipeai', dir='/dev/shm' if os.path.isdir('/dev/shm') else None); procs = []; mo, mr, ma = [], [], []
 for i in range(W):
@@ -43,6 +45,7 @@ def save(path, steps):
     np.savez(path + '.tmp.npz', steps=steps + base, **{'n_' + k: v for k, v in norm.items()}, **d); os.replace(path + '.tmp.npz', path)
 if a.init:
     z = np.load(a.init); base = int(z['steps'])
+    if z['pi0w'].shape[0] != NOBS or z['v0w'].shape[0] not in (NOBS, NV): raise SystemExit(f"보는 것의 수가 다름: {z['pi0w'].shape[0]} → {NOBS} (tools/ai/grow.py로 먼저 늘리기)")
     for k in ('pi', 'v'): params[k] = [{'w': jnp.asarray(z[f'{k}{i}w']), 'b': jnp.asarray(z[f'{k}{i}b'])} for i in range(len(params[k]))]
     norm = {k: (z['n_' + k] if k in ('mean', 'var') else float(z['n_' + k])) for k in norm}
 def widen(L, sizes, key): # 이어서 배우며 신경망을 키움: 새 칸은 아무렇게나 보기 시작하지만, 나가는 쪽을 0으로 두어서 지금 실력은 그대로
@@ -61,11 +64,13 @@ def policy(p, m, s, o, key):
     x = nz(o, m, s); L = split(mlp(p['pi'], x[:, :NOBS])); ks = jax.random.split(key, H); ix = jnp.arange(o.shape[0])
     A = [jax.random.categorical(ks[h], L[h]) for h in range(H)]
     return jnp.stack(A, 1).astype(jnp.uint8), jnp.concatenate(L, 1), mlp(p['v'], x)[:, 0]
+HW = jnp.asarray([1.0, 0.5, 2.0][:H]) # 엉뚱함의 세기: 걷기 · 보기 · 단추
 def loss(p, o, act, lp0, adv, ret, use, ent):
-    L = split(mlp(p['pi'], o[:, :NOBS])); ix = jnp.arange(o.shape[0]); lp = sum(L[h][ix, act[:, h]] for h in range(H)); r = jnp.exp(lp - lp0); w = use / jnp.maximum(1, use.sum()); E = sum(-(jnp.exp(l) * l).sum(1) for l in L)
+    y = mlp(p['pi'], o[:, :NOBS]); L = split(y); on = o[:, FOE + 2] > 0; ix = jnp.arange(o.shape[0]); lp = sum(L[h][ix, act[:, h]] for h in range(H)); r = jnp.exp(lp - lp0); w = use / jnp.maximum(1, use.sum()); ES = jnp.stack([-(jnp.exp(l) * l).sum(1) for l in L], 1); E = (ES * HW).sum(1) * jnp.where(on, 1.0, a.idle)
+    gap = sum(jax.nn.relu(y[:, cuts[h]:cuts[h + 1]].max(1, keepdims=True) - y[:, cuts[h]:cuts[h + 1]] - 6).sum(1) for h in range(H)); we = w * on; he = (we[:, None] * ES).sum(0) / jnp.maximum(1e-6, we.sum())
     pg = -(w * jnp.minimum(r * adv, jnp.clip(r, 1 - a.clip, 1 + a.clip) * adv)).sum(); v = mlp(p['v'], o)[:, 0]; vl = (w * optax.huber_loss(v, ret, delta=2.0)).sum()
     bc = -((1 - use) * lp).mean() # 시킨 걸음은 흉내 내기로
-    return pg + vl * 0.5 - ent * (w * E).sum() + a.bc * bc, jnp.stack([vl, (w * E).sum(), (w * ((r - 1) - (lp - lp0))).sum(), bc / jnp.maximum(1e-6, (1 - use).mean())])
+    return pg + vl * 0.5 - ent * (w * E).sum() + a.sure * (ent / a.ent) * (w * gap).sum() + a.bc * bc, jnp.stack([vl, (w * ES.sum(1)).sum(), (w * ((r - 1) - (lp - lp0))).sum(), bc / jnp.maximum(1e-6, (1 - use).mean()), *he])
 tx = optax.chain(optax.clip_by_global_norm(0.7), optax.inject_hyperparams(optax.adam)(learning_rate=a.lr, eps=1e-5)); ost = tx.init(params)
 @jax.jit
 def epoch(p, ost, data, perm, ent):
@@ -113,7 +118,7 @@ try:
                 for k, v in j.items(): S[k] = S.get(k, 0) + v
             g = max(1, S['alive']); mn = g / 600
             rec = dict(M=round((steps + base) / 1e6, 2), min=round((time.time() - t0) / 60, 1), kpm=round(S['kills'] / mn, 2), dpm=round(S['deaths'] / mn, 2), acc=round(S['hits'] / max(1, S['shots']), 3), spm=round(S['shots'] / mn, 1), calm=round(S['calm'] / g, 2), flip=round(S['flip'] / g * 10, 2), spin=round(S['spin'] / g * 10, 2), stuck=round(S['stuck'] / g, 3), idle=round(S['idle'] / g, 3), spd=round(S['speed'] / g, 2), blind=round(S['blind'] / max(1, S['shots']), 2), early=round(S['early'] / mn, 1), halt=round(S['halt'] / mn, 1), probe=round(S['probe'] / mn, 2), phit=round(S['probeHit'] / mn, 3), hide=round(S['hide'] / g, 3),
-                vs={k: round(v[0] / max(1, v[1]), 2) for k, v in sorted(vs.items())}, r=round(float(R.mean()), 4), ev=round(float(1 - np.var(ret[ok] - (V * rsd + rm).reshape(-1)[ok]) / np.var(ret[ok])), 3), vl=round(float(aux[0]), 3), H=round(float(aux[1]), 2), kl=round(float(aux[2]), 4), bc=round(float(aux[3]), 2), fo=round(float(FO.mean()), 4), live=round(live, 2), sps=int(steps / (time.time() - t0)), roll=round(tr / 20, 2), learn=round(tl / 20, 2)); tr = tl = 0.0
+                vs={k: round(v[0] / max(1, v[1]), 2) for k, v in sorted(vs.items())}, r=round(float(R.mean()), 4), ev=round(float(1 - np.var(ret[ok] - (V * rsd + rm).reshape(-1)[ok]) / np.var(ret[ok])), 3), vl=round(float(aux[0]), 3), H=round(float(aux[1]), 2), Hon=[round(float(q), 3) for q in aux[4:]], kl=round(float(aux[2]), 4), bc=round(float(aux[3]), 2), fo=round(float(FO.mean()), 4), live=round(live, 2), sps=int(steps / (time.time() - t0)), roll=round(tr / 20, 2), learn=round(tl / 20, 2)); tr = tl = 0.0
             log.write(json.dumps(rec) + '\n'); log.flush(); print(json.dumps(rec), flush=True)
         if a.early and it <= a.early: save(f'{a.out}/e{steps + base}.npz', steps)
         if it % 50 == 0: save(a.out + '/last.npz', steps)
