@@ -51,7 +51,7 @@
       K, t: 0, life: p.life, act: [0, 5, 0], next: null, nextAt: 0, cmd: LOOK.way, tid: 0, tid2: 0, relYaw: 0, side: 1,
       mx: 0, mz: 0, wob: 0, sw: [], trav: 0, swEnd: 0, planAt: 0, py: 0, pp: 0, zoom: 0, scoping: false, scopeAt: 0, pressed: false,
       en: new Map(), slots: [null, null, null], snd: null, step: null, way: null, wayAt: 0, wayG: null, wi: 0, foePath: null, foeAt: 0, foeKey: 0, corner: null,
-      vx: 0, vz: 0, still: 0, hold: false, tx: 0, ty: 0, stuck: 0, bl: null, bs: [], buAt: 0, bk: -1, box: 0, boh: 1, bc: new Map(), probe: 0, probeK: -1, probeNew: 0, shots: 0, early: 0, seenAny: now, ax: 0, ay: 0, atw: 0,
+      vx: 0, vz: 0, still: 0, hold: false, duty: false, tx: 0, ty: 0, stuck: 0, bl: null, bs: [], buAt: 0, bk: -1, box: 0, boh: 1, bc: new Map(), probe: 0, probeK: -1, probeNew: 0, shots: 0, early: 0, seenAny: now, ax: 0, ay: 0, atw: 0,
     };
   }
 
@@ -84,9 +84,15 @@
       if (G.MAP.decks && onDeck(x, z) && !onDeck(p.x, p.z)) return G.bridgeOpen && G.bridgeLeftMs > 2500;
       return true;
     }
+    function duty(p, s, now) { // 거점 · 깃발 판에서 맡은 곳으로 가는 중인지. 싸울 상대가 없으면 곧장 가고, 깃발을 들었으면 상대가 보여도 달림 (안 그러면 싸우기만 하고 깃발을 안 집음)
+      const T = G.team(p), e = s.slots[0]; if (!(T[1] || T[2]) || s.hold || !s.way) return false;
+      return !!T[3] || !(e && (e.on || (e.src && now - e.at < 1500)));
+    }
     function walk(p, s, dt) {
       const K = s.K, a = s.act[0]; let tx = 0, tz = 0;
       if (a) { tx = D8[a - 1][0]; tz = D8[a - 1][1]; }
+      const go = s.duty && ahead(p, s, 1.5);
+      if (go) { const dx = go[0] - p.x, dz = go[1] - p.z, l = hypot(dx, dz), sy = sin(p.yaw), cy = cos(p.yaw); if (l > 0.3) { tx = (cy * dx - sy * dz) / l; tz = (-sy * dx - cy * dz) / l; } }
       const deck = G.MAP.decks && G.bridgeOpen && G.bridgeLeftMs < 2200 ? onDeck(p.x, p.z) : null;
       if (deck) { const k = p.x - deck.x0 < deck.x1 - p.x ? -1 : 1; tx = cos(p.yaw) * k; tz = -sin(p.yaw) * k; } // 곧 접힐 다리 위: 가까운 땅으로 뜀
       const lim = dt / K.stick, dx = tx - s.mx, dz = tz - s.mz, l = hypot(dx, dz);
@@ -299,6 +305,7 @@
     function observe(p, now, o, i0) {
       const s = p.b.sn, K = s.K, y = p.yaw, sy = sin(y), cy = cos(y), py = p.y || 0; let i = i0;
       route(p, s, now); pickSlots(s, now, p); bushes(p, s, now);
+      s.duty = duty(p, s, now);
       const e0 = s.slots[0]; if (e0) chase(p, s, e0, now); else s.corner = null;
       const rel = (dx, dz) => { const l = hypot(dx, dz) || 1; o[i++] = (cy * dx - sy * dz) / l; o[i++] = (-sy * dx - cy * dz) / l; }; // [오른쪽, 앞]
       const cool = max(0, (p.snipeAt || 0) + G.snipeMs() - now) / 1000;
