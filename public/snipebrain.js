@@ -37,10 +37,10 @@
   function persona(skill, aggr) {
     return {
       skill, aggr,
-      react: lerp(2.1, 0.52, skill),     // 알아채는 데 걸리는 시간 배수 (1 = 화면 가운데 가까이에서 0.2초 + 생각 · 손 0.12초)
-      theta: lerp(0.38, 0.065, skill),     // 휙 돌릴 때 빗나가는 정도 (돌린 각에 비례)
-      jit: lerp(0.017, 0.0028, skill),    // 손끝이 떨리는 정도 (rad, 조준경에서는 0.4배)
-      slow: lerp(1.55, 0.64, skill),       // 손놀림 시간 배수
+      react: lerp(2.1, 0.45, skill),     // 알아채는 데 걸리는 시간 배수 (1 = 화면 가운데 가까이에서 0.2초 + 생각 · 손 0.12초)
+      theta: lerp(0.38, 0.055, skill),     // 휙 돌릴 때 빗나가는 정도 (돌린 각에 비례)
+      jit: lerp(0.017, 0.0026, skill),    // 손끝이 떨리는 정도 (rad, 조준경에서는 0.4배)
+      slow: lerp(1.55, 0.56, skill),       // 손놀림 시간 배수
       stick: lerp(0.115, 0.05, skill),     // 스틱을 가운데에서 끝까지 미는 시간 (초)
     };
   }

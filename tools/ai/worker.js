@@ -11,6 +11,6 @@ for (;;) {
   let n = 0; try { n = fs.readSync(0, cmd, 0, 1); } catch (e) { if (e.code === 'EAGAIN') continue; throw e; } if (!n) break; const c = String.fromCharCode(cmd[0]);
   if (c === 'q') break;
   if (c === 't') { fs.writeSync(1, JSON.stringify(Object.assign({ vs: F.vs }, F.stat)) + '\n'); F.clear(); continue; }
-  fs.readSync(fa, ba, 0, N * H, 0); F.step(act, obs, rew, flag);
+  fs.readSync(fa, ba, 0, N * H, 0); F.step(act, obs, rew, flag); if (F.o.force) { let i = 0; for (const w of F.w) for (const q of w.a) { if (q.fnow) ba[i * H + H - 1] |= 128; i++; } fs.writeSync(fa, ba, 0, N * H, 0); } // (시킨 걸음에는 표시)
   fs.writeSync(fo, bo, 0, bo.length, 0); fs.writeSync(fr, br, 0, br.length, 0); fs.writeSync(fr, bf, 0, N, br.length); fs.writeSync(1, ok);
 }
