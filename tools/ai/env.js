@@ -69,7 +69,7 @@ function script(b, w) {
   if (trig && !b.press) b.press = now; else if (!trig) b.press = 0;
   w.snipe.decide(p, mv, look, trig);
 }
-const W0 = { kill: 1, die: 0.45, dieCamp: 0.4, dent: 0.35, dented: 0.3, goal: 1, way: 0.012, hunt: 0.012, face: 0.006, spin: 0.003, spinF: 0.0008, flip: 0.008, flipF: 0.003, halt: 0.015, move: 0.002, lookc: 0.0018, stuck: 0.012, idle: 0.008, sit: 0.012, peer: 0.006, blind: 0.04, miss: 0.02, early: 0.012, scope: 0.004, wall: 0.004, probe: 0.04, peek: 0.01 };
+const W0 = { kill: 1, die: 0.45, dieCamp: 0.4, dent: 0.35, dented: 0.3, goal: 1, way: 0.012, hunt: 0.012, face: 0.006, spin: 0.003, spinF: 0.0008, flip: 0.008, flipF: 0.003, halt: 0.015, move: 0.002, lookc: 0.0018, stuck: 0.012, idle: 0.008, sit: 0.012, peer: 0.006, blind: 0.04, miss: 0.02, early: 0.012, scope: 0.004, wall: 0.004, probe: 0.08, peek: 0.015 };
 const BOT = (l) => l !== '예전' && !l.startsWith('사람:'); // 게임에 있는 기존 봇인지
 const hand = (l, o) => { const u = Math.random(); return l.startsWith('사람:') ? { direct: u < (o.direct || 0), fast: u >= (o.direct || 0) && u < (o.direct || 0) + (o.fast || 0) } : {}; };
 class World {
@@ -111,7 +111,7 @@ class Fleet {
   // 가끔 시켜 보기 (옵션 force = 0.1초마다의 확률): 한가할 때 안 살펴본 덤불을 겨눠 한 발. 저절로는 안 해 보는 일이라, 따라 해 보게 함(train.py가 이 걸음은 흉내 내기로 배움). 그다음 좋은지 나쁜지는 스스로 해 본 것으로 배움
   force(q, act, at) {
     const p = q.p, s = p.b.sn, now = clock.now, e = s.slots[0], u = s.bs[0];
-    if (!q.fo) { if (e || !u || u.d > 35 || Math.abs(u.a) > 1.3 || now - (s.bc.get(u.k) || -1e9) < 20000 || now - (q.pr || 0) < 10000 || (p.snipeAt || 0) + 1200 > now || p.safeUntil > now || Math.random() > this.o.force) return; q.fo = now; q.fk = u.k; }
+    if (!q.fo) { if (e || !u || u.d > 35 || Math.abs(u.a) > 1.3 || now - (s.bc.get(u.k) || -1e9) < 20000 || now - (q.pr || 0) < 22000 || (p.snipeAt || 0) + 1200 > now || p.safeUntil > now || Math.random() > this.o.force) return; q.fo = now; q.fk = u.k; }
     const t = now - q.fo, v = s.bs.find((b) => b.k === q.fk); if (t > 1500 || !v || (e && e.on) || (s.probe >= q.fo)) { q.fo = 0; return; }
     q.fnow = 1; act[at + 1] = Brain.LOOK.bush; act[at + 2] = s.bk === q.fk && t > 300 && s.pressed && Math.abs(v.a) < 0.6 * Math.atan2(v.b.r * 0.7, v.d) ? 0 : t > 100 ? 1 : act[at + 2];
   }
@@ -172,8 +172,8 @@ class Fleet {
       if (l < 1.4) r -= W.wall;
       if (s.pressed) { if (now - s.scopeAt > 2000) r -= W.peer * (0.4 + K.aggr); if (l < 4 || g(o, p.x + dx * 5, o[1], p.z + dz * 5)) r -= 0.01; }
     }
-    if (s.shots > q.shots) { S.shots++; if (k > 0) S.hits++; else { // 덤불 찔러보기: 오래 안 살펴본 덤불에 한 발. 가끔만 (18초에 한 번까지 조금 상을 주고, 더 잦으면 헛방으로 침)
-      const pr = s.probe >= t0 && s.probeNew > 15000; if (pr) { S.probe++; const ok = now - (q.pr || 0) > 18000; r -= W.miss * (ok ? 0.5 : 1.5); if (!(e && e.on) && ok) r += W.probe * (0.5 + K.aggr * 0.5); q.pr = now; }
+    if (s.shots > q.shots) { S.shots++; if (k > 0) S.hits++; else { // 덤불 찔러보기: 오래 안 살펴본 덤불에 한 발. 가끔만 (22초에 한 번까지 조금 상을 주고, 더 잦으면 헛방으로 침)
+      const pr = s.probe >= t0 && s.probeNew > 15000; if (pr) { S.probe++; const ok = now - (q.pr || 0) > 22000; r -= W.miss * (ok ? 0.5 : 1.5); if (!(e && e.on) && ok) r += W.probe * (0.5 + K.aggr * 0.5); q.pr = now; }
       else { r -= W.miss; if (!(e && now - e.at < 1500)) { r -= W.blind; S.blind++; } }
     } if (k > 0 && s.probe >= t0 && !(e && e.on)) S.probeHit++; }
     if (s.cmd === Brain.LOOK.bush && !(e && e.on) && s.bk >= 0 && s.bk !== q.pk && now - (q.pkT || 0) > 12000 && now - (s.bc.get(s.bk) || -1e9) > 15000) { const u = s.bs.find((v) => v.k === s.bk); if (u && Math.abs(u.a) < Math.atan2(u.b.r * 0.7, u.d)) { r += W.peek; q.pk = s.bk; q.pkT = now; } } // 안 살펴본 덤불을 겨눠 봄
