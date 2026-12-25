@@ -7,7 +7,7 @@
 const CACHE = 'paint-practice-1';
 const FILES = [
   'practice.html', 'practice.js', 'localserver.js', '../server.js', 'play.html', 'gate.html', 'gate.js', 'gate-config.js',
-  'game.js', 'gunskins.js', 'avatar.js', 'geocache.js', 'mapdeco.js', 'roofdeco.js', 'sitedeco.js', 'schooldeco.js', 'kmladeco.js', 'kmlakit.js', 'kmlachung.js', 'kmladasan.js', 'kmla-view.webp', 'minjokdeco.js', 'minjok.bin', 'minjok-ground.webp', 'minjok-view.webp', 'sfx.js', 'bgm.js', 'bgm-songs.js', 'bgm-game.js', 'emblems.js', 'maps.json', 'vendor/three.module.min.js',
+  'game.js', 'gunskins.js', 'avatar.js', 'geocache.js', 'mapdeco.js', 'roofdeco.js', 'sitedeco.js', 'schooldeco.js', 'kmladeco.js', 'kmlakit.js', 'kmlachung.js', 'kmladasan.js', 'kmla-view.webp', 'minjokdeco.js', 'minjok.bin', 'minjok-ground.webp', 'minjok-view.webp', 'sfx.js', 'bgm.js', 'bgm-songs.js', 'bgm-game.js', 'emblems.js', 'maps.json', 'snipebrain.js', 'snipenet.js', 'vendor/three.module.min.js',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-192.png', 'icons/icon-maskable-512.png',
   'icons/apple-touch-icon.png', 'icons/favicon-64.png',
 ];

@@ -80,6 +80,7 @@
   .botbar .bl { font-weight: 900; font-size: 16px; }
   .botbar button { height: 36px; min-width: 36px; padding: 0 12px; border-radius: 11px; border: 2px solid var(--line); background: var(--panel); color: var(--text); font: 900 15px var(--font); cursor: pointer; }
   .botbar button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+  .botbar button:disabled { opacity: .35; cursor: default; }
   .botbar b { min-width: 22px; text-align: center; font-size: 18px; font-variant-numeric: tabular-nums; }
   .botbar .sep { width: 8px; }
   .botbar .bnote { font-size: 13px; color: var(--dim); font-weight: 700; }
@@ -294,6 +295,7 @@
       <button id="bot-minus" aria-label="봇 빼기">−</button><b id="bot-n">0</b><button id="bot-plus" aria-label="봇 추가">+</button>
       <span class="sep"></span>
       <button class="lv" data-lv="normal">보통</button><button class="lv" data-lv="hard">어려움</button><button class="lv" data-lv="hell">지옥</button><button class="lv" data-lv="inferno">불지옥</button><button class="lv" data-lv="abyss">심연</button><button class="lv" data-lv="god">신</button><button class="lv" data-lv="beyond">초월</button><button class="lv" data-lv="doom">종말</button><button class="lv" data-lv="impossible">불가능</button>
+      <span class="sep"></span><button class="lv ai" data-lv="ai1" hidden>AI 초보</button><button class="lv ai" data-lv="ai2" hidden>AI 보통</button><button class="lv ai" data-lv="ai3" hidden>AI 고수</button>
       <span class="bnote" id="bot-note"></span>
     </div>
     <button class="shuffle" id="shuffle">🎲 팀 섞기</button>
@@ -450,9 +452,9 @@
     $('shuffle').classList.toggle('on', teamish() && snap.players.length >= 2);
     var nBots = snap.players.filter(function (p) { return p.ai; }).length;
     $('bot-n').textContent = nBots;
-    Array.prototype.forEach.call(document.querySelectorAll('#botbar .lv'), function (b) { var lv = b.getAttribute('data-lv'); b.classList.toggle('on', lv === snap.botLevel); if (lv === 'impossible' && snap.botLevels && snap.botLevels[lv]) b.textContent = snap.botLevels[lv]; });
+    Array.prototype.forEach.call(document.querySelectorAll('#botbar .lv'), function (b) { var lv = b.getAttribute('data-lv'); b.classList.toggle('on', lv === snap.botLevel); if (lv === 'impossible' && snap.botLevels && snap.botLevels[lv]) b.textContent = snap.botLevels[lv]; if (b.classList.contains('ai')) { b.hidden = !(snap.botLevels && snap.botLevels[lv]); b.disabled = snap.weapon !== 'sniper' || snap.mode === 'br'; b.title = b.disabled ? '저격전에서만 고를 수 있어요' : '사람처럼 보고 겨누는 봇'; } });
     renderAceName();
-    $('bot-note').textContent = snap.mode === 'train' ? '훈련장에서는 봇이 쉬어요' : nBots ? '봇이 있는 판은 랭크가 바뀌지 않아요' : '빈자리를 봇으로 채울 수 있어요';
+    $('bot-note').textContent = snap.mode === 'train' ? '훈련장에서는 봇이 쉬어요' : (snap.snipeLevels || []).indexOf(snap.botLevel) >= 0 && (snap.weapon !== 'sniper' || snap.mode === 'br') ? 'AI 봇은 저격전에서만 · 이 판은 비슷한 봇이 대신해요' : nBots ? '봇이 있는 판은 랭크가 바뀌지 않아요' : '빈자리를 봇으로 채울 수 있어요';
     var st = snap.settings || {};
     var WTXT = { normal: '페인트볼 총', sniper: '저격총 한 방 · 누르면 조준경, 떼면 발사 · 쿨타임 ' + numText('snipeMs', st.snipeMs || NUM_DEF.snipeMs), mg: '머신건 50발 · 다 쓰면 2초 장전', rpg: 'RPG 5발 · 다 쓰면 2.5초 장전 · 직격 100, 폭발 80' }[snap.weapon || 'normal'];
     Array.prototype.forEach.call(document.querySelectorAll('#weapons button'), function (b) { b.classList.toggle('on', b.getAttribute('data-w') === (snap.weapon || 'normal')); });

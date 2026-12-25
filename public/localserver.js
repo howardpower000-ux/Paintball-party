@@ -107,11 +107,15 @@ const timers = {
 
 async function boot() {
   const get = (url) => fetch(url, { cache: 'no-cache' }).then((r) => { if (!r.ok) throw new Error(url + ' ' + r.status); return r; });
-  const [src, maps] = await Promise.all([
+  const lib = (t) => { const m = { exports: {} }; new Function('module', t)(m); return m.exports; };
+  const [src, maps, brain, net] = await Promise.all([
     get(new URL('../server.js', self.location.href)).then((r) => r.text()),
     get(new URL('maps.json', self.location.href)).then((r) => r.json()),
+    get(new URL('snipebrain.js', self.location.href)).then((r) => r.text()).then(lib), // 저격전 AI 봇의 눈 · 손 · 머리
+    get(new URL('snipenet.js', self.location.href)).then((r) => r.text()).then(lib).catch(() => undefined), // 배운 신경망 (없으면 AI 봇만 빠짐)
   ]);
   const mods = nodeModules(maps);
+  mods['./public/snipebrain.js'] = brain; mods['./public/snipenet.js'] = net;
   const require = (name) => { if (name in mods) return mods[name]; throw new Error('혼자 연습에 없는 모듈: ' + name); };
   const module = { exports: {} };
   const env = {}; // 시험용(debug=1일 때만): 주소의 대문자 이름은 server.js 설정값으로 (예: ROUND_SEC=20, PP_BR_SPEED=4)
