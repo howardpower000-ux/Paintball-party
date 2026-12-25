@@ -15,7 +15,7 @@
   const EVERY = 3;            // 몇 박자마다 생각하는지 (박자 0.033초 → 0.1초마다)
   const DELAY = 2;            // 마음먹고 손이 움직이기까지 (박자)
   const LAG = 3;              // 상대의 움직임을 이만큼 늦게 봄 (박자)
-  const FOV = 0.89, FOV_SCOPE = 0.145; // 화면에 보이는 좌우 반쪽 각 (폰 가로 화면 약 102도 · 조준경 동그라미)
+  const FOV = 0.89, FOV_UP = 0.52, FOV_SCOPE = 0.145; // 화면에 보이는 좌우 · 위아래 반쪽 각 (폰 가로 화면 약 102도 × 60도 · 조준경 동그라미)
   const ZOOM = 0.4;           // 조준경을 켜면 같은 손놀림에 이만큼만 돌아감 (24도 / 60도)
   const HEAR_SHOT = 45, HEAR_STEP = 14;
   const MEM_MS = 8000, HEARD_MS = 4000; // 본 자리 · 소리만 들은 자리를 기억하는 시간
@@ -27,7 +27,7 @@
   const NOBS = SELF_N + 2 + TEAM_N + NOUT + RAYS + LOWS * 2 + SLOTS * SLOT_N + 10 + WAY_N + 7 + HIDE * 2 + 1;
   const { PI, sin, cos, atan2, hypot, min, max, abs, exp, sqrt, floor } = Math;
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v), lerp = (a, b, t) => a + (b - a) * t;
-  const wrap = (d) => { while (d > PI) d -= 2 * PI; while (d < -PI) d += 2 * PI; return d; };
+  const wrap = (d) => d - 2 * PI * Math.round(d / (2 * PI)); // (폰이 이상한 각도를 보내도 멈추지 않게 반복문을 안 씀)
   const yawTo = (dx, dz) => atan2(-dx, -dz);
   const rnd = () => Math.random();
   const gauss = () => { let u = 0; while (!u) u = Math.random(); return sqrt(-2 * Math.log(u)) * cos(2 * PI * Math.random()); };
@@ -37,11 +37,11 @@
   function persona(skill, aggr) {
     return {
       skill, aggr,
-      react: lerp(1.9, 0.78, skill),     // 알아채는 데 걸리는 시간 배수 (1 = 화면 가운데 가까이에서 0.2초 + 생각 · 손 0.12초)
-      theta: lerp(0.36, 0.11, skill),     // 휙 돌릴 때 빗나가는 정도 (돌린 각에 비례)
-      jit: lerp(0.016, 0.0045, skill),    // 손끝이 떨리는 정도 (rad, 조준경에서는 0.4배)
-      slow: lerp(1.5, 0.88, skill),       // 손놀림 시간 배수
-      stick: lerp(0.11, 0.06, skill),     // 스틱을 가운데에서 끝까지 미는 시간 (초)
+      react: lerp(2.1, 0.62, skill),     // 알아채는 데 걸리는 시간 배수 (1 = 화면 가운데 가까이에서 0.2초 + 생각 · 손 0.12초)
+      theta: lerp(0.38, 0.085, skill),     // 휙 돌릴 때 빗나가는 정도 (돌린 각에 비례)
+      jit: lerp(0.017, 0.0032, skill),    // 손끝이 떨리는 정도 (rad, 조준경에서는 0.4배)
+      slow: lerp(1.55, 0.78, skill),       // 손놀림 시간 배수
+      stick: lerp(0.115, 0.05, skill),     // 스틱을 가운데에서 끝까지 미는 시간 (초)
     };
   }
 
@@ -124,15 +124,17 @@
     }
     function enemy(s, t) { let e = s.en.get(t.id); if (!e) s.en.set(t.id, e = { id: t.id, p: t, life: -1, aw: 0, rt: 1, on: false, onAt: 0, off: 0, spot: 0, hint: [-1, -1, -1, -1], x: 0, z: 0, y: 0, vx: 0, vz: 0, at: -1e9, src: 0, shot: -1e9, ang: 0, sx: 0, sz: 0, h: 1.05 }); e.p = t; return e; }
     function look(p, s, now, dt) {
-      const half = lerp(FOV, FOV_SCOPE, s.zoom), K = s.K;
+      const half = lerp(FOV, FOV_SCOPE, s.zoom), high = lerp(FOV_UP, FOV_SCOPE, s.zoom), K = s.K;
+      for (const [id, e] of s.en) if (!e.p.connected || e.p.benched || e.p.out || players.get(e.p.key) !== e.p) { e.on = false; s.en.delete(id); } // 나간 사람은 잊음
       for (const t of players.values()) {
         if (t === p || !t.connected || t.benched || t.out || !G.isEnemy(p, t)) continue;
         const e = enemy(s, t);
         if (t.hp <= 0) { if (e.on || e.at > 0) { e.on = false; e.aw = 0; e.at = -1e9; e.shot = -1e9; } continue; } // 쓰러진 사람은 잊음 (누가 누구를 잡았는지 화면에 나옴)
         if (e.life !== t.life) { e.life = t.life; e.on = false; e.aw = 0; e.at = -1e9; e.shot = -1e9; }
         const dx = t.x - p.x, dz = t.z - p.z, d = hypot(dx, dz), ang = abs(wrap(yawTo(dx, dz) - p.yaw)); e.ang = ang;
-        let sees = ang < half || d < 1;
-        if (sees && t.invisUntil > now && d > 5 && !G.carrying(t)) sees = false;
+        let sees = ang < half;
+        if (sees) { const up = (t.y || 0) - (p.y || 0) - EYE, hi = atan2(up + 1.7, d), lo = atan2(up, d), pt = p.pitch || 0; if ((pt > hi ? pt - hi : pt < lo ? lo - pt : 0) > high) sees = false; } // 화면 위아래 밖
+        if (sees && t.invisUntil > now && !G.carrying(t)) sees = false;
         if (sees && d > 3.5 && now - (t.lastShot || 0) > 1500 && !G.carrying(t) && G.inBushS(t.x, t.z, t.y)) sees = false;
         if (sees && !e.on && e.aw === 0 && ((s.t + t.id) & 1)) continue; // (안 보이던 상대는 두 박자에 한 번만 살핌)
         const k = sees ? spotSeen(p, t, e) : -1;
@@ -174,10 +176,10 @@
       if (now >= s.wayAt && !(G.busy() && w)) {
         s.wayAt = now + 1500 + rnd() * 700;
         for (const t of G.nav.tiles) if (abs(t.x - p.x) < 6 && abs(t.z - p.z) < 6 && abs((t.y || 0) - (p.y || 0)) < 1.5) b.seen.set(t.id, now);
-        b.hold = false; b.roam = false; const e = s.slots[0], g = G.goal(p, now, e && e.on ? e.p : null), d = g ? hypot(g[0] - p.x, g[1] - p.z) : 0, up = g ? abs((g[2] || 0) - (p.y || 0)) : 0;
+        b.hold = false; b.roam = false; const e = s.slots[0], g = b.goal = G.goal(p, now, e && e.on ? e.p : null), d = g ? hypot(g[0] - p.x, g[1] - p.z) : 0, up = g ? abs((g[2] || 0) - (p.y || 0)) : 0;
         if (g && d < 1.2 && up < 1.2) { s.way = [[g[0], g[1], g[2] || 0]]; s.wi = 0; s.wayG = g; s.hold = b.hold; s.wayAt = now + 500; if (!b.hold) b.patrol = null; return; }
         const pa = g && G.findPath(p.x, p.z, g[0], g[1], G.routeSpots(p, { wise: 1 }, g, now), b.roam ? 2 : 0, p.y || 0, g[2] || 0);
-        if (!pa) { if (g) b.bad = { x: g[0], z: g[1], y: g[2] || 0, until: now + 10000 }; b.patrol = null; b.post = null; s.way = null; s.wayAt = now + 300; } else { s.way = pa; s.wi = 0; s.wayG = g; s.hold = false; }
+        if (!pa) { if (g) b.bad = { x: g[0], z: g[1], y: g[2] || 0, until: now + 10000 }; b.goal = null; b.patrol = null; b.post = null; s.way = null; s.wayAt = now + 300; } else { s.way = pa; s.wi = 0; s.wayG = g; s.hold = false; }
       }
       const q = s.way; if (!q) return;
       while (s.wi < q.length && hypot(q[s.wi][0] - p.x, q[s.wi][1] - p.z) < 0.9 && abs((q[s.wi][2] || 0) - (p.y || 0)) < 1.2) s.wi++;
@@ -214,8 +216,8 @@
       let q = null; if (c < LOOK.l1 && c !== LOOK.hold) s.atw = 0.07;
       if (foe || (c === LOOK.corner && s.corner)) q = c === LOOK.corner || (foe && s.slots[0] === foe) ? s.corner : foe && now - foe.at < MEM_MS ? [foe.x, foe.z, foe.y] : null;
       else if (c === LOOK.sound) { const a = s.snd, b = s.step, v = a && (!b || a.t >= b.t - 700) ? a : b; if (v && now - v.t < 4000 && now - v.t > 150) q = [v.x, v.z, v.y]; }
-      if (!q && c !== LOOK.hold && c < LOOK.l1) q = ahead(p, s, 7); // 볼 상대가 없으면 가는 쪽
-      if (q) { const dx = q[0] - p.x, dz = q[1] - p.z, d = hypot(dx, dz); if (d > 0.7) { s.ax = yawTo(dx, dz); s.ay = G.MAP.floors ? atan2((q[2] || 0) + 1.2 - EYE - (p.y || 0), max(2, d)) : 0; if (c === LOOK.corner) { s.atw = 0.03; WY = (dz * s.vx - dx * s.vz) / (d * d) * (d > 2 ? 1 : 0); } return true; } }
+      const way = !q; if (way && c !== LOOK.hold && c < LOOK.l1) q = ahead(p, s, 7); // 볼 상대가 없으면 가는 쪽 (계단에서도 하늘은 안 봄)
+      if (q) { const dx = q[0] - p.x, dz = q[1] - p.z, d = hypot(dx, dz); if (d > 0.7) { s.ax = yawTo(dx, dz); s.ay = G.MAP.floors ? clamp(atan2((q[2] || 0) + 1.2 - EYE - (p.y || 0), max(2, d)), -0.45, way ? 0.22 : 0.5) : 0; if (c === LOOK.corner) { s.atw = 0.03; WY = (dz * s.vx - dx * s.vz) / (d * d) * (d > 2 ? 1 : 0); } return true; } }
       if (c >= LOOK.l1) { s.ax = s.relYaw; s.ay = 0; return true; }
       return false;
     }
@@ -233,7 +235,7 @@
       const run = min(1, hypot(s.mx, s.mz)), shake = K.jit * z * (0.25 + 0.55 * run), kt = min(1, dt / 0.12), ux = s.tx, uy = s.ty; s.tx += -s.tx * kt + gauss() * shake * sqrt(2 * kt); s.ty += -s.ty * kt + gauss() * shake * 0.6 * sqrt(2 * kt); // 손끝 떨림 (걸으면서 겨누면 더)
       let dy = s.py * dt + s.tx - ux, dp = s.ty - uy, ry = 0, rp = 0;
       for (let k = s.sw.length - 1; k >= 0; k--) {
-        const w = s.sw[k], a = ease((now - w.t) / w.T), b = ease((now - TICK - w.t) / w.T);
+        const w = s.sw[k], a = ease((now - w.t) / w.T), b = w.u; w.u = a; // (박자가 늦어도 쓸려던 만큼 다 돌아감)
         dy += w.y * (a - b); dp += w.p * (a - b); ry += w.y * (1 - a); rp += w.p * (1 - a);
         if (now - w.t >= w.T) s.sw.splice(k, 1);
       }
@@ -244,7 +246,7 @@
       if (now - s.swEnd > 260) s.trav = 0; // 쉬는 동안 손을 가운데로 다시 옮김
       const a = min(m, 1.55 * z), u = a / m, big = a / z, T = K.slow * (95 + 135 * sqrt(big)) * (0.9 + rnd() * 0.25);
       const j = K.jit * z * (0.55 + 0.45 * run), al = a * (0.96 + gauss() * K.theta * 0.45) + gauss() * j, ac = gauss() * (a * K.theta * 0.16 + j);
-      s.sw.push({ t: now, T, y: ey / m * al - ep / m * ac, p: ep / m * al + ey / m * ac });
+      s.sw.push({ t: now, T, u: 0, y: ey / m * al - ep / m * ac, p: ep / m * al + ey / m * ac });
       s.trav += big; s.swEnd = now + T; s.planAt = now + max(100, T * 0.78) + rnd() * 35;
       if (s.trav > 1.6) { s.planAt = s.swEnd + (90 + rnd() * 60) * K.slow; s.trav = 0; } // 화면 끝까지 쓸었으면 손을 뗐다가 다시 댐
     }
@@ -327,8 +329,9 @@
       if (!p.b) p.b = G.newBrain(p, now);
       let s = p.b.sn; if (!s) s = p.b.sn = newState(p, now, p.sk || (p.sk = persona(0.6, 0.5)));
       if (p.hp <= 0 || p.out) { s.dead = true; return; }
-      if (s.dead || s.life !== p.life) { const K = p.sk; s = p.b.sn = newState(p, now, K); s.life = p.life; s.side = rnd() < 0.5 ? 1 : -1; p.b.patrol = null; p.b.route = null; }
-      s.t++;
+      if (s.dead || s.life !== p.life || now - s.lastT > 500) { // 부활했거나, RPG를 들고 다른 봇처럼 움직이다 돌아옴
+        const K = p.sk; s = p.b.sn = newState(p, now, K); s.life = p.life; s.side = rnd() < 0.5 ? 1 : -1; p.b.patrol = null; p.b.route = null; }
+      s.t++; s.lastT = now;
       if (s.next && s.t >= s.nextAt) { // 마음먹은 것이 손에 닿음
         const a = s.act = s.next; s.next = null; s.cmd = a[1]; s.tid = s.slots[0] ? s.slots[0].id : 0; s.tid2 = s.slots[1] ? s.slots[1].id : 0;
         if (a[1] === LOOK.back) { if (s.relFor !== LOOK.back || now > s.relT) { s.relYaw = wrap(p.yaw + s.side * 2.9); s.relT = now + 700; s.side = -s.side; } } else if (a[1] >= LOOK.l1) s.relYaw = wrap(p.yaw + TURN[a[1]]);

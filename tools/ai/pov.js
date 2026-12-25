@@ -6,6 +6,7 @@ const fs = require('fs'), path = require('path'), http = require('http'), { spaw
 const E = process.env, ROOT = path.join(__dirname, '..', '..'), LVL = E.LVL || 'ai3', VS = E.VS || LVL, MAP = E.MAP || 'yard', BOTS = Number(E.BOTS || 4), SECS = Number(E.SECS || 40), FROM = Number(E.FROM || 4), FPS = Number(E.FPS || 20), WHO = Number(E.WHO || 0), W = 960, H = 444;
 function record(seed) {
   const S = boot(path.join(ROOT, 'server.js'), { seed, env: { ROUND_SEC: String(SECS + FROM + 2), SNIPE_SEC: E.SNIPE_SEC } }), host = S.sock(), rec = [], me = [];
+  if ([LVL, VS].some((l) => (S.ev('BOT_LEVELS')[l] || {}).nn) && !S.ev('SNIPE_NET')) throw new Error('신경망을 못 읽음 (public/snipenet.js 또는 NET=)');
   for (const m of [{ t: 'host' }, { t: 'mode', mode: 'ffa' }, { t: 'map', map: MAP }, { t: 'weapon', w: 'sniper' }]) host.say(m);
   for (let i = 0; i < BOTS; i++) host.say({ t: 'bot', op: 'add', team: 'blue', lvl: i === WHO ? LVL : VS });
   host.got.push = (d) => { const m = JSON.parse(d); if (rec.length || (m.t === 'state' && m.phase === 'game')) rec.push([S.now() - 1e12, m]); return 0; };

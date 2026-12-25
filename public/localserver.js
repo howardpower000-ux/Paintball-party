@@ -111,8 +111,8 @@ async function boot() {
   const [src, maps, brain, net] = await Promise.all([
     get(new URL('../server.js', self.location.href)).then((r) => r.text()),
     get(new URL('maps.json', self.location.href)).then((r) => r.json()),
-    get(new URL('snipebrain.js', self.location.href)).then((r) => r.text()).then(lib), // 저격전 AI 봇의 눈 · 손 · 머리
-    get(new URL('snipenet.js', self.location.href)).then((r) => r.text()).then(lib).catch(() => undefined), // 배운 신경망 (없으면 AI 봇만 빠짐)
+    get(new URL('snipebrain.js', self.location.href)).then((r) => r.text()).then(lib).catch(() => undefined), // 저격전 AI 봇의 눈 · 손 · 머리
+    get(new URL('snipenet.js', self.location.href)).then((r) => r.text()).then(lib).catch(() => undefined), // 배운 신경망 (둘 중 하나라도 못 받으면 AI 봇만 빠짐)
   ]);
   const mods = nodeModules(maps);
   mods['./public/snipebrain.js'] = brain; mods['./public/snipenet.js'] = net;

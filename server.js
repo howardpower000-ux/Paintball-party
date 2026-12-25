@@ -11,7 +11,7 @@ const { performance } = require('perf_hooks');
 const { WebSocketServer } = require('ws');
 const qrcode = require('qrcode-generator');
 const MAPS = require('./public/maps.json'); // 개인전(ffa) 경기장과 팀전(team) 경기장
-const SnipeBrain = require('./public/snipebrain.js'); // 저격전 AI 봇의 눈 · 손 · 머리
+const SnipeBrain = (() => { try { return require('./public/snipebrain.js'); } catch { return undefined; } })(); // 저격전 AI 봇의 눈 · 손 · 머리 (웹 혼자 연습에서 못 받았으면 AI 봇만 빠짐)
 const SNIPE_NET = (() => { try { return SnipeBrain.loadNet(require('./public/snipenet.js')); } catch { return null; } })(); // 배운 신경망
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -1532,8 +1532,8 @@ function botSees(p, t, L, now) {
 function botsHear(shooter, now) {
   for (const p of players.values()) {
     if (!p.ai || !p.b || p.hp <= 0 || !isEnemy(p, shooter)) continue;
-    const L = BOT_LEVELS[p.lvl || botLevel];
-    if (L.nn && aiSnipe()) { snipe.hear(p, shooter, now); continue; }
+    const L0 = BOT_LEVELS[p.lvl || botLevel], L = L0.as ? BOT_LEVELS[L0.as] : L0;
+    if (L0.nn && aiSnipe(p)) { snipe.hear(p, shooter, now); continue; }
     if (dist3(shooter.x - p.x, shooter.z - p.z, flY(shooter) - flY(p)) <= L.hear) p.b.heard = { x: shooter.x, z: shooter.z, y: flY(shooter), t: now };
   }
 }
@@ -2650,10 +2650,10 @@ function aceMove(p, b, seen, foe, kind, now, way, ready, duck) {
 
 // ======================= AI 봇 (저격전) =======================
 // 사람처럼 보고 겨누는 봇. 눈 · 손 · 머리는 public/snipebrain.js, 배운 신경망은 public/snipenet.js, 배우는 곳은 tools/ai. 저격전이 아닌 판에서는 as에 적힌 봇처럼 움직임
-const aiSnipe = () => weapon === 'sniper' && !isBr() && !!(SNIPE_NET || aiExt);
+const aiSnipe = (p) => weapon === 'sniper' && !isBr() && !!(SNIPE_NET || aiExt) && !(rpg && rpg.holder === p.id); // 지금 AI 봇답게 움직이는지 (RPG를 들면 as에 적힌 봇처럼)
 let aiExt = false; // 학습장에서만 켬: 신경망 대신 밖에서 결정을 넣어 줌
 const AI_GOAL = { wise: 1, bush: 0.2, loot: 16 }, AI_TEAM = [0, 0, 0, 0, 0];
-const snipe = SnipeBrain.create({
+const snipe = SnipeBrain && SnipeBrain.create({
   players, isEnemy, carrying, inBushS, bushBetween, onGround, rayBlocked, castWorld, settle, useItem, findPath, routeSpots, newBrain, snipeMs,
   get MAP() { return MAP; }, get nav() { return nav; }, get rayHit() { return rayHit; }, get bridgeOpen() { return bridgeOpen; }, get bridgeLeftMs() { return bridgeLeftMs; },
   grid: () => (pgridOf === MAP ? pgrid : physGrid()),
@@ -2689,7 +2689,7 @@ function botsTick(now, dt) {
   }
   for (let k = 0; k < list.length; k++) {
     const p = list[(k + botTurn) % list.length], L = BOT_LEVELS[p.lvl || botLevel];
-    if (L.ace) { if (!p.b) p.b = newBrain(p, now); if (!p.b.aceW) p.b.aceW = new Map(); aceThink(p, now, dt, L); } else if (L.nn && aiSnipe() && !(rpg && rpg.holder === p.id)) snipe.think(p, now, dt, aiExt ? null : SNIPE_NET);
+    if (L.ace) { if (!p.b) p.b = newBrain(p, now); if (!p.b.aceW) p.b.aceW = new Map(); aceThink(p, now, dt, L); } else if (L.nn && aiSnipe(p)) snipe.think(p, now, dt, aiExt ? null : SNIPE_NET);
     else botThink(p, now, dt);
   }
 }
@@ -2763,7 +2763,7 @@ function startGame() {
     if (p.ai) { // AI 봇: 훈련장에서는 쉬고, 깃발 뺏기에서는 공격·수비를 번갈아 맡음
       p.benched = mode === 'train';
       p.b = newBrain(p, Date.now());
-      const nn = BOT_LEVELS[p.lvl || botLevel]; p.sk = nn.nn ? SnipeBrain.persona(nn.sk[0] + Math.random() * (nn.sk[1] - nn.sk[0]), Math.random()) : null; // AI 봇: 판마다 솜씨와 성격이 조금씩 다름
+      const nn = BOT_LEVELS[p.lvl || botLevel]; p.sk = nn.nn && SnipeBrain ? SnipeBrain.persona(nn.sk[0] + Math.random() * (nn.sk[1] - nn.sk[0]), Math.random()) : null; // AI 봇: 판마다 솜씨와 성격이 조금씩 다름
       p.b.role = roleN[p.team]++ % 2 === 1 ? 'def' : 'att'; p.b.roleSet = true;
       if (p.benched) { p.hp = 0; continue; }
     }

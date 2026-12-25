@@ -1,7 +1,7 @@
 # 저격전 AI 봇 학습 (PPO). 진짜 server.js 위에서 기존 봇들 · 자기 자신과 싸우면서, 결과가 좋았던 판단을 더 자주 하게 신경망을 고침
 #   python3 tools/ai/train.py 저장폴더 [--from 이어서.npz] [--steps 100e6] [--minutes 90] [--opt '{"lv":"easy"}'] ...
 # 필요한 것: node, pip install jax optax numpy   (그래픽 카드 없이 CPU 4개로)
-import argparse, json, os, shutil, subprocess, time
+import argparse, json, os, shutil, subprocess, tempfile, time
 import numpy as np
 ap = argparse.ArgumentParser()
 ap.add_argument('out'); ap.add_argument('--from', dest='init'); ap.add_argument('--steps', type=float, default=100e6); ap.add_argument('--minutes', type=float, default=1e9)
@@ -14,7 +14,7 @@ import jax, jax.numpy as jnp, optax
 here = os.path.dirname(os.path.abspath(__file__)); os.makedirs(a.out, exist_ok=True)
 NOBS, HEADS = json.loads(subprocess.check_output(['node', '-e', "const B=require('" + here + "/../../public/snipebrain.js');console.log(JSON.stringify([B.NOBS,B.HEADS]))"]))
 NOUT = sum(HEADS); H = len(HEADS); cuts = np.cumsum([0] + HEADS); lay = json.loads(a.layout); n = sum(q[0] for q in lay); W = a.workers; N = n * W; T = a.T
-shm = f'/dev/shm/snipeai{os.getpid()}'; os.makedirs(shm); procs = []; mo, mr, ma = [], [], []
+shm = tempfile.mkdtemp(prefix='snipeai', dir='/dev/shm' if os.path.isdir('/dev/shm') else None); procs = []; mo, mr, ma = [], [], []
 for i in range(W):
     for nm, b in (('obs', n * NOBS * 4), ('rew', n * 5), ('act', n * H)): open(f'{shm}/{nm}{i}', 'wb').write(bytes(b))
     mo.append(np.memmap(f'{shm}/obs{i}', np.float32, 'r', shape=(n, NOBS))); mr.append(np.memmap(f'{shm}/rew{i}', np.uint8, 'r')); ma.append(np.memmap(f'{shm}/act{i}', np.uint8, 'r+', shape=(n, H)))
@@ -81,7 +81,7 @@ try:
         for i in range(W): cur[i * n:(i + 1) * n] = mo[i]
         key, k = jax.random.split(key); _, _, last = policy(params, m, s, cur, k); t2 = time.time()
         adv, ret = gae(R, V * rsd + rm, C, np.asarray(last) * rsd + rm); adv, ret = np.asarray(adv).reshape(-1), np.asarray(ret).reshape(-1); ok = np.flatnonzero(C.reshape(-1) != 2)
-        ok = ok[:len(ok) // a.mb * a.mb] if len(ok) >= a.mb else ok; adv = (adv - adv[ok].mean()) / (adv[ok].std() + 1e-6); o = O.reshape(-1, NOBS)
+        adv = (adv - adv[ok].mean()) / (adv[ok].std() + 1e-6); o = O.reshape(-1, NOBS)
         data = [jax.jit(nz)(o, m, s), jnp.asarray(A.reshape(-1, H).astype(np.int32)), jnp.asarray(LP.reshape(-1)), jnp.asarray(np.clip(adv, -5, 5)), jnp.asarray((ret - rm) / rsd), jnp.ones(N * T, jnp.float32)]
         ost[1].hyperparams['learning_rate'] = jnp.asarray(lr, jnp.float32); M = max(1, len(ok) // a.mb)
         M = 1 << int(np.log2(M)) if M < 2 else M
@@ -101,7 +101,7 @@ try:
                 for k, v in j.pop('vs').items(): q = vs.setdefault(k, [0, 0]); q[0] += v[0]; q[1] += v[1]
                 for k, v in j.items(): S[k] = S.get(k, 0) + v
             g = max(1, S['alive']); mn = g / 600
-            rec = dict(M=round((steps + base) / 1e6, 2), min=round((time.time() - t0) / 60, 1), kpm=round(S['kills'] / mn, 2), dpm=round(S['deaths'] / mn, 2), acc=round(S['hits'] / max(1, S['shots']), 3), spm=round(S['shots'] / mn, 1), calm=round(S['calm'] / g, 2), flip=round(S['flip'] / g * 10, 2), spin=round(S['spin'] / g * 10, 2), stuck=round(S['stuck'] / g, 3), idle=round(S['idle'] / g, 3), spd=round(S['speed'] / g, 2), blind=round(S['blind'] / max(1, S['shots']), 2), early=round(S['early'] / mn, 1),
+            rec = dict(M=round((steps + base) / 1e6, 2), min=round((time.time() - t0) / 60, 1), kpm=round(S['kills'] / mn, 2), dpm=round(S['deaths'] / mn, 2), acc=round(S['hits'] / max(1, S['shots']), 3), spm=round(S['shots'] / mn, 1), calm=round(S['calm'] / g, 2), flip=round(S['flip'] / g * 10, 2), spin=round(S['spin'] / g * 10, 2), stuck=round(S['stuck'] / g, 3), idle=round(S['idle'] / g, 3), spd=round(S['speed'] / g, 2), blind=round(S['blind'] / max(1, S['shots']), 2), early=round(S['early'] / mn, 1), halt=round(S['halt'] / mn, 1),
                 vs={k: round(v[0] / max(1, v[1]), 2) for k, v in sorted(vs.items())}, r=round(float(R.mean()), 4), vl=round(float(aux[0]), 3), H=round(float(aux[1]), 2), kl=round(float(aux[2]), 4), live=round(live, 2), sps=int(steps / (time.time() - t0)), roll=round(tr / 20, 2), learn=round(tl / 20, 2)); tr = tl = 0.0
             log.write(json.dumps(rec) + '\n'); log.flush(); print(json.dumps(rec), flush=True)
         if a.early and it <= a.early: save(f'{a.out}/e{steps + base}.npz', steps)

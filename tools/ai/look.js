@@ -12,6 +12,7 @@ const yawTo = (dx, dz) => Math.atan2(-dx, -dz), wrap = (d) => Math.atan2(Math.si
 const newR = () => ({ first: [], rot: [], lockN: 0, lockT: 0, flipF: 0, fT: 0, flipC: 0, cT: 0, side: 0, sideN: 0, spd: 0, n: 0, still: 0, shots: 0, k: 0, d: 0, vk: 0, vd: 0, wall: 0 });
 function game({ lvl, vs, map, secs, bots, seed, trace }) {
   const S = boot(path.join(__dirname, '..', '..', 'server.js'), { seed, env: { ROUND_SEC: String(secs), SNIPE_SEC: process.env.SNIPE_SEC } }), host = S.sock(); host.got.push = () => 0;
+  if ([lvl, vs].some((l) => l && (S.ev('BOT_LEVELS')[l] || {}).nn) && !S.ev('SNIPE_NET')) throw new Error('신경망을 못 읽음 (public/snipenet.js 또는 NET=)');
   for (const m of [{ t: 'host' }, { t: 'mode', mode: 'ffa' }, { t: 'map', map }, { t: 'weapon', w: 'sniper' }]) host.say(m);
   for (let i = 0; i < bots; i++) host.say({ t: 'bot', op: 'add', team: 'blue', lvl: vs && i % 2 ? vs : lvl });
   host.say({ t: 'start' });
@@ -21,23 +22,24 @@ function game({ lvl, vs, map, secs, bots, seed, trace }) {
     const L = [...players.values()];
     if (trace) rows.push(L.map((p) => [+p.x.toFixed(2), +p.z.toFixed(2), +p.yaw.toFixed(3), p.hp > 0 ? 1 : 0, p.lastShot === now ? 1 : 0, p.b && p.b.sn && p.b.sn.scoping ? 1 : 0, p.b && p.b.sn ? p.b.sn.act[1] : -1, +(p.y || 0).toFixed(1)]));
     for (const p of L) {
-      const m = M.get(p) || M.set(p, { see: new Map(), yaw: p.yaw, shot: p.lastShot, dir: null, still: 0, foe: -1e9, k: 0, d: 0 }).get(p), mine = p.lvl === lvl;
+      const m = M.get(p) || M.set(p, { see: new Map(), yaw: p.yaw, shot: p.lastShot, dirs: [], flipAt: 0, still: 0, foe: -1e9, k: 0, d: 0 }).get(p), mine = p.lvl === lvl;
       if (p.deaths > m.d) { m.d = p.deaths; const by = find(p.b.hurtBy); if (mine) { R.d++; if (by && by.lvl !== lvl) R.vd++; } else if (by && by.lvl === lvl) R.vk++; }
       if (p.kills > m.k) { if (mine) R.k += p.kills - m.k; m.k = p.kills; }
       if (!mine) continue;
-      if (p.hp <= 0) { m.see.clear(); m.x = undefined; m.dir = null; m.still = 0; m.shot = p.lastShot; m.yaw = p.yaw; continue; }
+      if (p.hp <= 0) { m.see.clear(); m.x = undefined; m.dirs = []; m.still = 0; m.shot = p.lastShot; m.yaw = p.yaw; continue; }
       if (m.x === undefined) { m.x = p.x; m.z = p.z; m.yaw = p.yaw; continue; }
-      const rot = Math.abs(wrap(p.yaw - m.yaw)) / 0.033; R.rot.push(rot); let vis = null;
+      const rot = Math.abs(wrap(p.yaw - m.yaw)) / 0.033, half = p.b && p.b.sn ? 0.89 - 0.745 * p.b.sn.zoom : 0.89; R.rot.push(rot); let vis = null; // (조준경을 켠 AI 봇은 동그란 구멍만 봄)
       for (const t of L) {
         if (t === p) continue; const dx = t.x - p.x, dz = t.z - p.z, ang = wrap(yawTo(dx, dz) - p.yaw), ty = t.y || 0, py = p.y || 0;
-        const ok = t.hp > 0 && Math.abs(ang) < 0.89 && !(t.invisUntil > now) && !(inBush(t.x, t.z, ty) && Math.hypot(dx, dz) > 3.5) && (canSee(p.x, p.z, t.x, t.z, 1.0 + ty, py) || canSee(p.x, p.z, t.x, t.z, 1.45 + ty, py)), s = m.see.get(t.id);
+        const ok = t.hp > 0 && Math.abs(ang) < half && !(t.invisUntil > now) && !(inBush(t.x, t.z, ty) && Math.hypot(dx, dz) > 3.5) && (canSee(p.x, p.z, t.x, t.z, 1.0 + ty, py) || canSee(p.x, p.z, t.x, t.z, 1.45 + ty, py)), s = m.see.get(t.id);
         if (ok) { if (!s) m.see.set(t.id, { from: now, last: now, shot: false, ang }); else { s.last = now; const w = Math.abs(wrap(yawTo(dx, dz) - s.dir)) / 0.033; if (w > 0.1) { R.lockT++; if (Math.abs(ang) < 0.007) R.lockN++; } s.ang = ang; } m.see.get(t.id).dir = yawTo(dx, dz); m.foe = now; vis = t; }
         else if (s && now - s.last > 1500) m.see.delete(t.id);
       }
-      if (p.lastShot !== m.shot) { m.shot = p.lastShot; R.shots++; let b = null; for (const s of m.see.values()) if (!s.shot && now - s.last < 400) { if (!b || s.from > b.from) b = s; } if (b && now - b.from < 6000) R.first.push((now - b.from) / 1000); for (const s of m.see.values()) s.shot = true; }
+      if (p.lastShot !== m.shot) { m.shot = p.lastShot; R.shots++; let b = null; for (const s of m.see.values()) if (now - s.last < 400) { if (!b || Math.abs(s.ang) < Math.abs(b.ang)) b = s; } if (b && !b.shot && now - b.from < 6000) R.first.push((now - b.from) / 1000); for (const s of m.see.values()) s.shot = true; }
       const vx = (p.x - m.x) / 0.033, vz = (p.z - m.z) / 0.033, v = Math.hypot(vx, vz), fight = now - m.foe < 1000; if (v < 12) { R.spd += v; R.n++; }
       if (fight) R.fT++; else R.cT++;
-      if (v > 2) { const d = [vx / v, vz / v]; if (m.dir && d[0] * m.dir[0] + d[1] * m.dir[1] < 0 && now - m.flipAt > 60) { m.flipAt = now; if (fight) R.flipF++; else R.flipC++; } if (!m.flipAt) m.flipAt = now; m.dir = d; if (!fight) { R.sideN++; if (d[0] * -Math.sin(p.yaw) + d[1] * -Math.cos(p.yaw) < 0.5) R.side++; } }
+      if (v > 2) { const d = [vx / v, vz / v]; const o = m.dirs[0]; if (m.dirs.length === 8 && o && d[0] * o[0] + d[1] * o[1] < 0 && now - m.flipAt > 250) { m.flipAt = now; if (fight) R.flipF++; else R.flipC++; } if (!fight) { R.sideN++; if (d[0] * -Math.sin(p.yaw) + d[1] * -Math.cos(p.yaw) < 0.5) R.side++; } }
+      m.dirs.push(v > 2 && v < 12 ? [vx / v, vz / v] : null); if (m.dirs.length > 8) m.dirs.shift(); // 방향은 0.23초 전과 견줌 (스틱을 부드럽게 미는 봇도 똑같이 셈)
       m.still = v < 0.5 ? m.still + 1 : 0; if (!fight && m.still > 45) R.still++;
       m.x = p.x; m.z = p.z; m.yaw = p.yaw;
     }

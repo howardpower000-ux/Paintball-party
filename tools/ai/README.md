@@ -23,17 +23,18 @@
 
 ## 상과 벌 (`env.js`의 `W0`)
 
+- 상대: 자기 자신(솜씨 · 성격이 다른 사본) · 기존 봇 보통~종말 · **사람 흉내**(같은 몸으로 달려들기 · 흔들기 · 치고 빠지기 · 자리 잡기, `script`). 기존 봇만 상대하면 봇에게만 잘하게 돼요.
 - 잡으면 +1, 쓰러지면 -0.45 (숨는 성격일수록 더 아파함), 보호막을 깨면 +0.35
 - 거점 · 깃발 점수, 상대를 모를 때 길을 따라가면 조금씩 상
-- 사람답지 않은 짓은 벌: 방향을 자꾸 뒤집기, 이유 없이 빙빙 돌기, 벽에 비비기, 걷는 쪽을 안 보기, 한곳에 눌러앉기, 조준경을 하염없이 켜 두기, 아무도 없는데 쏘기
+- 사람답지 않은 짓은 벌: 방향을 자꾸 뒤집기, 짧게 섰다 걸었다 하기, 이유 없이 빙빙 돌기, 벽에 비비기, 걷는 쪽을 안 보기, 한곳에 눌러앉기, 조준경을 하염없이 켜 두기, 아무도 없는데 쏘기
 
 ## 다시 배우게 하기
 
 ```
 pip install jax optax numpy
 python3 tools/ai/train.py /tmp/run1 --minutes 50 --mb 4096 --hidden 256,160
-python3 tools/ai/train.py /tmp/run2 --from /tmp/run1/last.npz --minutes 30 --lr 2e-4 --mb 4096 --hidden 256,160   # 이어서
-python3 tools/ai/export.py /tmp/run1/last.npz
+python3 tools/ai/train.py /tmp/run2 --from /tmp/run1/last.npz --minutes 30 --lr 2e-4 --mb 4096 --hidden 256,160   # 이어서 (건너뛰면 아래에서 run1을 내보냄)
+python3 tools/ai/export.py /tmp/run2/last.npz
 VS=hell node tools/ai/look.js ai1 ai2 ai3
 ```
 

@@ -27,8 +27,26 @@ function boot() {
   return ev;
 }
 
-const LV = { easy: ['normal', 'hard', 'hell', 'inferno', 'abyss'], mix: ['normal', 'hard', 'hard', 'hell', 'hell', 'inferno', 'abyss', 'god', 'god', 'beyond', 'doom'] };
-const W0 = { kill: 1, die: 0.45, dieCamp: 0.4, dent: 0.35, dented: 0.3, goal: 1, way: 0.012, hunt: 0.012, face: 0.006, spin: 0.003, spinF: 0.0008, flip: 0.008, flipF: 0.003, move: 0.002, lookc: 0.0018, stuck: 0.012, idle: 0.008, sit: 0.012, peer: 0.006, blind: 0.04, miss: 0.02, early: 0.012, scope: 0.004, wall: 0.004 };
+const LV = { easy: ['normal', 'hard', 'hell', 'inferno', 'abyss'], mix: ['normal', 'hard', 'hard', 'hell', 'hell', 'inferno', 'abyss', 'god', 'god', 'beyond', 'doom', '사람:달려들기', '사람:달려들기', '사람:흔들기', '사람:흔들기', '사람:치고빠지기', '사람:치고빠지기', '사람:자리잡기'] };
+// 사람 흉내 상대: 몸(눈 · 손)은 배우는 봇과 같고, 노는 방식만 정해져 있음. 기존 봇에게만 익숙해지지 않게 섞음 (사람은 봇보다 훨씬 많이 흔들고 달려듦)
+const { LOOK } = Brain, wrap = (d) => Math.atan2(Math.sin(d), Math.cos(d)), scrap = new Float32Array(NOBS);
+function script(b, w) {
+  const p = b.p, s = p.b && p.b.sn, now = clock.now; if (!(p.hp > 0) || !s || s.life !== p.life) return;
+  w.snipe.observe(p, now, scrap, 0); if (b.life !== p.life) { b.life = p.life; b.swayT = 0; b.stay = now + 4000 + Math.random() * 6000; b.press = 0; }
+  const e = s.slots[0], on = e && e.on, ms = w.ms, ready = now - (p.snipeAt || 0) >= ms - 120, style = b.l.slice(3), dir = (x, z) => 1 + ((Math.round(wrap(p.yaw - Math.atan2(-(x - p.x), -(z - p.z))) / (Math.PI / 4)) + 8) & 7);
+  let mv = 0, look = on ? LOOK.foe : e ? LOOK.corner : s.snd && now - s.snd.t < 3000 ? LOOK.sound : LOOK.way, trig = 0;
+  if (on) {
+    const d = Math.hypot(e.x - p.x, e.z - p.z) || 1; if (now > b.swayT) { b.side = -(b.side || (Math.random() < 0.5 ? 1 : -1)); b.swayT = now + (style === '흔들기' ? 250 + Math.random() * 400 : 350 + Math.random() * 550); }
+    if (style === '달려들기') mv = b.side > 0 ? (d > 6 ? 2 : 3) : d > 6 ? 8 : 7; else if (style === '흔들기') mv = b.side > 0 ? (d < 8 ? 4 : 3) : d < 8 ? 6 : 7;
+    else if (style === '치고빠지기') { if (ready) mv = b.side > 0 ? 3 : 7; else { let k0 = 0; for (let k = 0; k < 8; k++) if (scrap[NOBS - 1 - 16 + 8 + k] < 0) { k0 = k + 1; break; } mv = k0 || (b.side > 0 ? 4 : 6); } } else mv = p.hp < 60 || !ready ? (b.side > 0 ? 3 : 7) : 0;
+    const l = 0.1, er = wrap(Math.atan2(-(e.x + e.vx * l - p.x), -(e.z + e.vz * l - p.z)) - p.yaw) / Math.atan2(0.56, d), held = b.press ? now - b.press : 0;
+    trig = ready ? 1 : 0; if (b.press && held > 150 && Math.abs(er) < (held > 900 ? 1 : 0.55)) trig = 0;
+  } else if (b.press && now - b.press < 900) trig = 1;
+  if (!on) { const g = style === '달려들기' && e && s.foePath ? s.foePath[0] : s.way && s.way[s.wi]; if (style === '치고빠지기' && e && now - (p.snipeAt || 0) < ms - 300) mv = 0; else if (g && !(style === '자리잡기' && now > b.stay)) mv = dir(g[0], g[1]); }
+  if (trig && !b.press) b.press = now; else if (!trig) b.press = 0;
+  w.snipe.decide(p, mv, look, trig);
+}
+const W0 = { kill: 1, die: 0.45, dieCamp: 0.4, dent: 0.35, dented: 0.3, goal: 1, way: 0.012, hunt: 0.012, face: 0.006, spin: 0.003, spinF: 0.0008, flip: 0.008, flipF: 0.003, halt: 0.015, move: 0.002, lookc: 0.0018, stuck: 0.012, idle: 0.008, sit: 0.012, peer: 0.006, blind: 0.04, miss: 0.02, early: 0.012, scope: 0.004, wall: 0.004 };
 class World {
   constructor(L, S, o) {
     Object.assign(this, { L, S, o, W: Object.assign({}, W0, o.W), ev: boot(), a: [], left: 0 });
@@ -39,7 +57,8 @@ class World {
   reset(first) {
     const o = this.o, pick = (l) => l[Math.floor(Math.random() * l.length)], all = this.L + this.S >= 4;
     this.mode = all && Math.random() < (o.team === undefined ? 0.35 : o.team) ? pick(['team', 'dm', 'ctf']) : 'ffa';
-    const ok = Object.keys(MAPS).filter((id) => (!o.maps || o.maps.includes(id)) && this.supports(id, this.mode === 'dm' ? 'team' : this.mode)); this.map = pick(ok.concat(ok.filter((id) => !MAPS[id].floors))); // 한 층 맵을 두 배 자주
+    const can = () => Object.keys(MAPS).filter((id) => (!o.maps || o.maps.includes(id)) && this.supports(id, this.mode === 'dm' ? 'team' : this.mode)); let ok = can(); if (!ok.length) { this.mode = 'ffa'; ok = can(); }
+    this.map = pick(ok.concat(ok.filter((id) => !MAPS[id].floors))); // 한 층 맵을 두 배 자주
     this.ms = Math.random() < 0.7 ? 1100 : Math.round(400 * Math.exp(Math.random() * 2.2));
     this.set(this.mode, this.map, this.ms); this.team = this.mode !== 'ffa';
     const list = []; for (let k = 0; k < this.L; k++) list.push(null);
@@ -47,15 +66,17 @@ class World {
     for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
     this.a = []; this.bots = [];
     if (this.team && list.length % 2) { if (list.length < 6) list.push(pick(lv)); }
-    list.forEach((l, i) => { const p = this.addAiBot(this.team && i % 2 ? 'red' : 'blue', l || 'ai2'); if (l) this.bots.push({ p, l, d: 0 }); else this.a.push({ p, k: 0, d: 0, sh: 0, yaw: 0, still: 0, act: [0, 0, 0], shots: 0, dead: true, hx: 0, hz: 0, sx: 0 }); });
+    list.forEach((l, i) => { const p = this.addAiBot(this.team && i % 2 ? 'red' : 'blue', l && !l.startsWith('사람:') ? l : 'ai2'); if (l) this.bots.push({ p, l, d: 0, script: l.startsWith('사람:') }); else this.a.push({ p, k: 0, d: 0, sh: 0, yaw: 0, still: 0, act: [0, 0, 0], shots: 0, dead: true, hx: 0, hz: 0, sx: 0 }); });
     this.startGame();
     for (const q of this.a) { q.p.sk = Brain.persona(o.skill === undefined ? Math.random() : o.skill, o.aggr === undefined ? Math.random() : o.aggr); q.yaw = q.p.yaw; this.snipe.think(q.p, clock.now, 0.033, null); }
+    for (const b of this.bots) if (b.script) { b.p.sk = Brain.persona(0.5 + 0.5 * Math.random(), Math.random()); this.snipe.think(b.p, clock.now, 0.033, null); }
     this.left = (first ? Math.random() : 1) * (o.secs || 150) * 1000 / DT / EVERY;
   }
 }
-const MODES = ['ffa', 'team', 'dm', 'ctf'], STAT = ['steps', 'alive', 'kills', 'deaths', 'shots', 'hits', 'calm', 'flip', 'spin', 'stuck', 'idle', 'speed', 'scope', 'blind', 'early', 'selfk'];
+const MODES = ['ffa', 'team', 'dm', 'ctf'], STAT = ['steps', 'alive', 'kills', 'deaths', 'shots', 'hits', 'calm', 'flip', 'spin', 'stuck', 'idle', 'speed', 'scope', 'blind', 'early', 'halt'];
 class Fleet {
   constructor(layout, seed, o = {}) {
+    let sd = (Number(seed) || 1) >>> 0; Math.random = () => { sd = (sd + 0x6D2B79F5) | 0; let t = Math.imul(sd ^ (sd >>> 15), 1 | sd); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; // 같은 씨앗이면 같은 판
     this.o = o; this.w = layout.map(([l, s]) => new World(l, s, o)); this.N = layout.reduce((s, q) => s + q[0], 0); this.clear();
     for (const w of this.w) w.reset(true);
   }
@@ -69,6 +90,7 @@ class Fleet {
       const p = q.p; q.was = p.hp > 0 && !!p.b.sn && p.b.sn.life === p.life; q.k = p.kills; q.sc = p.score; q.d = p.deaths; q.sh = p.shield || 0; q.yaw = p.yaw; q.act0 = q.was ? p.b.sn.act : null; q.shots = q.was ? p.b.sn.shots : 0; q.early = q.was ? p.b.sn.early : 0; q.x = p.x; q.z = p.z;
       if (q.was) w.snipe.decide(p, act[i * 3], act[i * 3 + 1], act[i * 3 + 2]); i++;
     }
+    for (const w of this.w) for (const b of w.bots) if (b.script) script(b, w);
     const t0 = clock.now;
     for (let n = 0; n < EVERY; n++) { clock.now += DT; for (const w of this.w) w.tick(); }
     i = 0;
@@ -102,6 +124,7 @@ class Fleet {
     else if (e && !e.on && s.foePath) r += W.hunt * (K.aggr * 1.3 - 0.3) * Math.max(-0.7, Math.min(0.7, toward(s.foePath[0])));
     // 사람다운 몸가짐
     if (a[0] !== b[0]) { r -= W.move; if (a[0] && b[0]) { const d = Math.abs(a[0] - b[0]), g = Math.min(d, 8 - d); if (g >= 3) { r -= calm ? W.flip : W.flipF; S.flip++; } } }
+    if (!a[0] !== !b[0]) { if (now - (q.goAt || 0) < 600 && !s.pressed && now - (p.lastShot || 0) > 500) { r -= calm ? W.halt : W.halt * 0.4; S.halt++; } q.goAt = now; } // 섰다 걸었다를 짧게 되풀이
     if (a[1] !== b[1]) r -= W.lookc;
     r -= dyaw * (calm ? W.spin : W.spinF); S.spin += dyaw;
     if (s.stuck > 0.2) { r -= W.stuck; S.stuck++; }
