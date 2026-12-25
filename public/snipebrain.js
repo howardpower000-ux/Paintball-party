@@ -34,7 +34,7 @@
   const gauss = () => { let u = 0; while (!u) u = Math.random(); return sqrt(-2 * Math.log(u)) * cos(2 * PI * Math.random()); };
   const D8 = Array.from({ length: 8 }, (_, k) => [sin(k * PI / 4), cos(k * PI / 4)]); // [오른쪽, 앞]
 
-  // 사람마다 다른 손과 성격. skill 0(처음 해 보는 사람) ~ 1(아주 잘하는 사람), aggr 0(숨어서 기다림) ~ 1(쫓아다님)
+  // 사람마다 다른 손과 성격. skill 0(서투른 사람) ~ 1(아주 잘하는 사람), 0보다 작으면 손만 더 느리고 부정확해짐(싸우는 방법은 0과 같음). aggr 0(숨어서 기다림) ~ 1(쫓아다님)
   function persona(skill, aggr) {
     return {
       skill, aggr,
@@ -311,7 +311,7 @@
       o[i++] = clamp(ry, -2, 2); o[i++] = clamp(rp * 4, -2, 2); o[i++] = clamp(s.py, -3, 3); o[i++] = clamp((s.planAt - now) / 200, 0, 1.5); o[i++] = (p.pitch || 0) * 4;
       o[i++] = min(2, (now - (p.lastShot || 0)) / 1000); o[i++] = min(3, (now - s.seenAny) / 2000); o[i++] = min(1, s.stuck); o[i++] = p.b.hurtAt ? exp(-(now - p.b.hurtAt) / 1000) : 0; o[i++] = G.inBushS(p.x, p.z, py) ? 1 : 0;
       // 성격 · 솜씨 · 방금 하던 것
-      o[i++] = K.skill * 2 - 1; o[i++] = K.aggr * 2 - 1;
+      o[i++] = max(0, K.skill) * 2 - 1; o[i++] = K.aggr * 2 - 1;
       const tm = G.team(p); for (let k = 0; k < 5; k++) o[i++] = tm[k]; // 팀 경기 · 거점 · 깃발 뺏기 · 깃발 들었음 · 거점 안
       let al = null, ad = 1e9; if (tm[0]) for (const t of players.values()) if (t !== p && t.hp > 0 && t.connected && !G.isEnemy(p, t)) { const d = hypot(t.x - p.x, t.z - p.z); if (d < ad) { ad = d; al = t; } }
       if (al) { o[i++] = 1; rel(al.x - p.x, al.z - p.z); o[i++] = min(2, ad / 15); } else for (let k = 0; k < 4; k++) o[i++] = 0;

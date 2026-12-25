@@ -887,8 +887,8 @@ const BOT_LEVELS = {
   impossible: { label: '불가능', ace: 1, react: 0, sigma: 0, distK: 0, lead: 1, head: 1, strafe: 1, fov: 360, hear: 0, retreat: 0, turn: 45, scope: 0, keep: 0, wise: 1, bush: 0, aim: 2, mem: 5000, rate: 1, fly: 1, loot: 26, sight: 130 },
   // AI 봇 (저격전): 더 센 봇이 아니라 사람 같은 봇. 사람처럼 보고 겨누는 법은 public/snipebrain.js, 싸우는 법은 기존 봇들 · 자기 자신과 싸우며 스스로 배움 (tools/ai)
   //   nn 신경망 봇 · sk 솜씨 범위 (0 처음 해 보는 사람 ~ 1 아주 잘하는 사람. 봇마다 이 안에서 아무 값) · as 저격전이 아닌 판에서 대신 움직일 봇
-  ai1: { label: 'AI 초보', nn: 1, sk: [0, 0.25], as: 'normal' },
-  ai2: { label: 'AI 보통', nn: 1, sk: [0.4, 0.65], as: 'hard' },
+  ai1: { label: 'AI 초보', nn: 1, sk: [-0.7, -0.4], as: 'normal' },
+  ai2: { label: 'AI 보통', nn: 1, sk: [0.15, 0.4], as: 'hard' },
   ai3: { label: 'AI 고수', nn: 1, sk: [0.85, 1], as: 'hell' },
 };
 const BOT_NAMES = ['번개', '도토리', '망고', '콩떡', '호떡', '감자', '치즈', '모찌', '쿠키', '두부', '라떼', '젤리', '만두', '누룽지'];
