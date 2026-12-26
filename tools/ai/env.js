@@ -73,7 +73,7 @@ function script(b, w) {
 }
 const W0 = { kill: 1, die: 0.45, dieCamp: 0.4, dent: 0.35, dented: 0.3, goal: 1, way: 0.012, hunt: 0.012, face: 0.006, spin: 0.003, spinF: 0.0008, flip: 0.008, flipF: 0.003, halt: 0.015, move: 0.002, lookc: 0.0018, stuck: 0.012, idle: 0.008, sit: 0.012, peer: 0.006, blind: 0.04, miss: 0.02, early: 0.012, scope: 0.004, wall: 0.004, probe: 0.08, peek: 0.015 };
 const BOT = (l) => l !== '예전' && !l.startsWith('사람:'); // 게임에 있는 기존 봇인지
-const band = (o) => { if (!o.bands) return Math.random(); const u = Math.random(), f = (a, b) => a + (b - a) * Math.random(); return u < 0.5 ? f(0.85, 1) : u < 0.73 ? f(0.15, 0.4) : u < 0.88 ? f(-0.7, -0.4) : f(0, 1); }; // 옵션 bands: 게임에서 쓰는 솜씨(server.js의 ai1~ai3)를 더 자주
+const band = (o) => { if (!o.bands) return Math.random(); const u = Math.random(), f = (a, b) => a + (b - a) * Math.random(); return u < 0.5 ? f(0.85, 1) : u < 0.73 ? f(0.15, 0.4) : u < 0.88 ? f(-0.9, -0.6) : f(0, 1); }; // 옵션 bands: 게임에서 쓰는 솜씨(server.js의 ai1~ai3)를 더 자주
 const hand = (l, o) => { const u = Math.random(); return l.startsWith('사람:') ? { direct: u < (o.direct || 0), fast: u >= (o.direct || 0) && u < (o.direct || 0) + (o.fast || 0) } : {}; };
 const LOSS = {}, met = (l, k) => { const q = LOSS[l] || (LOSS[l] = [0, 0]); q[k]++; if (q[0] + q[1] > 200) { q[0] /= 2; q[1] /= 2; } }; // 상대마다 [이긴 수, 진 수] (옵션 adapt: 자주 지는 상대를 더 자주 만남)
 class World {
