@@ -12,7 +12,7 @@ ap.add_argument('--hidden', default='192,128'); ap.add_argument('--vhidden', def
 ap.add_argument('--bc', type=float, default=1.0) # 시킨 걸음(env.js force)을 흉내 내는 세기
 ap.add_argument('--idle', type=float, default=0.3) # 보이는 상대가 없을 때의 엉뚱함(ent)은 이만큼만. 한가할 때 헤매는 것보다 싸울 때 이것저것 해 보는 것이 중요함
 ap.add_argument('--sure', type=float, default=3e-4) # 한 가지만 너무 굳게 믿지 않게 함 (싸울 때 다른 때 쏴 보기를 아예 안 하게 되는 것을 막음). ent와 같이 줄어듦
-ap.add_argument('--since', type=float, default=0); ap.add_argument('--until', type=float, default=0) # 시계로 정한 시작 · 끝 (초). 중간에 멈췄다 다시 켜도 줄어드는 속도가 이어짐
+ap.add_argument('--since', type=float, default=0); ap.add_argument('--until', type=float, default=0); ap.add_argument('--stop', type=float, default=0) # 시계로 정한 시작 · 끝 (초). 중간에 멈췄다 다시 켜도 줄어드는 속도가 이어짐. stop은 그만둘 때만 앞당김
 a = ap.parse_args()
 if a.until and not a.since: a.since = time.time() # 끝낼 때만 주면 지금부터 줄어듦
 import jax, jax.numpy as jnp, optax
@@ -87,7 +87,7 @@ O = np.zeros((T, N, NV), np.float32); A = np.zeros((T, N, H), np.uint8); LP = np
 rs = np.random.default_rng(a.seed); key = jax.random.PRNGKey(a.seed + 7); sync(); steps = 0; it = 0; t0 = time.time(); total = int(a.steps); log = open(a.out + '/log.jsonl', 'a'); print(f'배우는 봇 {N}, 한 번에 {N * T}걸음, 입력 {NOBS}', flush=True)
 cur = np.zeros((N, NV), np.float32); row = np.arange(N)[:, None]; off = cuts[:H][None]; tr = tl = 0.0; klv = 0.0
 try:
-    while steps < total and time.time() - t0 < a.minutes * 60 and not (a.until and time.time() > a.until):
+    while steps < total and time.time() - t0 < a.minutes * 60 and not (a.until and time.time() > a.until) and not (a.stop and time.time() > a.stop):
         f = min(1, max(0, (time.time() - a.since) / (a.until - a.since))) if a.until else max(steps / total, (time.time() - t0) / (a.minutes * 60)); lr = a.lr * (a.lr1 / a.lr) ** f; ent = a.ent * (a.ent1 / a.ent) ** f; t1 = time.time(); m, s = stats(); rm, rsd = norm['rm'], norm['rs']
         for t in range(T):
             for i in range(W): O[t, i * n:(i + 1) * n] = mo[i]

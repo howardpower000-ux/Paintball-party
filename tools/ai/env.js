@@ -31,12 +31,19 @@ const LV = { duel: ['사람:달려들기', '사람:흔들기', '사람:치고빠
   long: ['normal', 'hard', 'hell', 'hell', 'inferno', 'abyss', 'god', 'god', 'beyond', 'doom', '사람:달려들기', '사람:달려들기', '사람:흔들기', '사람:흔들기', '사람:흔들기', '사람:흔들기', '사람:잔흔들기', '사람:치고빠지기', '사람:치고빠지기', '사람:자리잡기', '사람:부시', '사람:부시', '예전', '예전', '예전', '예전', '예전'] }; // 사람:둥지 = 한 덤불에 계속 숨어 쏘고, 죽어도 그 덤불로 되돌아감 · '예전' = 전에 배운 신경망들 (옵션 past). 지금 자기 자신에게만 통하는 버릇이 안 생기게
 // 사람 흉내 상대: 몸(눈 · 손)은 배우는 봇과 같고, 노는 방식만 정해져 있음. 기존 봇에게만 익숙해지지 않게 섞음 (사람은 봇보다 훨씬 많이 흔들고 달려듦)
 LV.nest = LV.long.concat(Array(7).fill('사람:둥지'));
+LV.league = LV.nest.concat(Array(14).fill('약점')); // '약점' = 지금 봇을 이기는 법만 배운 신경망들 (옵션 huntDir, league.sh가 만듦)
+LV.hunt = ['예전'];                                  // 약점 찾는 봇을 키울 때: pastDir에 이길 봇 하나만 넣음
 const { LOOK } = Brain, wrap = (d) => Math.atan2(Math.sin(d), Math.cos(d)), scrap = new Float32Array(NOBS);
 const fast = () => ({ skill: 1, aggr: Math.random(), react: 0.45 + Math.random() * 0.35, theta: 0.03 + Math.random() * 0.03, jit: 0.0035, slow: 0.3 + Math.random() * 0.3, stick: 0.05 }); // 손이 아주 빠른 사람 (humancheck의 good쯤)
+const NN = (l) => l === '예전' || l === '약점', AGGR = { camp: [0, 0.2], rush: [0.8, 1] }; // 약점 찾는 봇은 배울 때의 성격 그대로 (파일 이름 끝의 -camp · -rush)
 const past = (o) => { // 전에 배운 신경망 목록: 옵션 past = [파일, …] 또는 pastDir = 폴더 (밤새 새 저장본이 들어오면 저절로 섞임)
   if (o.pastDir && (o.pastN = (o.pastN || 0) + 1) % 50 === 1) o.past = fs.readdirSync(o.pastDir).filter((f) => f.endsWith('.js')).map((f) => path.join(o.pastDir, f)).filter((f) => pastNet(f) || console.error('못 쓰는 예전 신경망(크기가 다름)', f));
   return o.past || [];
 };
+const hunters = (o) => { // 약점 찾은 봇들. 우리를 잘 이기는 것일수록 자주 만남
+  if (o.huntDir && (o.huntN = (o.huntN || 0) + 1) % 50 === 1) o.hunt = fs.readdirSync(o.huntDir).filter((f) => f.endsWith('.js')).map((f) => path.join(o.huntDir, f)).filter(pastNet);
+  return o.hunt || [];
+}, hunter = (o) => { const L = hunters(o); for (;;) { const f = L[Math.floor(Math.random() * L.length)], [a, b] = LOSS[f] || [0, 0]; if (Math.random() < Math.max(0.15, 1.3 * (b + 4) / (a + b + 8))) return f; } };
 const nets = new Map(), pastNet = (f) => { if (!nets.has(f)) nets.set(f, Brain.loadNet(require(path.resolve(f)))); return nets.get(f); }, out3 = [0, 0, 0];
 // 눈으로 바로 따라가 겨누는 손 (humancheck의 good과 같은 숫자: 보고 0.26초 뒤부터, 0.15초 늦게 보며, 빗나감이 0.45m 안이면 쏨). 학습장에만 있음
 function direct(b, w) {
@@ -81,9 +88,10 @@ function script(b, w) {
   w.snipe.decide(p, mv, look, trig);
 }
 const W0 = { kill: 1, die: 0.45, dieCamp: 0.4, dent: 0.35, dented: 0.3, goal: 1, way: 0.012, hunt: 0.012, face: 0.006, spin: 0.003, spinF: 0.0008, flip: 0.008, flipF: 0.003, halt: 0.015, move: 0.002, lookc: 0.0018, stuck: 0.012, idle: 0.008, sit: 0.012, peer: 0.006, blind: 0.04, miss: 0.02, early: 0.012, scope: 0.004, wall: 0.004, probe: 0.08, peek: 0.015 };
-const BOT = (l) => l !== '예전' && !l.startsWith('사람:'); // 게임에 있는 기존 봇인지
+const BOT = (l) => !NN(l) && !l.startsWith('사람:'); // 게임에 있는 기존 봇인지
 const band = (o) => { if (!o.bands) return Math.random(); const u = Math.random(), f = (a, b) => a + (b - a) * Math.random(); return u < 0.5 ? f(0.85, 1) : u < 0.73 ? f(-0.06, 0.19) : u < 0.88 ? f(-1.2, -0.9) : f(0, 1); }; // 옵션 bands: 게임에서 쓰는 솜씨(server.js의 ai1~ai3)를 더 자주
 const hand = (l, o) => { const u = Math.random(); return l.startsWith('사람:') ? { direct: u < (o.direct || 0), fast: u >= (o.direct || 0) && u < (o.direct || 0) + (o.fast || 0) } : {}; };
+const among = ([a, b]) => a + (b - a) * Math.random();
 const LOSS = {}, met = (l, k) => { const q = LOSS[l] || (LOSS[l] = [0, 0]); q[k]++; if (q[0] + q[1] > 200) { q[0] /= 2; q[1] /= 2; } }; // 상대마다 [이긴 수, 진 수] (옵션 adapt: 자주 지는 상대를 더 자주 만남)
 class World {
   constructor(L, S, o) {
@@ -100,15 +108,15 @@ class World {
     this.ms = Math.random() < 0.7 ? 1100 : Math.round(400 * Math.exp(Math.random() * 2.2));
     this.set(this.mode, this.map, this.ms); this.team = this.mode !== 'ffa';
     const list = []; for (let k = 0; k < this.L; k++) list.push(null);
-    const min = this.team ? Math.max(0, 4 - this.L) : this.L === 1 ? 1 : 0, n = this.S ? min + Math.floor(Math.random() * (this.S - min + 1)) : 0, lv = LV[o.lv || 'mix'].filter((l) => l !== '예전' || past(o).length); for (let k = 0; k < n; k++) list.push(foe(lv));
+    const min = this.team ? Math.max(0, 4 - this.L) : this.L === 1 ? 1 : 0, n = this.S ? min + Math.floor(Math.random() * (this.S - min + 1)) : 0, lv = LV[o.lv || 'mix'].filter((l) => (l !== '예전' || past(o).length) && (l !== '약점' || hunters(o).length)); for (let k = 0; k < n; k++) list.push(foe(lv));
     for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
     this.a = []; this.bots = [];
     if (this.team && list.length % 2) { if (list.length < 6) list.push(foe(lv)); }
     if (!(MAPS[this.map].bushes || []).length) list.forEach((l, i) => { if (l === '사람:둥지') list[i] = '사람:자리잡기'; });
-    list.forEach((l, i) => { const p = this.addAiBot(this.team && i % 2 ? 'red' : 'blue', l && BOT(l) ? l : 'ai2'); if (l) this.bots.push({ p, l, d: 0, script: !BOT(l), ...hand(l, o), net: l === '예전' ? pastNet(pick(o.past)) : null }); else this.a.push({ p, k: 0, d: 0, sh: 0, yaw: 0, still: 0, act: [0, 0, 0], shots: 0, dead: true, hx: 0, hz: 0, sx: 0 }); });
+    list.forEach((l, i) => { const f = l === '예전' ? pick(o.past) : l === '약점' ? hunter(o) : null, p = this.addAiBot(this.team && i % 2 ? 'red' : 'blue', l && BOT(l) ? l : 'ai2'); if (l) this.bots.push({ p, l, d: 0, script: !BOT(l), ...hand(l, o), net: f && pastNet(f), f: l === '약점' ? f : null, v: l === '약점' ? '약점:' + path.basename(f, '.js') : l }); else this.a.push({ p, k: 0, d: 0, sh: 0, yaw: 0, still: 0, act: [0, 0, 0], shots: 0, dead: true, hx: 0, hz: 0, sx: 0 }); });
     this.startGame();
-    for (const q of this.a) { q.p.sk = Brain.persona(o.skill === undefined ? band(o) : o.skill, o.aggr === undefined ? Math.random() : o.aggr); q.yaw = q.p.yaw; this.snipe.think(q.p, clock.now, 0.033, null); }
-    for (const b of this.bots) if (b.script) { b.p.sk = b.direct ? { ...fast(), react: 0.25 } : b.fast ? fast() : Brain.persona((b.net ? 0.3 : 0.5) + (b.net ? 0.7 : 0.5) * Math.random(), Math.random()); if (b.l === '사람:부시') b.p.sk.hide = 0.9; else if (b.script && !b.net) b.p.sk.hide = 0.04; this.snipe.think(b.p, clock.now, 0.033, null); }
+    for (const q of this.a) { q.p.sk = Brain.persona(o.skills ? among(o.skills) : o.skill === undefined ? band(o) : o.skill, o.aggrs ? among(o.aggrs) : o.aggr === undefined ? Math.random() : o.aggr); q.yaw = q.p.yaw; this.snipe.think(q.p, clock.now, 0.033, null); }
+    for (const b of this.bots) if (b.script) { b.p.sk = b.direct ? { ...fast(), react: 0.25 } : b.fast ? fast() : b.f ? Brain.persona(among([0.7, 1]), among(AGGR[b.f.replace(/.*-|\.js$/g, '')] || [0, 1])) : b.net && o.foeSkill ? Brain.persona(among(o.foeSkill), Math.random()) : Brain.persona((b.net ? 0.3 : 0.5) + (b.net ? 0.7 : 0.5) * Math.random(), Math.random()); if (b.l === '사람:부시') b.p.sk.hide = 0.9; else if (b.script && !b.net) b.p.sk.hide = 0.04; this.snipe.think(b.p, clock.now, 0.033, null); }
     this.left = (first ? Math.random() : 1) * (o.secs || 150) * 1000 / DT / EVERY;
   }
 }
@@ -161,12 +169,12 @@ class Fleet {
     i = 0;
     for (const w of this.w) {
       w.left--; const over = w.left <= 0;
-      for (const b of w.bots) if (b.p.deaths > b.d) { b.d = b.p.deaths; const by = b.p.b.hurtBy, q = w.a.find((c) => c.p.id === by); if (q) { (this.vs[b.l] || (this.vs[b.l] = [0, 0]))[0]++; met(b.l, 0); } }
+      for (const b of w.bots) if (b.p.deaths > b.d) { b.d = b.p.deaths; const by = b.p.b.hurtBy, q = w.a.find((c) => c.p.id === by); if (q) { (this.vs[b.v] || (this.vs[b.v] = [0, 0]))[0]++; met(b.l, 0); if (b.f) met(b.f, 0); } }
       for (const q of w.a) {
         const p = q.p; let r = 0; flag[i] = 2;
         if (q.was) {
           S.steps++; flag[i] = over ? 2 : 0; r = this.reward(w, q, t0);
-          if (p.deaths > q.d) { flag[i] = 1; const bl = w.bots.find((b) => b.p.id === p.b.hurtBy); if (bl) { (this.vs[bl.l] || (this.vs[bl.l] = [0, 0]))[1]++; met(bl.l, 1); } }
+          if (p.deaths > q.d) { flag[i] = 1; const bl = w.bots.find((b) => b.p.id === p.b.hurtBy); if (bl) { (this.vs[bl.v] || (this.vs[bl.v] = [0, 0]))[1]++; met(bl.l, 1); if (bl.f) met(bl.f, 1); } }
         }
         rew[i] = r; i++;
       }
