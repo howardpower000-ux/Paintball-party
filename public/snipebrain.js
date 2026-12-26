@@ -20,11 +20,12 @@
   const HEAR_SHOT = 45, HEAR_STEP = 14;
   const MEM_MS = 8000, HEARD_MS = 4000; // 본 자리 · 소리만 들은 자리를 기억하는 시간
   const MOVES = 9;            // 0 멈춤, 1~8 = 보는 쪽 기준 여덟 방향 (1 앞, 3 오른쪽, 5 뒤, 7 왼쪽)
-  const LOOK = { hold: 0, foe: 1, foe2: 2, corner: 3, sound: 4, way: 5, l1: 6, r1: 7, l2: 8, r2: 9, back: 10 }, LOOKS = 11;
-  const TURN = [0, 0, 0, 0, 0, 0, 0.35, -0.35, 1.1, -1.1, Math.PI];
+  const LOOK = { hold: 0, foe: 1, foe2: 2, corner: 3, sound: 4, way: 5, l1: 6, r1: 7, l2: 8, r2: 9, back: 10, bush: 11 }, LOOKS = 12; // bush: 덤불 하나를 골라 겨눔 (안에 누가 있는지는 모름)
+  const TURN = [0, 0, 0, 0, 0, 0, 0.35, -0.35, 1.1, -1.1, Math.PI, 0];
   const HEADS = [MOVES, LOOKS, 2], NOUT = MOVES + LOOKS + 2;
-  const RAYS = 16, LOWS = 8, SLOTS = 3, SLOT_N = 20, SELF_N = 24, WAY_N = 10, HIDE = 8, TEAM_N = 11;
-  const NOBS = SELF_N + 2 + TEAM_N + NOUT + RAYS + LOWS * 2 + SLOTS * SLOT_N + 10 + WAY_N + 7 + HIDE * 2 + 1;
+  const RAYS = 16, LOWS = 8, SLOTS = 3, SLOT_N = 20, SELF_N = 24, WAY_N = 10, HIDE = 8, TEAM_N = 11, BUSHES = 3, BUSH_N = 10, BUSH_FAR = 40, SWAY_N = 2;
+  const FOE_AT = SELF_N + 2 + TEAM_N + NOUT + RAYS + LOWS * 2, HIDE_AT = FOE_AT + SLOTS * SLOT_N + 10 + WAY_N + 7; // 첫 상대 · 숨을 자리 칸이 시작하는 번호
+  const NOBS = HIDE_AT + HIDE * 2 + 1 + BUSHES * BUSH_N + 1 + SWAY_N;
   const { PI, sin, cos, atan2, hypot, min, max, abs, exp, sqrt, floor } = Math;
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v), lerp = (a, b, t) => a + (b - a) * t;
   const wrap = (d) => d - 2 * PI * Math.round(d / (2 * PI)); // (폰이 이상한 각도를 보내도 멈추지 않게 반복문을 안 씀)
@@ -33,14 +34,14 @@
   const gauss = () => { let u = 0; while (!u) u = Math.random(); return sqrt(-2 * Math.log(u)) * cos(2 * PI * Math.random()); };
   const D8 = Array.from({ length: 8 }, (_, k) => [sin(k * PI / 4), cos(k * PI / 4)]); // [오른쪽, 앞]
 
-  // 사람마다 다른 손과 성격. skill 0(처음 해 보는 사람) ~ 1(아주 잘하는 사람), aggr 0(숨어서 기다림) ~ 1(쫓아다님)
+  // 사람마다 다른 손과 성격. skill 0(서투른 사람) ~ 1(아주 잘하는 사람), 0보다 작으면 손만 더 느리고 부정확해짐(싸우는 방법은 0과 같음). aggr 0(숨어서 기다림) ~ 1(쫓아다님)
   function persona(skill, aggr) {
     return {
       skill, aggr,
-      react: lerp(2.1, 0.62, skill),     // 알아채는 데 걸리는 시간 배수 (1 = 화면 가운데 가까이에서 0.2초 + 생각 · 손 0.12초)
-      theta: lerp(0.38, 0.085, skill),     // 휙 돌릴 때 빗나가는 정도 (돌린 각에 비례)
-      jit: lerp(0.017, 0.0032, skill),    // 손끝이 떨리는 정도 (rad, 조준경에서는 0.4배)
-      slow: lerp(1.55, 0.78, skill),       // 손놀림 시간 배수
+      react: lerp(2.1, 0.45, skill),     // 알아채는 데 걸리는 시간 배수 (1 = 화면 가운데 가까이에서 0.2초 + 생각 · 손 0.12초)
+      theta: lerp(0.38, 0.055, skill),     // 휙 돌릴 때 빗나가는 정도 (돌린 각에 비례)
+      jit: lerp(0.017, 0.0026, skill),    // 손끝이 떨리는 정도 (rad, 조준경에서는 0.4배)
+      slow: lerp(1.55, 0.56, skill),       // 손놀림 시간 배수
       stick: lerp(0.115, 0.05, skill),     // 스틱을 가운데에서 끝까지 미는 시간 (초)
     };
   }
@@ -50,7 +51,7 @@
       K, t: 0, life: p.life, act: [0, 5, 0], next: null, nextAt: 0, cmd: LOOK.way, tid: 0, tid2: 0, relYaw: 0, side: 1,
       mx: 0, mz: 0, wob: 0, sw: [], trav: 0, swEnd: 0, planAt: 0, py: 0, pp: 0, zoom: 0, scoping: false, scopeAt: 0, pressed: false,
       en: new Map(), slots: [null, null, null], snd: null, step: null, way: null, wayAt: 0, wayG: null, wi: 0, foePath: null, foeAt: 0, foeKey: 0, corner: null,
-      vx: 0, vz: 0, still: 0, hold: false, tx: 0, ty: 0, stuck: 0, shots: 0, early: 0, seenAny: now, ax: 0, ay: 0, atw: 0,
+      vx: 0, vz: 0, still: 0, hold: false, duty: false, free: 0, out: null, oi: 0, ot: 0, pin: 0, px: 0, pz: 0, tx: 0, ty: 0, stuck: 0, bl: null, bs: [], buAt: 0, bk: -1, box: 0, boh: 1, bc: new Map(), probe: 0, probeK: -1, probeNew: 0, shots: 0, early: 0, seenAny: now, ax: 0, ay: 0, atw: 0,
     };
   }
 
@@ -83,9 +84,38 @@
       if (G.MAP.decks && onDeck(x, z) && !onDeck(p.x, p.z)) return G.bridgeOpen && G.bridgeLeftMs > 2500;
       return true;
     }
+    function duty(p, s, now) { // 거점 · 깃발 판에서 맡은 곳으로 가는 중인지. 싸울 상대가 없으면 곧장 가고, 깃발을 들었으면 상대가 보여도 달림 (안 그러면 싸우기만 하고 깃발을 안 집음)
+      const T = G.team(p); if (!(T[1] || T[2]) || s.hold || !s.way) return false;
+      return !!T[3] || !s.slots.some((e) => e && (e.on || (e.src && now - e.at < 1500)));
+    }
+    // 틈에 낀 것 같을 때(길 안내가 벽 너머를 가리키는 자리 등): 진짜 몸으로 갈 수 있는 곳을 가까운 데부터 더듬어, 가장 가까운 트인 자리까지의 길을 찾음
+    const RQ = 0.2, RN = 61, rAt = new Int32Array(RN * RN), roomy = (x, z, y) => { for (const [u, v] of D8) { collide(x + u * 0.5, z + v * 0.5, y); if (abs(X - x - u * 0.5) + abs(Z - z - v * 0.5) > 0.01) return false; } return true; };
+    function wayOut(p, drop) {
+      const list = [[p.x, p.z, p.y || 0, -1, 0]], turn = floor(rnd() * 8), key = (x, z) => { const i = Math.round((x - p.x) / RQ) + 30, j = Math.round((z - p.z) / RQ) + 30; return i >= 0 && j >= 0 && i < RN && j < RN ? j * RN + i : -1; };
+      rAt.fill(0); rAt[key(p.x, p.z)] = 1;
+      for (let n = 0; n < list.length; n++) {
+        const [x, z, y, , l] = list[n];
+        if (l > 2.4 && hypot(x - p.x, z - p.z) > 1.2 && roomy(x, z, y)) { const out = []; for (let k = n; k > 0; k = list[k][3]) out.push([list[k][0], list[k][1]]); return out.reverse(); }
+        for (let k = 0; k < 8; k++) {
+          const [u, v] = D8[(k + turn) % 8]; collide(x + u * RQ, z + v * RQ, y); const nx = X, nz = Z, c = key(nx, nz); if (c < 0 || rAt[c] || !firm(p, nx, nz)) continue;
+          const ny = G.MAP.floors && G.floorY ? G.floorY(nx, nz, y) : y; if (ny < y - 0.6 && !drop) continue;
+          rAt[c] = 1; list.push([nx, nz, ny, n, l + hypot(nx - x, nz - z)]);
+        }
+      }
+      return null;
+    }
+    function unpin(p, s, dt, pushing) { // 2m 안에서 벽만 민 시간이 모두 1.6초가 되면 트인 자리로 걸어 나옴
+      if (s.out) { s.ot -= dt; while (s.oi < s.out.length && hypot(s.out[s.oi][0] - p.x, s.out[s.oi][1] - p.z) < 0.35) s.oi++; if (s.oi < s.out.length && s.ot > 0) return s.out[s.oi]; s.out = null; s.wayAt = 0; s.pin = 0; return null; }
+      if (hypot(p.x - s.px, p.z - s.pz) > 2) { s.px = p.x; s.pz = p.z; s.pin = 0; } else if (pushing) s.pin += dt;
+      if (s.pin > 1.6) { s.pin = 0; s.out = wayOut(p, false) || wayOut(p, true); s.oi = 0; s.ot = 3; }
+      return null;
+    }
     function walk(p, s, dt) {
       const K = s.K, a = s.act[0]; let tx = 0, tz = 0;
       if (a) { tx = D8[a - 1][0]; tz = D8[a - 1][1]; }
+      if (s.stuck > 0.8) s.free = 2.5; else if (s.free > 0) s.free -= dt; // 맡은 곳으로 가다 끼면 잠깐 신경망이 알아서 빠져나옴
+      const o = unpin(p, s, dt, s.stuck > 0), w0 = !o && s.duty && !(s.free > 0) && s.way && s.way[s.wi], go = o || w0 && ((p.y || 0) - (w0[2] || 0) > 1.2 && hypot(w0[0] - p.x, w0[1] - p.z) < 1.5 ? w0 : ahead(p, s, 1.5)); // (아래층으로 뛰어내리는 곳은 그 자리까지 곧장)
+      if (go) { const dx = go[0] - p.x, dz = go[1] - p.z, l = hypot(dx, dz), sy = sin(p.yaw), cy = cos(p.yaw); if (l > (o ? 0.05 : 0.3)) { tx = (cy * dx - sy * dz) / l; tz = (-sy * dx - cy * dz) / l; } }
       const deck = G.MAP.decks && G.bridgeOpen && G.bridgeLeftMs < 2200 ? onDeck(p.x, p.z) : null;
       if (deck) { const k = p.x - deck.x0 < deck.x1 - p.x ? -1 : 1; tx = cos(p.yaw) * k; tz = -sin(p.yaw) * k; } // 곧 접힐 다리 위: 가까운 땅으로 뜀
       const lim = dt / K.stick, dx = tx - s.mx, dz = tz - s.mz, l = hypot(dx, dz);
@@ -122,7 +152,7 @@
       }
       return -1;
     }
-    function enemy(s, t) { let e = s.en.get(t.id); if (!e) s.en.set(t.id, e = { id: t.id, p: t, life: -1, aw: 0, rt: 1, on: false, onAt: 0, off: 0, spot: 0, hint: [-1, -1, -1, -1], x: 0, z: 0, y: 0, vx: 0, vz: 0, at: -1e9, src: 0, shot: -1e9, ang: 0, sx: 0, sz: 0, h: 1.05 }); e.p = t; return e; }
+    function enemy(s, t) { let e = s.en.get(t.id); if (!e) s.en.set(t.id, e = { id: t.id, p: t, life: -1, aw: 0, rt: 1, on: false, onAt: 0, off: 0, spot: 0, hint: [-1, -1, -1, -1], x: 0, z: 0, y: 0, vx: 0, vz: 0, side: 0, turnAt: 0, leg: 0, at: -1e9, src: 0, shot: -1e9, ang: 0, sx: 0, sz: 0, h: 1.05 }); e.p = t; return e; }
     function look(p, s, now, dt) {
       const half = lerp(FOV, FOV_SCOPE, s.zoom), high = lerp(FOV_UP, FOV_SCOPE, s.zoom), K = s.K;
       for (const [id, e] of s.en) if (!e.p.connected || e.p.benched || e.p.out || players.get(e.p.key) !== e.p) { e.on = false; s.en.delete(id); } // 나간 사람은 잊음
@@ -143,8 +173,9 @@
           if (!e.on) {
             const c = ang / (s.zoom > 0.5 ? 0.3 : 0.9), near = now - e.at < 5000 ? 0.75 : 1; // 있을 줄 알던 상대는 빨리 알아챔
             const T = K.react * e.rt * near * (0.2 + 0.2 * min(1, c * c) + 0.16 * clamp((d - 14) / 40, 0, 1)) * (k >= 2 ? 1.25 : 1);
-            e.aw += dt * (e.aw === 0 ? 1.5 : 1) / T;
-            if (e.aw >= 1) { e.aw = 1; e.on = true; e.onAt = now; }
+            const T1 = max(T, 0.13 * e.rt); // 아무리 잘하는 사람도 보고 쏘기까지 0.2초쯤은 걸림
+            e.aw += dt * (e.aw === 0 ? 1.5 : 1) / T1;
+            if (e.aw >= 1) { e.aw = 1; e.on = true; e.onAt = now; e.side = 0; e.leg = 0; e.turnAt = now; }
           }
           e.off = 0;
         } else { e.off += dt; if (e.on) { if (e.off > 0.12) { e.on = false; e.aw = 0.4; } } else if (e.aw > 0) e.aw = max(0, e.aw - dt / 0.5); }
@@ -152,7 +183,8 @@
           const tr = t.trail, n = tr ? tr.length : 0;
           if (n > LAG * 2 + 1) { const a = tr[n - 1 - LAG], b = tr[n - 1 - LAG * 2]; e.vx = (a[0] - b[0]) / (LAG * dt); e.vz = (a[1] - b[1]) / (LAG * dt); e.x = a[0]; e.z = a[1]; } else { e.x = t.x; e.z = t.z; e.vx = e.vz = 0; }
           e.y = t.y || 0; e.at = now; e.src = 1; s.seenAny = now;
-          const l = d || 1, q = SPOT[e.spot]; e.sx = -dz / l * q[0]; e.sz = dx / l * q[0]; e.h = q[1];
+          const l = d || 1, lat = (dz * e.vx - dx * e.vz) / l, sd = lat > 1.5 ? 1 : lat < -1.5 ? -1 : 0; if (sd && sd !== e.side) { e.leg = e.side ? now - e.turnAt : 0; e.side = sd; e.turnAt = now; }
+          const q = SPOT[e.spot]; e.sx = -dz / l * q[0]; e.sz = dx / l * q[0]; e.h = q[1];
         }
         // 발소리
         if (!e.on && (s.t + t.id * 3) % 12 === 0 && d < HEAR_STEP && hypot(t.vx || 0, t.vz || 0) > 2.5) heard(p, s, t, now, 0.3, 0.25, 0);
@@ -200,6 +232,27 @@
       L.sort((a, b) => a.w - b.w); s.slots[0] = L[0] || null; s.slots[1] = L[1] || null; s.slots[2] = L[2] || null;
     }
 
+    // ---------- 덤불: 어디에 있는지는 화면에 보이지만, 안에 누가 있는지는 모름 ----------
+    // s.bs = 볼 만한 덤불 셋 (가깝고 앞에 있는 것부터), s.bc = 덤불마다 마지막으로 살펴본 때 (쏴 봤거나 코앞에서 들여다봄)
+    function bushes(p, s, now) {
+      const B = G.MAP.bushes; s.bs.length = 0; if (!B || !B.length) return;
+      if (now >= s.buAt) {
+        s.buAt = now + 350 + rnd() * 100; s.bl = [];
+        for (let k = 0; k < B.length; k++) {
+          const b = B[k], dx = b.x - p.x, dz = b.z - p.z, d = hypot(dx, dz); if (d > BUSH_FAR || d < b.r) continue;
+          if (!sight(p, b.x - dx / d * b.r * 0.5, b.z - dz / d * b.r * 0.5, 1.1)) continue;
+          if (d < 3.4 && abs(wrap(yawTo(dx, dz) - p.yaw)) < FOV) s.bc.set(k, now);
+          s.bl.push({ k, b, w: 0, d: 0, a: 0 });
+        }
+      }
+      for (const q of s.bl) { const dx = q.b.x - p.x, dz = q.b.z - p.z; q.d = hypot(dx, dz) || 1; q.a = wrap(yawTo(dx, dz) - p.yaw); q.w = (q.d + 6) * (1 + 0.8 * abs(q.a)) * (q.k === s.bk ? 0.7 : 1) * (now - (s.bc.get(q.k) || -1e9) < 15000 ? 3 : 1); }
+      s.bl.sort((a, b) => a.w - b.w); for (const q of s.bl) if (q.d > q.b.r && s.bs.push(q) === BUSHES) break;
+    }
+    function probed(p, s, d, now) { // 방금 쏜 줄이 지나간 덤불은 살펴본 것으로 침
+      if (!s.bl) return;
+      for (const q of s.bl) { const dx = q.b.x - p.x, dz = q.b.z - p.z, l = hypot(d[0], d[2]) || 1, a = (dx * d[0] + dz * d[2]) / l, c = abs(dx * d[2] - dz * d[0]) / l, h = EYE + (p.y || 0) + d[1] / l * a; if (a > 0 && c < q.b.r * 0.85 && h > 0 && h < 1.8) { s.probe = now; s.probeK = q.k; s.probeNew = now - (s.bc.get(q.k) || -1e9); s.bc.set(q.k, now); } }
+    }
+
     // ---------- 손: 화면을 쓸어 고개 돌리기 ----------
     // 지금 보려는 곳 → s.ax · s.ay(방향) · s.atw(이만큼 가까우면 됐음) · 움직이는 상대면 따라가는 빠르기
     let WY = 0;
@@ -210,15 +263,20 @@
         const lead = LAG * TICK / 1000 + (now - foe.at) / 1000, x = foe.x + foe.vx * lead + foe.sx, z = foe.z + foe.vz * lead + foe.sz, dx = x - p.x, dz = z - p.z, d = max(0.8, hypot(dx, dz));
         const h = foe.h > 1.2 ? foe.h : (foe.p.shield > 0 && s.K.skill > 0.5 ? 1.4 : 1.1);
         s.ax = yawTo(dx, dz); s.ay = atan2(foe.y + h - EYE - (p.y || 0), d); s.atw = 0.42 * atan2(0.56, d);
-        const rx = foe.vx - s.vx, rz = foe.vz - s.vz; WY = (dz * -rx + dx * rz) / (d * d); // 방향이 바뀌는 빠르기 (내가 움직이는 것까지)
+        const rx = foe.vx - s.vx, rz = foe.vz - s.vz; WY = (dz * rx - dx * rz) / (d * d); // yawTo가 바뀌는 빠르기 (내가 움직이는 것까지)
         return true;
+      }
+      const bu = c === LOOK.bush && s.bk >= 0 && G.MAP.bushes && G.MAP.bushes[s.bk];
+      if (bu && hypot(bu.x - p.x, bu.z - p.z) > bu.r) { // 덤불 속 어림잡은 자리
+        const b = bu, dx = b.x - p.x, dz = b.z - p.z, d = hypot(dx, dz), x = dx - dz / d * s.box * b.r, z = dz + dx / d * s.box * b.r;
+        s.ax = yawTo(x, z); s.ay = atan2(s.boh - EYE - (p.y || 0), d); s.atw = 0.6 * atan2(0.5, d); WY = (dx * s.vz - dz * s.vx) / (d * d) * (d > 2 ? 1 : 0); return true;
       }
       let q = null; if (c < LOOK.l1 && c !== LOOK.hold) s.atw = 0.07;
       if (foe || (c === LOOK.corner && s.corner)) q = c === LOOK.corner || (foe && s.slots[0] === foe) ? s.corner : foe && now - foe.at < MEM_MS ? [foe.x, foe.z, foe.y] : null;
       else if (c === LOOK.sound) { const a = s.snd, b = s.step, v = a && (!b || a.t >= b.t - 700) ? a : b; if (v && now - v.t < 4000 && now - v.t > 150) q = [v.x, v.z, v.y]; }
-      const way = !q; if (way && c !== LOOK.hold && c < LOOK.l1) q = ahead(p, s, 7); // 볼 상대가 없으면 가는 쪽 (계단에서도 하늘은 안 봄)
-      if (q) { const dx = q[0] - p.x, dz = q[1] - p.z, d = hypot(dx, dz); if (d > 0.7) { s.ax = yawTo(dx, dz); s.ay = G.MAP.floors ? clamp(atan2((q[2] || 0) + 1.2 - EYE - (p.y || 0), max(2, d)), -0.45, way ? 0.22 : 0.5) : 0; if (c === LOOK.corner) { s.atw = 0.03; WY = (dz * s.vx - dx * s.vz) / (d * d) * (d > 2 ? 1 : 0); } return true; } }
-      if (c >= LOOK.l1) { s.ax = s.relYaw; s.ay = 0; return true; }
+      const way = !q; if (way && c !== LOOK.hold && (c < LOOK.l1 || c === LOOK.bush)) q = ahead(p, s, 7); // 볼 상대가 없으면 가는 쪽 (계단에서도 하늘은 안 봄)
+      if (q) { const dx = q[0] - p.x, dz = q[1] - p.z, d = hypot(dx, dz); if (d > 0.7) { s.ax = yawTo(dx, dz); s.ay = G.MAP.floors ? clamp(atan2((q[2] || 0) + 1.2 - EYE - (p.y || 0), max(2, d)), -0.45, way ? 0.22 : 0.5) : 0; if (c === LOOK.corner) { s.atw = 0.03; WY = (dx * s.vz - dz * s.vx) / (d * d) * (d > 2 ? 1 : 0); } return true; } }
+      if (c >= LOOK.l1 && c !== LOOK.bush) { s.ax = s.relYaw; s.ay = 0; return true; }
       return false;
     }
     function ahead(p, s, far) { // 가는 길로 far(m) 앞
@@ -259,7 +317,7 @@
         s.scoping = false;
         if (now - (p.snipeAt || 0) >= G.snipeMs()) {
           const cp = cos(p.pitch), d = [-sin(p.yaw) * cp, sin(p.pitch), -cos(p.yaw) * cp];
-          if (G.shoot(p, now, { o: [p.x, EYE + (p.y || 0), p.z], d })) s.shots++;
+          if (G.shoot(p, now, { o: [p.x, EYE + (p.y || 0), p.z], d })) { s.shots++; probed(p, s, d, now); s.box = gauss() * 0.3; s.boh = 0.9 + rnd() * 0.4; }
         } else s.early++; // 아직 준비가 안 됐는데 뗌
       }
       s.pressed = press;
@@ -269,7 +327,8 @@
     // ---------- 신경망이 보는 것 ----------
     function observe(p, now, o, i0) {
       const s = p.b.sn, K = s.K, y = p.yaw, sy = sin(y), cy = cos(y), py = p.y || 0; let i = i0;
-      route(p, s, now); pickSlots(s, now, p);
+      route(p, s, now); pickSlots(s, now, p); bushes(p, s, now);
+      s.duty = duty(p, s, now);
       const e0 = s.slots[0]; if (e0) chase(p, s, e0, now); else s.corner = null;
       const rel = (dx, dz) => { const l = hypot(dx, dz) || 1; o[i++] = (cy * dx - sy * dz) / l; o[i++] = (-sy * dx - cy * dz) / l; }; // [오른쪽, 앞]
       const cool = max(0, (p.snipeAt || 0) + G.snipeMs() - now) / 1000;
@@ -282,7 +341,7 @@
       o[i++] = clamp(ry, -2, 2); o[i++] = clamp(rp * 4, -2, 2); o[i++] = clamp(s.py, -3, 3); o[i++] = clamp((s.planAt - now) / 200, 0, 1.5); o[i++] = (p.pitch || 0) * 4;
       o[i++] = min(2, (now - (p.lastShot || 0)) / 1000); o[i++] = min(3, (now - s.seenAny) / 2000); o[i++] = min(1, s.stuck); o[i++] = p.b.hurtAt ? exp(-(now - p.b.hurtAt) / 1000) : 0; o[i++] = G.inBushS(p.x, p.z, py) ? 1 : 0;
       // 성격 · 솜씨 · 방금 하던 것
-      o[i++] = K.skill * 2 - 1; o[i++] = K.aggr * 2 - 1;
+      o[i++] = max(0, K.skill) * 2 - 1; o[i++] = K.aggr * 2 - 1;
       const tm = G.team(p); for (let k = 0; k < 5; k++) o[i++] = tm[k]; // 팀 경기 · 거점 · 깃발 뺏기 · 깃발 들었음 · 거점 안
       let al = null, ad = 1e9; if (tm[0]) for (const t of players.values()) if (t !== p && t.hp > 0 && t.connected && !G.isEnemy(p, t)) { const d = hypot(t.x - p.x, t.z - p.z); if (d < ad) { ad = d; al = t; } }
       if (al) { o[i++] = 1; rel(al.x - p.x, al.z - p.z); o[i++] = min(2, ad / 15); } else for (let k = 0; k < 4; k++) o[i++] = 0;
@@ -319,6 +378,15 @@
         for (let r = 0; r < 2; r++) for (let k = 0; k < HIDE; k++) { const a = y - k * PI / 4, R = r ? 2.8 : 1.3, x = p.x - sin(a) * R, z = p.z - cos(a) * R; o[i++] = !G.stand(p, x, z) ? 0 : shown(x, z) ? 1 : -1; }
         o[i++] = shown(p.x, p.z) ? 1 : -1;
       } else for (let k = 0; k < HIDE * 2 + 1; k++) o[i++] = 0;
+      // 덤불 셋: 어디에 있는지 · 조준이 얼마나 벗어났는지 · 언제 살펴봤는지 · 그쪽에서 마지막으로 봤거나(1) 소리가 났는지(0.5)
+      for (let k = 0; k < BUSHES; k++) {
+        const q = s.bs[k]; if (!q) { for (let j = 0; j < BUSH_N; j++) o[i++] = 0; continue; }
+        const b = q.b, w = atan2(b.r * 0.7, max(1, q.d)); let clue = 0; for (const e of s.en.values()) if (!e.on && now - e.at < (e.src ? MEM_MS : HEARD_MS) && hypot(e.x - b.x, e.z - b.z) < b.r + 1.2) clue = max(clue, e.src ? 1 : 0.5);
+        o[i++] = 1; rel(b.x - p.x, b.z - p.z); o[i++] = q.d / 30; o[i++] = exp(-q.d / 7); o[i++] = b.r / 2.5; o[i++] = clamp(q.a / w, -4, 4); o[i++] = abs(q.a) < w ? 1 : 0; o[i++] = exp(-(now - (s.bc.get(q.k) || -1e9)) / 10000); o[i++] = clue;
+      }
+      o[i++] = exp(-(now - (s.probe || -1e9)) / 20000);
+      // 보이는 상대가 좌우로 흔드는 박자: 방향을 바꾼 지 얼마나 됐는지 · 지난번에 한쪽으로 얼마나 갔는지
+      if (e0 && e0.on) { o[i++] = min(3, (now - e0.turnAt) / 400); o[i++] = min(3, e0.leg / 400); } else { o[i++] = 0; o[i++] = 0; }
       return i - i0;
     }
     // 신경망이 고른 것 [걷기, 보기, 단추]를 손에 전함 (조금 뒤에 움직임)
@@ -330,11 +398,11 @@
       let s = p.b.sn; if (!s) s = p.b.sn = newState(p, now, p.sk || (p.sk = persona(0.6, 0.5)));
       if (p.hp <= 0 || p.out) { s.dead = true; return; }
       if (s.dead || s.life !== p.life || now - s.lastT > 500) { // 부활했거나, RPG를 들고 다른 봇처럼 움직이다 돌아옴
-        const K = p.sk; s = p.b.sn = newState(p, now, K); s.life = p.life; s.side = rnd() < 0.5 ? 1 : -1; p.b.patrol = null; p.b.route = null; }
+        const K = p.sk, { bc, probe } = s; s = p.b.sn = newState(p, now, K); s.bc = bc; s.probe = probe; s.life = p.life; s.side = rnd() < 0.5 ? 1 : -1; p.b.patrol = null; p.b.route = null; }
       s.t++; s.lastT = now;
       if (s.next && s.t >= s.nextAt) { // 마음먹은 것이 손에 닿음
         const a = s.act = s.next; s.next = null; s.cmd = a[1]; s.tid = s.slots[0] ? s.slots[0].id : 0; s.tid2 = s.slots[1] ? s.slots[1].id : 0;
-        if (a[1] === LOOK.back) { if (s.relFor !== LOOK.back || now > s.relT) { s.relYaw = wrap(p.yaw + s.side * 2.9); s.relT = now + 700; s.side = -s.side; } } else if (a[1] >= LOOK.l1) s.relYaw = wrap(p.yaw + TURN[a[1]]);
+        if (a[1] === LOOK.back) { if (s.relFor !== LOOK.back || now > s.relT) { s.relYaw = wrap(p.yaw + s.side * 2.9); s.relT = now + 700; s.side = -s.side; } } else if (a[1] === LOOK.bush) { const k = s.bs[0] ? s.bs[0].k : -1; if (k !== s.bk) { s.bk = k; s.box = gauss() * 0.3; s.boh = 0.9 + rnd() * 0.4; } } else if (a[1] >= LOOK.l1) s.relYaw = wrap(p.yaw + TURN[a[1]]);
         s.relFor = a[1];
       }
       look(p, s, now, dt); hand(p, s, now, dt); walk(p, s, dt); trigger(p, s, now, dt);
@@ -367,5 +435,5 @@
       let a = 0; for (let h = 0; h < 3; h++) { out[h] = pick(x, a, HEADS[h], 1); a += HEADS[h]; }
     };
   }
-  return { NOBS, HEADS, EVERY, LOOK, persona, create, loadNet };
+  return { NOBS, HEADS, EVERY, LOOK, FOE_AT, HIDE_AT, HIDE, persona, create, loadNet };
 });

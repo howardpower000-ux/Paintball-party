@@ -887,8 +887,8 @@ const BOT_LEVELS = {
   impossible: { label: '불가능', ace: 1, react: 0, sigma: 0, distK: 0, lead: 1, head: 1, strafe: 1, fov: 360, hear: 0, retreat: 0, turn: 45, scope: 0, keep: 0, wise: 1, bush: 0, aim: 2, mem: 5000, rate: 1, fly: 1, loot: 26, sight: 130 },
   // AI 봇 (저격전): 더 센 봇이 아니라 사람 같은 봇. 사람처럼 보고 겨누는 법은 public/snipebrain.js, 싸우는 법은 기존 봇들 · 자기 자신과 싸우며 스스로 배움 (tools/ai)
   //   nn 신경망 봇 · sk 솜씨 범위 (0 처음 해 보는 사람 ~ 1 아주 잘하는 사람. 봇마다 이 안에서 아무 값) · as 저격전이 아닌 판에서 대신 움직일 봇
-  ai1: { label: 'AI 초보', nn: 1, sk: [0, 0.25], as: 'normal' },
-  ai2: { label: 'AI 보통', nn: 1, sk: [0.4, 0.65], as: 'hard' },
+  ai1: { label: 'AI 초보', nn: 1, sk: [-0.9, -0.6], as: 'normal' },
+  ai2: { label: 'AI 보통', nn: 1, sk: [0.15, 0.4], as: 'hard' },
   ai3: { label: 'AI 고수', nn: 1, sk: [0.85, 1], as: 'hell' },
 };
 const BOT_NAMES = ['번개', '도토리', '망고', '콩떡', '호떡', '감자', '치즈', '모찌', '쿠키', '두부', '라떼', '젤리', '만두', '누룽지'];
@@ -2653,14 +2653,18 @@ function aceMove(p, b, seen, foe, kind, now, way, ready, duck) {
 const aiSnipe = (p) => weapon === 'sniper' && !isBr() && !!(SNIPE_NET || aiExt) && !(rpg && rpg.holder === p.id); // 지금 AI 봇답게 움직이는지 (RPG를 들면 as에 적힌 봇처럼)
 let aiExt = false; // 학습장에서만 켬: 신경망 대신 밖에서 결정을 넣어 줌
 const AI_GOAL = { wise: 1, bush: 0.2, loot: 16 }, AI_TEAM = [0, 0, 0, 0, 0];
+function aiBush(p, now, foe) { // 개인전: 가끔 덤불에 숨어 기다림 (숨는 성격일수록 자주). 쏘고 나면 자리를 옮김
+  const b = p.b, a = b.amb, K = p.sk || {}; if (a && (p.lastShot || 0) > a.from) a.shot = true; if (foe && !a) return null;
+  AI_GOAL.bush = K.hide !== undefined ? K.hide : 0.06 + 0.26 * (1 - (K.aggr === undefined ? 0.5 : K.aggr)); const g = bushGoal(p, AI_GOAL, now); AI_GOAL.bush = 0.2; return g;
+}
 const snipe = SnipeBrain && SnipeBrain.create({
-  players, isEnemy, carrying, inBushS, bushBetween, onGround, rayBlocked, castWorld, settle, useItem, findPath, routeSpots, newBrain, snipeMs,
+  players, isEnemy, carrying, inBushS, bushBetween, onGround, floorY, rayBlocked, castWorld, settle, useItem, findPath, routeSpots, newBrain, snipeMs,
   get MAP() { return MAP; }, get nav() { return nav; }, get rayHit() { return rayHit; }, get bridgeOpen() { return bridgeOpen; }, get bridgeLeftMs() { return bridgeLeftMs; },
   grid: () => (pgridOf === MAP ? pgrid : physGrid()),
   wet: () => !!(MAP.holes || MAP.pools || MAP.river || MAP.canyon),
   busy: () => pathsThisTick >= PATHS_PER_TICK && !aiExt,
   // 어디로 갈지: 가까운 아이템 → 거점 · 깃발(다른 봇과 같은 목표) → 돌아다니기
-  goal: (p, now, foe) => (ctf ? ctfGoal(p, AI_GOAL, now, foe) : siteOn() && MAP.site ? (!foe && nearItem(p, now, 9)) || siteGoal(p, AI_GOAL, now, foe) : (!foe && nearItem(p, now, 16)) || patrolGoal(p, now)),
+  goal: (p, now, foe) => (ctf ? ctfGoal(p, AI_GOAL, now, foe) : siteOn() && MAP.site ? (!foe && nearItem(p, now, 9)) || siteGoal(p, AI_GOAL, now, foe) : (!foe && nearItem(p, now, 16)) || aiBush(p, now, foe) || patrolGoal(p, now)),
   team: (p) => { AI_TEAM[0] = teamish() ? 1 : 0; AI_TEAM[1] = siteOn() && MAP.site ? 1 : 0; AI_TEAM[2] = ctf ? 1 : 0; AI_TEAM[3] = carrying(p) ? 1 : 0; AI_TEAM[4] = AI_TEAM[1] && inSite(p) ? 1 : 0; return AI_TEAM; },
   stand: (p, x, z) => (nav.multi ? !bodyHit(x, z, p.y || 0, 0.41) : walkableAt(x, z, p.x, p.z)),
   shoot: (p, now, aim) => botShoot(p, null, BOT_LEVELS.normal, now, aim),
