@@ -30,7 +30,7 @@ while NOW=$(date +%s); [ "$NOW" -lt "$END" ]; do
     if [ -f "$D/$X/last.npz" ] && [ ! -f "$D/hunt/$X.js" ]; then put "$D/$X/last.npz" "$D/hunt/$X.js"; keep "$D/$X/last.npz" "$X.npz"; score "$D/$X/log.jsonl" "$(TZ=Asia/Seoul date +%H:%M) $X 끝 (예전 = 이긴 봇 하나):" >> "$D/league.txt"; fi
     ARGS=("$O" --from "$O/last.npz" --since "$START" --until "$END" --stop $STOP --lr 3e-4 --lr1 3e-5 --ent 0.004 --ent1 0.0006
       --layout '[[1,1],[1,1],[1,1],[1,1],[1,1],[1,1],[1,2],[1,2],[1,3],[1,3],[2,2],[2,3],[2,3],[2,3],[2,4],[3,2],[3,2],[3,3],[3,1],[4,1],[4,2],[4,0],[5,0],[2,0],[3,0]]'
-      --opt "{\"lv\":\"league\",\"pastDir\":\"$D/past\",\"huntDir\":\"$D/hunt\",\"force\":0.003,\"fast\":0.25,\"direct\":0.5,\"W\":{\"die\":0.6},\"team\":0.3,\"bands\":1,\"adapt\":1}")
+      --opt "{\"lv\":\"league\",\"pastDir\":\"$D/past\",\"huntDir\":\"$D/hunt\",\"force\":0.003,\"fast\":0.25,\"direct\":0.5,\"W\":{\"die\":0.6,\"idle\":0.004,\"sit\":0.006},\"team\":0.3,\"bands\":1,\"adapt\":1}")
   fi
   T0=$(date +%s); python3 -u tools/ai/train.py "${ARGS[@]}" $NET --steps 5e9 --seed $((RANDOM + 1)) >> "$O/out.txt" 2>&1 & T=$!; wait $T; RC=$?; echo "$(date) 끝남 ($RC)" >> "$O/out.txt"
   if [ $RC != 0 ] && [ $(($(date +%s) - T0)) -lt 60 ]; then BAD=$((BAD + 1)); else BAD=0; fi; [ $BAD -ge 3 ] && { echo "켜지자마자 세 번 이어서 꺼짐"; tail -n 5 "$O/out.txt"; exit 1; }
