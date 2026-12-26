@@ -14,6 +14,7 @@ ap.add_argument('--idle', type=float, default=0.3) # 보이는 상대가 없을 
 ap.add_argument('--sure', type=float, default=3e-4) # 한 가지만 너무 굳게 믿지 않게 함 (싸울 때 다른 때 쏴 보기를 아예 안 하게 되는 것을 막음). ent와 같이 줄어듦
 ap.add_argument('--since', type=float, default=0); ap.add_argument('--until', type=float, default=0) # 시계로 정한 시작 · 끝 (초). 중간에 멈췄다 다시 켜도 줄어드는 속도가 이어짐
 a = ap.parse_args()
+if a.until and not a.since: a.since = time.time() # 끝낼 때만 주면 지금부터 줄어듦
 import jax, jax.numpy as jnp, optax
 here = os.path.dirname(os.path.abspath(__file__)); os.makedirs(a.out, exist_ok=True)
 NOBS, HEADS, NP, FOE = json.loads(subprocess.check_output(['node', '-e', "const B=require('" + here + "/env.js');console.log(JSON.stringify([B.NOBS,B.HEADS,B.NPRIV,B.Brain.FOE_AT]))"])); NV = NOBS + NP # 채점하는 신경망(v)만 NP칸을 더 봄

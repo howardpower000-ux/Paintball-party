@@ -7,8 +7,12 @@ OUT=$1 KEEP=$2 PAST=$3 END=$4 INIT=$5; shift 5; mkdir -p "$OUT" "$KEEP" "$PAST";
 copy() { [ -f "$OUT/last.npz" ] && cp "$OUT/last.npz" "$KEEP/.tmp.npz" && mv "$KEEP/.tmp.npz" "$KEEP/last.npz"; cp "$OUT/log.jsonl" "$KEEP/log.jsonl" 2>/dev/null; }
 side() { local n=0; while [ "$(date +%s)" -lt "$END" ]; do sleep 300; copy; n=$((n + 1)); if [ $((n % 12)) = 0 ] && [ -f "$OUT/last.npz" ]; then python3 tools/ai/export.py "$OUT/last.npz" "$PAST/.new" > /dev/null && mv "$PAST/.new" "$PAST/n$(date +%H%M).js"; cp "$OUT/last.npz" "$KEEP/n$(date +%H%M).npz"; fi; done; }
 side & SIDE=$!; trap 'kill $SIDE $T 2>/dev/null; copy; exit' TERM INT
+[ -f "$OUT/last.npz" ] && echo "이어서: $OUT/last.npz ($INIT 은 안 씀). 새로 시작하려면 다른 학습폴더를 쓰기"
+BAD=0
 while [ "$(date +%s)" -lt "$END" ]; do
   FROM=$INIT; [ -f "$OUT/last.npz" ] && FROM=$OUT/last.npz
-  python3 -u tools/ai/train.py "$OUT" --from "$FROM" --since "$SINCE" --until "$END" --steps 5e9 --seed $((RANDOM + 1)) "$@" >> "$OUT/out.txt" 2>&1 & T=$!; wait $T; echo "$(date) 끝남 ($?)" >> "$OUT/out.txt"; sleep 5
+  T0=$(date +%s); python3 -u tools/ai/train.py "$OUT" --from "$FROM" --since "$SINCE" --until "$END" --steps 5e9 --seed $((RANDOM + 1)) "$@" >> "$OUT/out.txt" 2>&1 & T=$!; wait $T; RC=$?; echo "$(date) 끝남 ($RC)" >> "$OUT/out.txt"
+  if [ $RC != 0 ] && [ $(($(date +%s) - T0)) -lt 60 ]; then BAD=$((BAD + 1)); else BAD=0; fi
+  if [ $BAD -ge 3 ]; then echo "학습이 켜지자마자 세 번 이어서 꺼짐:"; tail -n 5 "$OUT/out.txt"; kill $SIDE; exit 1; fi; sleep 5
 done
 kill $SIDE 2>/dev/null; copy

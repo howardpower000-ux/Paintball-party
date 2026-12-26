@@ -40,7 +40,7 @@ class Human {
     this.magSize = { mg: 50, rpg: 5 }[this.weapon] || 0; this.reloadSec = { mg: 2, rpg: 2.5 }[this.weapon] || 0;
     const inbox = this.inbox = [];
     ws.send = (d) => { if (!/"t":"(spawn|fire|shot)"/.test(d)) return; const a = JSON.parse(d); for (const m of Array.isArray(a) ? a : [a]) if (m.t === 'spawn' || m.t === 'fire' || m.t === 'shot') inbox.push([S.now() + this.down, m]); }; // (서버가 여러 소식을 [..]로 묶어 보내기도 함)
-    this.fn = {}; for (const f of ['rayWorld', 'walkableAt', 'findPath', 'findCover', 'randomWalkPoint', 'onGround', 'floorY', 'bodyHit', 'inBushS', 'bushBetween', 'canSee', 'canReach']) this.fn[f] = S.ev(f);
+    this.fn = {}; for (const f of ['rayWorld', 'walkableAt', 'findPath', 'findCover', 'randomWalkPoint', 'onGround', 'floorY', 'bodyHit', 'inBushS', 'canSee', 'canReach']) this.fn[f] = S.ev(f); this.fn.bushBetween = S.ev("typeof bushBetween === 'function' ? bushBetween : () => false"); // (예전 server.js에는 없음)
     this.players = S.ev('players');
   }
   get now() { return this.S.now(); }
@@ -279,6 +279,8 @@ const STYLES = {
 function play(job) {
   const { file, mode, map, lvl, bots, mates, weapon, secs, seed, skill, style, K } = job, md = mode === 'dm' ? 'team' : mode;
   const S = boot(file, { seed, env: { ROUND_SEC: String(secs), CTF_SEC: String(secs), SNIPE_SEC: process.env.SNIPE_SEC } });
+  if ((S.ev('BOT_LEVELS')[lvl] || {}).nn && !S.ev('SNIPE_NET')) throw new Error('신경망을 못 읽음 (public/snipenet.js 또는 NET=)');
+  if (skill && !SKILLS[skill]) throw new Error('없는 솜씨: ' + skill);
   const host = S.sock(); host.got.push = () => 0; host.say({ t: 'host' }); host.say({ t: 'mode', mode: md }); if (map) host.say({ t: 'map', map }); host.say({ t: 'weapon', w: weapon });
   if (mode === 'dm') host.say({ t: 'set', k: 'site', v: false });
   for (const k of ['target', 'killTarget']) host.say({ t: 'set', k, v: 20000 }); host.say({ t: 'set', k: 'ctfTarget', v: 20 });
@@ -325,7 +327,7 @@ async function main() {
   for (const c of combos) for (const style of styles) for (let g = 0; g < Number(env.GAMES || 2); g++) jobs.push({ id: jobs.length, ...c, file, style, policy: env.POLICY || null, lvl: env.LVL || 'doom', bots: Number(env.BOTS || 1), mates: Number(env.MATES || 0), weapon: env.WEAPON || 'normal', secs: Number(env.SECS || 120), skill: env.SKILL || 'pro', K: env.K ? JSON.parse(env.K) : {}, seed: Number(env.SEED || 1) * 1000 + g + 1, up: Number(env.UP || 6), down: Number(env.DOWN || 6), interp: Number(env.INTERP || 40) });
   const out = []; let errs = 0;
   await new Promise((res) => { let next = 0, done = 0; for (let i = 0; i < Math.min(jobs.length, Number(env.JOBS || 4)); i++) { const w = new Worker(__filename, { workerData: { humancheck: 1 } }), give = () => { if (next < jobs.length) w.postMessage(jobs[next++]); else w.terminate(); }; w.on('message', (m) => { if (m.err) { if (!errs++) console.error(m.err); } else out[m.id] = m.r; if (++done === jobs.length) res(); give(); }); give(); } });
-  if (errs) console.error('오류 난 판', errs);
+  if (errs) { console.error('오류 난 판', errs); process.exitCode = 1; if (errs === jobs.length) return; }
   const rs = out.filter(Boolean), by = env.BY || (combos.length > 1 && styles.length > 1 ? 'both' : combos.length > 1 ? 'map' : 'style'), rows = {};
   const add = (key, r) => { const o = rows[key] || (rows[key] = { n: 0, 킬: 0, 데스: 0, f: 0, h: 0, bs: 0, bh: 0, w: 0, p: 0, s: [0, 0] }); o.n++; o.킬 += r.k; o.데스 += r.d; o.f += r.fired; o.h += r.hits; o.bs += r.bs; o.bh += r.bh; o.w += r.win; o.p += r.place || 0; o.s[0] += r.score[0]; o.s[1] += r.score[1]; };
   for (const r of rs) { if (by !== 'style') add(r.mode + ':' + r.map, r); if (by !== 'map') add(r.style, r); add('모두', r); }
