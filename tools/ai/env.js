@@ -69,7 +69,7 @@ function nestGo(b, w) { // 둥지로 가는 다음 걸음 [x, z], 이미 그 안
 }
 function script(b, w) {
   const p = b.p, s = p.b && p.b.sn, now = clock.now; if (!(p.hp > 0) || !s || s.life !== p.life) return;
-  w.snipe.observe(p, now, scrap, 0); if (b.net) { b.net(scrap, out3); w.snipe.decide(p, out3[0], out3[1], out3[2]); return; }
+  s.old = !!(b.net && b.net.old); w.snipe.observe(p, now, scrap, 0); if (b.net) { b.net(scrap, out3); w.snipe.decide(p, out3[0], out3[1], out3[2]); return; }
   if (b.life !== p.life) { b.life = p.life; b.swayT = 0; b.stay = now + 4000 + Math.random() * 6000; b.press = 0; }
   const e = s.slots[0], on = e && e.on, ms = w.ms, ready = now - (p.snipeAt || 0) >= ms - 120, style = b.l.slice(3), dir = (x, z) => 1 + ((Math.round(wrap(p.yaw - Math.atan2(-(x - p.x), -(z - p.z))) / (Math.PI / 4)) + 8) & 7);
   let mv = 0, look = on ? LOOK.foe : e ? LOOK.corner : s.snd && now - s.snd.t < 3000 ? LOOK.sound : LOOK.way, trig = 0;
@@ -155,12 +155,19 @@ class Fleet {
     const t = now - q.fo, v = s.bs.find((b) => b.k === q.fk); if (t > 1500 || !v || (e && e.on) || s.shots !== q.fs) { q.fo = 0; return; }
     q.fnow = 1; act[at + 1] = Brain.LOOK.bush; act[at + 2] = s.bk === q.fk && t > 300 && s.pressed && Math.abs(v.a) < 0.6 * Math.atan2(v.b.r * 0.7, v.d) ? 0 : t > 100 ? 1 : act[at + 2];
   }
+  // 짐작한 쪽 보기도 저절로는 안 해 보는 일이라 가끔 시켜 봄 (옵션 guess = 0.1초마다의 확률): 아는 상대가 없고, 상대가 볼 만한 곳이 화면 밖에 있을 때 0.4~1초
+  guess(q, w, act, at) {
+    const p = q.p, s = p.b.sn, now = clock.now, e = s.slots[0], h = s.hz; if (e || !h || s.pressed) { q.gu = 0; return; }
+    if (!(q.gu > now)) { if (q.gu && Math.random() < 0.8) { q.gu = 0; return; } q.gu = 0; if (Math.abs(wrap(Math.atan2(-(h[0] - p.x), -(h[1] - p.z)) - p.yaw)) < 0.7 || Math.random() > this.o.guess) return; q.gu = now + 400 + Math.random() * 600; }
+    q.fnow = 1; act[at + 1] = Brain.LOOK.sound; act[at + 2] = 0;
+  }
   // flag: 0 보통, 1 이 걸음에 쓰러짐(끝), 2 쉬는 중(배우지 않음) · 판이 바뀜
   step(act, obs, rew, flag) {
     let i = 0; const S = this.stat;
     for (const w of this.w) for (const q of w.a) {
       const p = q.p; q.was = p.hp > 0 && !!p.b.sn && p.b.sn.life === p.life; q.k = p.kills; q.sc = p.score; q.d = p.deaths; q.sh = p.shield || 0; q.yaw = p.yaw; q.act0 = q.was ? p.b.sn.act : null; q.shots = q.was ? p.b.sn.shots : 0; q.early = q.was ? p.b.sn.early : 0; q.x = p.x; q.z = p.z;
       q.on0 = q.was && !!(p.b.sn.slots[0] && p.b.sn.slots[0].on); q.fnow = 0; if (q.was && this.o.force) this.force(q, w, act, i * 3); else q.fo = 0;
+      if (q.was && this.o.guess && !q.fnow) this.guess(q, w, act, i * 3);
       if (q.was) w.snipe.decide(p, act[i * 3], act[i * 3 + 1], act[i * 3 + 2]); i++;
     }
     for (const w of this.w) for (const b of w.bots) if (b.script) script(b, w);
