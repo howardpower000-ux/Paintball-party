@@ -8,7 +8,7 @@
 //  node tools/humancheck.js ffa:yard dm:team     고른 것만 (모드 = ffa team dm ctf br, dm은 거점 끈 팀전)
 //  LVL=doom       봇 난이도      BOTS=1  봇 수      WEAPON=normal|sniper|mg|rpg      SNIPE_SEC=3  저격전 쿨타임(초)
 //  SKILL=pro      good(잘하는 사람) · pro(아주 잘하는 사람) · alien(사람이 아닌 수준, 한계 시험)
-//  STYLE=rush,strafe,jig,corner,camp,kite   노는 방식 (쉼표로 여럿. 배틀로얄은 hide = 끝까지 숨어 있기, 깃발은 flag = 깃발만 노리기도 있음)
+//  STYLE=rush,strafe,jig,corner,camp,nest,kite   노는 방식 (쉼표로 여럿. nest = 한 덤불에 계속 숨어 쏨. 배틀로얄은 hide = 끝까지 숨어 있기, 깃발은 flag = 깃발만 노리기도 있음)
 //  SECS=120  GAMES=2  SEED=1  JOBS=4  SERVER=예전/server.js  BY=map|style  MATES=1(팀전에서 사람 편 봇 수)
 //  POLICY=파일.js  노는 방식을 직접 짜서 붙이기: module.exports = (h, dt) => {…} (아래 STYLES와 같은 모양)
 //
@@ -249,6 +249,13 @@ const STYLES = {
     const t = h.target(), there = h.walk(m.spot[0], m.spot[1], m.spot[2] || 0);
     if (t) { shootAt(h, t); if (there && h.hp < 60) sway(h, t, 200, 500); return; }
     const s = h.sounds[h.sounds.length - 1]; if (s) h.look(yawTo(s.x - h.x, s.z - h.z)); else if (there) h.look(m.yaw); else h.look(yawTo(h.mx, h.mz));
+  },
+  nest(h) { // 한 덤불에 계속 숨어서 쏨: 판 내내 같은 덤불이고, 죽으면 그 덤불로 되돌아감
+    const B = h.MAP.bushes || [], m = h.mem, t = h.target();
+    if (!h.nest) { let bs = -1e9; h.nestSway = Math.random() < 0.5; /* 반은 덤불 안에서도 좌우로 흔들며 쏨 */ for (const b of B) { if (!h.fn.inBushS(b.x, b.z, 0)) continue; let s = Math.random() * 20; for (let a = 0; a < 12; a++) s += Math.min(25, h.fn.rayWorld([b.x, 1.4, b.z], [-Math.sin(a * 0.5236), 0, -Math.cos(a * 0.5236)], 25)) / 4; if (s > bs) { bs = s; h.nest = [b.x, b.z]; } } if (!h.nest) return STYLES.camp(h); }
+    const [x, z] = h.nest, there = h.walk(x, z, 0) || h.fn.inBushS(h.x, h.z, h.y) && Math.hypot(x - h.x, z - h.z) < 1;
+    if (t) { shootAt(h, t); if (there ? h.nestSway : t.d < 25) sway(h, t, 200, 500); return; }
+    const s = h.sounds[h.sounds.length - 1]; if (s) h.look(yawTo(s.x - h.x, s.z - h.z)); else if (!there) h.look(yawTo(h.mx, h.mz)); else if (h.now > (m.scan || 0)) { m.scan = h.now + 900 + Math.random() * 1600; h.look((m.sy = (m.sy === undefined ? yawTo(-h.x, -h.z) : m.sy + (Math.random() - 0.5) * 2.4))); }
   },
   flag(h) { // 깃발만 노림: 집으러 뛰고, 들면 집으로 뜀. 가는 길에 보이면 쏨
     const c = h.S.ev('ctf'), t = h.target(); if (!c) return roam(h);
