@@ -251,6 +251,7 @@ const STYLES = {
     const s = h.sounds[h.sounds.length - 1]; if (s) h.look(yawTo(s.x - h.x, s.z - h.z)); else if (there) h.look(m.yaw); else h.look(yawTo(h.mx, h.mz));
   },
   nest(h) { // 한 덤불에 계속 숨어서 쏨: 판 내내 같은 덤불이고, 죽으면 그 덤불로 되돌아감
+    if (h.br) return STYLES.camp(h);
     const B = h.MAP.bushes || [], m = h.mem, t = h.target();
     if (!h.nest) { let bs = -1e9; h.nestSway = Math.random() < 0.5; /* 반은 덤불 안에서도 좌우로 흔들며 쏨 */ for (const b of B) { if (!h.fn.inBushS(b.x, b.z, 0)) continue; let s = Math.random() * 20; for (let a = 0; a < 12; a++) s += Math.min(25, h.fn.rayWorld([b.x, 1.4, b.z], [-Math.sin(a * 0.5236), 0, -Math.cos(a * 0.5236)], 25)) / 4; if (s > bs) { bs = s; h.nest = [b.x, b.z]; } } if (!h.nest) return STYLES.camp(h); }
     const [x, z] = h.nest, there = h.walk(x, z, 0) || h.fn.inBushS(h.x, h.z, h.y) && Math.hypot(x - h.x, z - h.z) < 1;

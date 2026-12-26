@@ -88,7 +88,7 @@
     }
     function duty(p, s, now) { // 거점 · 깃발 판에서 맡은 곳으로 가는 중인지. 싸울 상대가 없으면 곧장 가고, 깃발을 들었으면 상대가 보여도 달림 (안 그러면 싸우기만 하고 깃발을 안 집음)
       const T = G.team(p); if (!(T[1] || T[2]) || s.hold || !s.way) return false;
-      return !!T[3] || !s.slots.some((e) => e && (e.on || (e.src && now - e.at < 1500)));
+      return !!T[3] || !s.slots.some((e) => e && (e.on || (e.src && now - e.seen < 1500)));
     }
     // 틈에 낀 것 같을 때(길 안내가 벽 너머를 가리키는 자리 등): 진짜 몸으로 갈 수 있는 곳을 가까운 데부터 더듬어, 가장 가까운 트인 자리까지의 길을 찾음
     const RQ = 0.2, RN = 61, rAt = new Int32Array(RN * RN), roomy = (x, z, y) => { for (const [u, v] of D8) { collide(x + u * 0.5, z + v * 0.5, y); if (abs(X - x - u * 0.5) + abs(Z - z - v * 0.5) > 0.01) return false; } return true; };
@@ -154,7 +154,7 @@
       }
       return -1;
     }
-    function enemy(s, t) { let e = s.en.get(t.id); if (!e) s.en.set(t.id, e = { id: t.id, p: t, life: -1, aw: 0, rt: 1, on: false, onAt: 0, off: 0, spot: 0, hint: [-1, -1, -1, -1], x: 0, z: 0, y: 0, vx: 0, vz: 0, side: 0, turnAt: 0, leg: 0, at: -1e9, src: 0, shot: -1e9, ang: 0, sx: 0, sz: 0, h: 1.05, keep: 0, lurk: 0, ox: 0, oh: 1.05 }); e.p = t; return e; }
+    function enemy(s, t) { let e = s.en.get(t.id); if (!e) s.en.set(t.id, e = { id: t.id, p: t, life: -1, aw: 0, rt: 1, on: false, onAt: 0, off: 0, spot: 0, hint: [-1, -1, -1, -1], x: 0, z: 0, y: 0, vx: 0, vz: 0, side: 0, turnAt: 0, leg: 0, at: -1e9, src: 0, shot: -1e9, ang: 0, sx: 0, sz: 0, h: 1.05, keep: 0, lurk: 0, seen: -1e9, ox: 0, oh: 1.05 }); e.p = t; return e; }
     // ---------- 기억: 킬캠 · 자꾸 당한 덤불 ----------
     const byId = (id) => { for (const t of players.values()) if (t.id === id) return t; return null; };
     function bushAt(x, z, y, more) { const B = G.MAP.bushes; if (B && !(y > 1.5)) for (let k = 0; k < B.length; k++) if (hypot(x - B[k].x, z - B[k].z) < B[k].r * 0.85 + (more || 0)) return k; return -1; }
@@ -162,13 +162,13 @@
     function grudge(p, k, now, w) { if (k < 0) return; if (!p.b.nest || p.b.nestMap !== G.MAP) { p.b.nest = new Map(); p.b.nestMap = G.MAP; } p.b.nest.set(k, [min(3, max(0, nestOf(p, k, now) + w)), now]); }
     function killcam(p, now) { // 쓰러진 동안: 폰 화면은 나를 잡은 사람을 어깨 뒤에서 보여 줌 (그 사람도 쓰러지면 끝)
       const b = p.b; let c = b.cam;
-      if (!c || c.n !== p.deaths) { const k = b.hurtBy !== undefined && now - (b.hurtAt || 0) < 400 ? byId(b.hurtBy) : null; c = b.cam = { n: p.deaths, id: k ? k.id : -1, life: k ? k.life : 0, x0: k ? k.x : 0, z0: k ? k.z : 0, x: 0, z: 0, y: 0, t: -1e9 }; if (k) grudge(p, bushAt(k.x, k.z, k.y), now, 1); }
+      if (!c || c.n !== p.deaths) { const k = b.hurtBy !== undefined && now - (b.hurtAt || 0) < 400 ? byId(b.hurtBy) : null; c = b.cam = { n: p.deaths, id: k ? k.id : -1, life: k ? k.life : 0, x0: k ? k.x : 0, z0: k ? k.z : 0, x: 0, z: 0, y: 0, t: -1e9 }; if (k && k.hp > 0 && G.isEnemy(p, k)) grudge(p, bushAt(k.x, k.z, k.y), now, 1); }
       const k = c.id >= 0 ? byId(c.id) : null; if (k && k.hp > 0 && k.life === c.life && k.connected) { c.x = k.x; c.z = k.z; c.y = k.y || 0; c.t = now; } else c.id = -1;
     }
     function recall(p, s, now) { // 부활: 킬캠에서 마지막으로 본 자리를 어림해서 앎 (서투를수록 대충)
       const c = p.b.cam, t = c && c.id >= 0 && now - c.t < 300 ? byId(c.id) : null; if (!t || t.hp <= 0 || !G.isEnemy(p, t)) return;
       const e = enemy(s, t), u = clamp(s.K.skill, 0, 1), m = lerp(1.6, 0.6, u), k = bushAt(c.x, c.z, c.y); e.life = t.life; e.x = c.x + gauss() * m; e.z = c.z + gauss() * m; e.y = c.y; e.vx = e.vz = 0; e.at = now; e.src = 1;
-      e.lurk = k >= 0 || hypot(c.x - c.x0, c.z - c.z0) < 1.5 ? 1 : 0; e.keep = e.lurk ? lerp(MEM_MS, LURK_MS, u) : MEM_MS;
+      e.lurk = k >= 0 ? 1 : 0; e.keep = k >= 0 || hypot(c.x - c.x0, c.z - c.z0) < 1.5 ? lerp(MEM_MS, LURK_MS, u) : MEM_MS; // (덤불이 아니면 눈으로 보고 없는 것을 아니까 숨은 것으로 치지 않음)
     }
     const lurkIn = (s, b, now) => { for (const e of s.en.values()) if (!e.on && e.lurk && now - e.at < e.keep && hypot(e.x - b.x, e.z - b.z) < b.r + 1) return e; return null; };
     function boxIn(p, s, k, now) { // 덤불의 어디를 겨눌지 (한가운데에서 옆으로, 반지름의 몇 배). 숨은 자리를 봤으면 그 둘레
@@ -204,11 +204,13 @@
         if (e.on) { // 0.1초 전의 모습으로 자리와 빠르기를 읽음
           const tr = t.trail, n = tr ? tr.length : 0;
           if (n > LAG * 2 + 1) { const a = tr[n - 1 - LAG], b = tr[n - 1 - LAG * 2]; e.vx = (a[0] - b[0]) / (LAG * dt); e.vz = (a[1] - b[1]) / (LAG * dt); e.x = a[0]; e.z = a[1]; } else { e.x = t.x; e.z = t.z; e.vx = e.vz = 0; }
-          e.y = t.y || 0; e.at = now; e.src = 1; e.ox = 0; e.oh = 1.05; s.seenAny = now; e.lurk = G.inBushS(t.x, t.z, t.y) ? 1 : 0; e.keep = e.lurk ? lerp(MEM_MS, LURK_MS, clamp(K.skill, 0, 1)) : MEM_MS;
+          if (n > LAG && d > 3.5 && !G.carrying(t) && G.inBushS(t.x, t.z, t.y)) { // 덤불 속에서 쏜 사람: 폰에서는 총알이 나온 자리만 보임. 그 뒤에 잎 속에서 옮긴 것은 모름
+            let j = n - 1 - LAG; const j0 = max(0, n - 1 - Math.round((now - (t.lastShot || 0)) / TICK)); while (j > j0 && G.inBushS(tr[j][0], tr[j][1], t.y)) j--; e.x = tr[j][0]; e.z = tr[j][1]; e.vx = e.vz = 0; }
+          e.y = t.y || 0; e.at = e.seen = now; e.src = 1; e.ox = 0; e.oh = 1.05; s.seenAny = now; e.lurk = G.inBushS(t.x, t.z, t.y) ? 1 : 0; e.keep = e.lurk ? lerp(MEM_MS, LURK_MS, clamp(K.skill, 0, 1)) : MEM_MS;
           const l = d || 1, lat = (dz * e.vx - dx * e.vz) / l, sd = lat > 1.5 ? 1 : lat < -1.5 ? -1 : 0; if (sd && sd !== e.side) { e.leg = e.side ? now - e.turnAt : 0; e.side = sd; e.turnAt = now; }
           const q = SPOT[e.spot]; e.sx = -dz / l * q[0]; e.sz = dx / l * q[0]; e.h = q[1];
         }
-        else if (e.lurk && now - e.at > 600 && now - e.at < e.keep && hypot(e.x - p.x, e.z - p.z) < 3 && abs(wrap(yawTo(e.x - p.x, e.z - p.z) - p.yaw)) < half) { e.lurk = 0; e.at = -1e9; const k = bushAt(e.x, e.z, e.y, 1); grudge(p, k, now, -0.5 * nestOf(p, k, now)); } // 숨어 있던 자리를 들여다봤는데 없음
+        else if (e.lurk && !(e.aw > 0) && now - e.at > 600 && now - e.at < e.keep && hypot(e.x - p.x, e.z - p.z) < 3 && abs(wrap(yawTo(e.x - p.x, e.z - p.z) - p.yaw)) < half) { e.lurk = 0; e.at = -1e9; const k = bushAt(e.x, e.z, e.y, 1); grudge(p, k, now, -0.5 * nestOf(p, k, now)); } // 숨어 있던 자리를 들여다봤는데 없음
         // 발소리
         if (!e.on && (s.t + t.id * 3) % 12 === 0 && d < HEAR_STEP && hypot(t.vx || 0, t.vz || 0) > 2.5) heard(p, s, t, now, 0.3, 0.25, 0);
       }
@@ -347,7 +349,7 @@
         s.scoping = false;
         if (now - (p.snipeAt || 0) >= G.snipeMs()) {
           const cp = cos(p.pitch), d = [-sin(p.yaw) * cp, sin(p.pitch), -cos(p.yaw) * cp];
-          if (G.shoot(p, now, { o: [p.x, EYE + (p.y || 0), p.z], d })) { s.shots++; probed(p, s, d, now); for (const e of s.en.values()) if (!e.on && e.lurk) { e.ox = clamp(gauss() * 0.7, -1.5, 1.5); e.oh = 0.8 + rnd() * 0.5; } s.box = s.bk >= 0 && G.MAP.bushes ? boxIn(p, s, s.bk, now) : 0; s.boh = 0.9 + rnd() * 0.4; }
+          if (G.shoot(p, now, { o: [p.x, EYE + (p.y || 0), p.z], d })) { s.shots++; const le = s.slots[0], lq = lurkAim(s, le, now) ? lurkYaw(p, le) : null; probed(p, s, d, now); if (lq && abs(wrap(lq[0] - p.yaw)) < 1.5 * atan2(0.56, lq[2])) s.probeSus = now; for (const e of s.en.values()) if (!e.on && e.lurk) { e.ox = clamp(gauss() * 0.7, -1.5, 1.5); e.oh = 0.8 + rnd() * 0.5; } s.box = s.bk >= 0 && G.MAP.bushes ? boxIn(p, s, s.bk, now) : 0; s.boh = 0.9 + rnd() * 0.4; }
         } else s.early++; // 아직 준비가 안 됐는데 뗌
       }
       s.pressed = press;

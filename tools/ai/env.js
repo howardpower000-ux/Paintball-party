@@ -137,14 +137,14 @@ class Fleet {
   force(q, w, act, at) {
     const p = q.p, s = p.b.sn, now = clock.now, e = s.slots[0], u = s.bs[0], ready = (p.snipeAt || 0) + w.ms + 100 < now && p.safeUntil <= now;
     // 숨은 자리를 아는 상대: 보이지 않아도 그 자리를 겨눠 한 발 (안 해 보면 못 배우는 일이라 더 자주 시켜 봄)
-    if (!q.fo && ready && w.snipe.lurkAim(s, e, now) && Math.random() < this.o.force * 12) { q.fo = now; q.fk = -1; q.fe = e.id; }
+    if (!q.fo && ready && w.snipe.lurkAim(s, e, now) && Math.random() < this.o.force * 12) { q.fo = now; q.fs = s.shots; q.fk = -1; q.fe = e.id; }
     if (q.fo && q.fk === -1) {
-      const t = now - q.fo; if (t > 2000 || !e || e.id !== q.fe || !w.snipe.lurkAim(s, e, now) || s.probe >= q.fo) { q.fo = 0; return; }
+      const t = now - q.fo; if (t > 2000 || !e || e.id !== q.fe || !w.snipe.lurkAim(s, e, now) || s.shots !== q.fs) { q.fo = 0; return; }
       const [ay, ap, d] = w.snipe.lurkYaw(p, e); q.fnow = 1; act[at + 1] = Brain.LOOK.foe; act[at + 2] = t > 400 && s.pressed && Math.abs(wrap(ay - p.yaw)) < 0.8 * Math.atan2(0.56, d) && Math.abs(ap - p.pitch) < Math.atan2(0.5, d) ? 0 : t > 100 ? 1 : act[at + 2]; return;
     }
-    if (!q.fo && ready && u && u.nest > 0.4 && !(e && e.on) && Math.abs(u.a) < 1.3 && now - (s.bc.get(u.k) || -1e9) > 5000 && Math.random() < this.o.force * 5) { q.fo = now; q.fk = u.k; } // 자꾸 당한 덤불도 가끔
-    if (!q.fo) { if (e || !u || u.d > 35 || Math.abs(u.a) > 1.3 || now - (s.bc.get(u.k) || -1e9) < 20000 || now - (q.pr || 0) < 22000 || (p.snipeAt || 0) + 1200 > now || p.safeUntil > now || Math.random() > this.o.force) return; q.fo = now; q.fk = u.k; }
-    const t = now - q.fo, v = s.bs.find((b) => b.k === q.fk); if (t > 1500 || !v || (e && e.on) || (s.probe >= q.fo)) { q.fo = 0; return; }
+    if (!q.fo && ready && u && u.nest > 0.4 && !(e && e.on) && Math.abs(u.a) < 1.3 && now - (s.bc.get(u.k) || -1e9) > 5000 && Math.random() < this.o.force * 5) { q.fo = now; q.fs = s.shots; q.fk = u.k; } // 자꾸 당한 덤불도 가끔
+    if (!q.fo) { if (e || !u || u.d > 35 || Math.abs(u.a) > 1.3 || now - (s.bc.get(u.k) || -1e9) < 20000 || now - (q.pr || 0) < 22000 || !ready || Math.random() > this.o.force) return; q.fo = now; q.fs = s.shots; q.fk = u.k; }
+    const t = now - q.fo, v = s.bs.find((b) => b.k === q.fk); if (t > 1500 || !v || (e && e.on) || s.shots !== q.fs) { q.fo = 0; return; }
     q.fnow = 1; act[at + 1] = Brain.LOOK.bush; act[at + 2] = s.bk === q.fk && t > 300 && s.pressed && Math.abs(v.a) < 0.6 * Math.atan2(v.b.r * 0.7, v.d) ? 0 : t > 100 ? 1 : act[at + 2];
   }
   // flag: 0 보통, 1 이 걸음에 쓰러짐(끝), 2 쉬는 중(배우지 않음) · 판이 바뀜
@@ -152,7 +152,7 @@ class Fleet {
     let i = 0; const S = this.stat;
     for (const w of this.w) for (const q of w.a) {
       const p = q.p; q.was = p.hp > 0 && !!p.b.sn && p.b.sn.life === p.life; q.k = p.kills; q.sc = p.score; q.d = p.deaths; q.sh = p.shield || 0; q.yaw = p.yaw; q.act0 = q.was ? p.b.sn.act : null; q.shots = q.was ? p.b.sn.shots : 0; q.early = q.was ? p.b.sn.early : 0; q.x = p.x; q.z = p.z;
-      q.fnow = 0; if (q.was && this.o.force) this.force(q, w, act, i * 3); else q.fo = 0;
+      q.on0 = q.was && !!(p.b.sn.slots[0] && p.b.sn.slots[0].on); q.fnow = 0; if (q.was && this.o.force) this.force(q, w, act, i * 3); else q.fo = 0;
       if (q.was) w.snipe.decide(p, act[i * 3], act[i * 3 + 1], act[i * 3 + 2]); i++;
     }
     for (const w of this.w) for (const b of w.bots) if (b.script) script(b, w);
@@ -205,10 +205,10 @@ class Fleet {
       if (s.pressed) { if (now - s.scopeAt > 2000) r -= W.peer * (0.4 + K.aggr); if (l < 4 || g(o, p.x + dx * 5, o[1], p.z + dz * 5)) r -= 0.01; }
     }
     if (s.shots > q.shots) { S.shots++; if (k > 0) S.hits++; else { // 덤불 찔러보기: 오래 안 살펴본 덤불에 한 발. 가끔만 (22초에 한 번까지 조금 상을 주고, 더 잦으면 헛방으로 침)
-      const pr = s.probe >= t0 && s.probeNew > 15000; if (s.probeSus >= t0) { r -= W.miss * 0.3; S.sus++; } // 누가 숨어 있는 것을 아는 덤불이면 헛방이 아님
+      const pr = s.probe >= t0 && s.probeNew > 15000; if (s.probeSus >= t0) { r -= W.miss * 0.3; if (!q.on0) S.sus++; if (pr && !q.on0 && now - (q.pr || 0) > 22000) { r += W.probe * (0.5 + K.aggr * 0.5); q.pr = now; } } // 누가 숨어 있는 것을 아는 덤불이면 헛방이 아님
       else if (pr) { S.probe++; const ok = now - (q.pr || 0) > 22000; r -= W.miss * (ok ? 0.5 : 1.5); if (!(e && e.on)) { if (ok) r += W.probe * (0.5 + K.aggr * 0.5); q.pr = now; } }
       else { r -= W.miss; if (!(e && now - e.at < 1500)) { r -= W.blind; S.blind++; } }
-    } if (k > 0 && s.probe >= t0 && !(e && e.on)) { S.probeHit++; if (s.probeSus >= t0) { S.sus++; S.susHit++; } } }
+    } if (k > 0 && s.probe >= t0 && !q.on0) { S.probeHit++; if (s.probeSus >= t0) { S.sus++; S.susHit++; } } }
     if (s.cmd === Brain.LOOK.bush && !(e && e.on) && s.bk >= 0 && s.bk !== q.pk && now - (q.pkT || 0) > 12000 && now - (s.bc.get(s.bk) || -1e9) > 15000) { const u = s.bs.find((v) => v.k === s.bk); if (u && Math.abs(u.a) < Math.atan2(u.b.r * 0.7, u.d)) { r += W.peek; q.pk = s.bk; q.pkT = now; } } // 안 살펴본 덤불을 겨눠 봄
     if (s.early > q.early) { r -= W.early; S.early++; }
     return r;
