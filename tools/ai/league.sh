@@ -23,7 +23,7 @@ while NOW=$(date +%s); [ "$NOW" -lt "$END" ]; do
   if [ $R -lt $HL ]; then # 약점 찾기: 상대는 지금 봇 하나. 사람다운 몸가짐 벌은 거의 없애고, 죽는 것을 잡는 것만큼 아프게
     O=$D/$X STOP=$((P0 + HL)); if [ ! -d "$O" ]; then mkdir -p "$O"; cp "$D/main/last.npz" "$O/from.npz"; rm -f "$D"/foe/*.js; put "$O/from.npz" "$D/foe/now$K.js"; echo "$(TZ=Asia/Seoul date +%H:%M) $X 시작" >> "$D/league.txt"; fi
     F=$O/from.npz; [ -f "$O/last.npz" ] && F=$O/last.npz; A='[0,1]'; [ $ST = camp ] && A='[0,0.2]'; [ $ST = rush ] && A='[0.8,1]'
-    ARGS=("$O" --from "$F" --since $P0 --until $STOP --lr 4e-4 --lr1 1e-4 --ent 0.008 --ent1 0.002 --layout "[$ONE,$ONE,$ONE,$ONE,$ONE,[1,2],[1,2],[1,2],[1,2]]"
+    ARGS=("$O" --from "$F" --since $P0 --until $STOP --lr 1e-3 --lr1 2e-4 --epochs 6 --ent 0.008 --ent1 0.002 --layout "[$ONE,$ONE,$ONE,$ONE,$ONE,[1,2],[1,2],[1,2],[1,2]]"
       --opt "{\"lv\":\"hunt\",\"pastDir\":\"$D/foe\",\"team\":0,\"skills\":[0.85,1],\"foeSkill\":[0.85,1],\"aggrs\":$A,\"force\":0.003,\"W\":{\"die\":1,\"dieCamp\":0,\"sit\":0,\"idle\":0,\"peer\":0,\"scope\":0,\"flip\":0.002,\"flipF\":0,\"halt\":0.003,\"wall\":0.002,\"blind\":0.01,\"miss\":0.01}}")
   else # 지금 봇이 배움: 자기 자신 · 예전 봇 · 기존 봇 · 사람 흉내 + 찾은 약점들
     O=$D/main STOP=$((P0 + CYC)); [ $STOP -gt "$END" ] && STOP=$END
