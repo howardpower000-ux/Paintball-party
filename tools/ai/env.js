@@ -102,9 +102,9 @@ class World {
     const list = []; for (let k = 0; k < this.L; k++) list.push(null);
     const min = this.team ? Math.max(0, 4 - this.L) : this.L === 1 ? 1 : 0, n = this.S ? min + Math.floor(Math.random() * (this.S - min + 1)) : 0, lv = LV[o.lv || 'mix'].filter((l) => l !== '예전' || past(o).length); for (let k = 0; k < n; k++) list.push(foe(lv));
     for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
-    if (!(MAPS[this.map].bushes || []).length) list.forEach((l, i) => { if (l === '사람:둥지') list[i] = '사람:자리잡기'; });
     this.a = []; this.bots = [];
     if (this.team && list.length % 2) { if (list.length < 6) list.push(foe(lv)); }
+    if (!(MAPS[this.map].bushes || []).length) list.forEach((l, i) => { if (l === '사람:둥지') list[i] = '사람:자리잡기'; });
     list.forEach((l, i) => { const p = this.addAiBot(this.team && i % 2 ? 'red' : 'blue', l && BOT(l) ? l : 'ai2'); if (l) this.bots.push({ p, l, d: 0, script: !BOT(l), ...hand(l, o), net: l === '예전' ? pastNet(pick(o.past)) : null }); else this.a.push({ p, k: 0, d: 0, sh: 0, yaw: 0, still: 0, act: [0, 0, 0], shots: 0, dead: true, hx: 0, hz: 0, sx: 0 }); });
     this.startGame();
     for (const q of this.a) { q.p.sk = Brain.persona(o.skill === undefined ? band(o) : o.skill, o.aggr === undefined ? Math.random() : o.aggr); q.yaw = q.p.yaw; this.snipe.think(q.p, clock.now, 0.033, null); }
@@ -134,8 +134,15 @@ class Fleet {
     while (i < end - 2) o[i++] = 0; o[i++] = n / 8; o[i++] = w.inBush(p.x, p.z, p.y) ? 1 : 0;
   }
   // 가끔 시켜 보기 (옵션 force = 0.1초마다의 확률): 한가할 때 안 살펴본 덤불을 겨눠 한 발. 저절로는 안 해 보는 일이라, 따라 해 보게 함(train.py가 이 걸음은 흉내 내기로 배움). 그다음 좋은지 나쁜지는 스스로 해 본 것으로 배움
-  force(q, act, at) {
-    const p = q.p, s = p.b.sn, now = clock.now, e = s.slots[0], u = s.bs[0];
+  force(q, w, act, at) {
+    const p = q.p, s = p.b.sn, now = clock.now, e = s.slots[0], u = s.bs[0], ready = (p.snipeAt || 0) + w.ms + 100 < now && p.safeUntil <= now;
+    // 숨은 자리를 아는 상대: 보이지 않아도 그 자리를 겨눠 한 발 (안 해 보면 못 배우는 일이라 더 자주 시켜 봄)
+    if (!q.fo && ready && w.snipe.lurkAim(s, e, now) && Math.random() < this.o.force * 12) { q.fo = now; q.fk = -1; q.fe = e.id; }
+    if (q.fo && q.fk === -1) {
+      const t = now - q.fo; if (t > 2000 || !e || e.id !== q.fe || !w.snipe.lurkAim(s, e, now) || s.probe >= q.fo) { q.fo = 0; return; }
+      const [ay, ap, d] = w.snipe.lurkYaw(p, e); q.fnow = 1; act[at + 1] = Brain.LOOK.foe; act[at + 2] = t > 400 && s.pressed && Math.abs(wrap(ay - p.yaw)) < 0.8 * Math.atan2(0.56, d) && Math.abs(ap - p.pitch) < Math.atan2(0.5, d) ? 0 : t > 100 ? 1 : act[at + 2]; return;
+    }
+    if (!q.fo && ready && u && u.nest > 0.4 && !(e && e.on) && Math.abs(u.a) < 1.3 && now - (s.bc.get(u.k) || -1e9) > 5000 && Math.random() < this.o.force * 5) { q.fo = now; q.fk = u.k; } // 자꾸 당한 덤불도 가끔
     if (!q.fo) { if (e || !u || u.d > 35 || Math.abs(u.a) > 1.3 || now - (s.bc.get(u.k) || -1e9) < 20000 || now - (q.pr || 0) < 22000 || (p.snipeAt || 0) + 1200 > now || p.safeUntil > now || Math.random() > this.o.force) return; q.fo = now; q.fk = u.k; }
     const t = now - q.fo, v = s.bs.find((b) => b.k === q.fk); if (t > 1500 || !v || (e && e.on) || (s.probe >= q.fo)) { q.fo = 0; return; }
     q.fnow = 1; act[at + 1] = Brain.LOOK.bush; act[at + 2] = s.bk === q.fk && t > 300 && s.pressed && Math.abs(v.a) < 0.6 * Math.atan2(v.b.r * 0.7, v.d) ? 0 : t > 100 ? 1 : act[at + 2];
@@ -145,7 +152,7 @@ class Fleet {
     let i = 0; const S = this.stat;
     for (const w of this.w) for (const q of w.a) {
       const p = q.p; q.was = p.hp > 0 && !!p.b.sn && p.b.sn.life === p.life; q.k = p.kills; q.sc = p.score; q.d = p.deaths; q.sh = p.shield || 0; q.yaw = p.yaw; q.act0 = q.was ? p.b.sn.act : null; q.shots = q.was ? p.b.sn.shots : 0; q.early = q.was ? p.b.sn.early : 0; q.x = p.x; q.z = p.z;
-      q.fnow = 0; if (q.was && this.o.force) this.force(q, act, i * 3); else q.fo = 0;
+      q.fnow = 0; if (q.was && this.o.force) this.force(q, w, act, i * 3); else q.fo = 0;
       if (q.was) w.snipe.decide(p, act[i * 3], act[i * 3 + 1], act[i * 3 + 2]); i++;
     }
     for (const w of this.w) for (const b of w.bots) if (b.script) script(b, w);
