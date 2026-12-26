@@ -2658,7 +2658,7 @@ function aiBush(p, now, foe) { // 개인전: 가끔 덤불에 숨어 기다림 (
   AI_GOAL.bush = K.hide !== undefined ? K.hide : 0.06 + 0.26 * (1 - (K.aggr === undefined ? 0.5 : K.aggr)); const g = bushGoal(p, AI_GOAL, now); AI_GOAL.bush = 0.2; return g;
 }
 const snipe = SnipeBrain && SnipeBrain.create({
-  players, isEnemy, carrying, inBushS, bushBetween, onGround, rayBlocked, castWorld, settle, useItem, findPath, routeSpots, newBrain, snipeMs,
+  players, isEnemy, carrying, inBushS, bushBetween, onGround, floorY, rayBlocked, castWorld, settle, useItem, findPath, routeSpots, newBrain, snipeMs,
   get MAP() { return MAP; }, get nav() { return nav; }, get rayHit() { return rayHit; }, get bridgeOpen() { return bridgeOpen; }, get bridgeLeftMs() { return bridgeLeftMs; },
   grid: () => (pgridOf === MAP ? pgrid : physGrid()),
   wet: () => !!(MAP.holes || MAP.pools || MAP.river || MAP.canyon),

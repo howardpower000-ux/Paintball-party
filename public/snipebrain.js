@@ -51,7 +51,7 @@
       K, t: 0, life: p.life, act: [0, 5, 0], next: null, nextAt: 0, cmd: LOOK.way, tid: 0, tid2: 0, relYaw: 0, side: 1,
       mx: 0, mz: 0, wob: 0, sw: [], trav: 0, swEnd: 0, planAt: 0, py: 0, pp: 0, zoom: 0, scoping: false, scopeAt: 0, pressed: false,
       en: new Map(), slots: [null, null, null], snd: null, step: null, way: null, wayAt: 0, wayG: null, wi: 0, foePath: null, foeAt: 0, foeKey: 0, corner: null,
-      vx: 0, vz: 0, still: 0, hold: false, duty: false, free: 0, tx: 0, ty: 0, stuck: 0, bl: null, bs: [], buAt: 0, bk: -1, box: 0, boh: 1, bc: new Map(), probe: 0, probeK: -1, probeNew: 0, shots: 0, early: 0, seenAny: now, ax: 0, ay: 0, atw: 0,
+      vx: 0, vz: 0, still: 0, hold: false, duty: false, free: 0, out: null, oi: 0, ot: 0, pin: 0, px: 0, pz: 0, tx: 0, ty: 0, stuck: 0, bl: null, bs: [], buAt: 0, bk: -1, box: 0, boh: 1, bc: new Map(), probe: 0, probeK: -1, probeNew: 0, shots: 0, early: 0, seenAny: now, ax: 0, ay: 0, atw: 0,
     };
   }
 
@@ -88,12 +88,34 @@
       const T = G.team(p); if (!(T[1] || T[2]) || s.hold || !s.way) return false;
       return !!T[3] || !s.slots.some((e) => e && (e.on || (e.src && now - e.at < 1500)));
     }
+    // 틈에 낀 것 같을 때(길 안내가 벽 너머를 가리키는 자리 등): 진짜 몸으로 갈 수 있는 곳을 가까운 데부터 더듬어, 가장 가까운 트인 자리까지의 길을 찾음
+    const RQ = 0.2, RN = 61, rAt = new Int32Array(RN * RN), roomy = (x, z, y) => { for (const [u, v] of D8) { collide(x + u * 0.5, z + v * 0.5, y); if (abs(X - x - u * 0.5) + abs(Z - z - v * 0.5) > 0.01) return false; } return true; };
+    function wayOut(p, drop) {
+      const list = [[p.x, p.z, p.y || 0, -1, 0]], turn = floor(rnd() * 8), key = (x, z) => { const i = Math.round((x - p.x) / RQ) + 30, j = Math.round((z - p.z) / RQ) + 30; return i >= 0 && j >= 0 && i < RN && j < RN ? j * RN + i : -1; };
+      rAt.fill(0); rAt[key(p.x, p.z)] = 1;
+      for (let n = 0; n < list.length; n++) {
+        const [x, z, y, , l] = list[n];
+        if (l > 2.4 && hypot(x - p.x, z - p.z) > 1.2 && roomy(x, z, y)) { const out = []; for (let k = n; k > 0; k = list[k][3]) out.push([list[k][0], list[k][1]]); return out.reverse(); }
+        for (let k = 0; k < 8; k++) {
+          const [u, v] = D8[(k + turn) % 8]; collide(x + u * RQ, z + v * RQ, y); const nx = X, nz = Z, c = key(nx, nz); if (c < 0 || rAt[c] || !firm(p, nx, nz)) continue;
+          const ny = G.MAP.floors && G.floorY ? G.floorY(nx, nz, y) : y; if (ny < y - 0.6 && !drop) continue;
+          rAt[c] = 1; list.push([nx, nz, ny, n, l + hypot(nx - x, nz - z)]);
+        }
+      }
+      return null;
+    }
+    function unpin(p, s, dt, pushing) { // 2m 안에서 벽만 민 시간이 모두 1.6초가 되면 트인 자리로 걸어 나옴
+      if (s.out) { s.ot -= dt; while (s.oi < s.out.length && hypot(s.out[s.oi][0] - p.x, s.out[s.oi][1] - p.z) < 0.35) s.oi++; if (s.oi < s.out.length && s.ot > 0) return s.out[s.oi]; s.out = null; s.wayAt = 0; s.pin = 0; return null; }
+      if (hypot(p.x - s.px, p.z - s.pz) > 2) { s.px = p.x; s.pz = p.z; s.pin = 0; } else if (pushing) s.pin += dt;
+      if (s.pin > 1.6) { s.pin = 0; s.out = wayOut(p, false) || wayOut(p, true); s.oi = 0; s.ot = 3; }
+      return null;
+    }
     function walk(p, s, dt) {
       const K = s.K, a = s.act[0]; let tx = 0, tz = 0;
       if (a) { tx = D8[a - 1][0]; tz = D8[a - 1][1]; }
       if (s.stuck > 0.8) s.free = 2.5; else if (s.free > 0) s.free -= dt; // 맡은 곳으로 가다 끼면 잠깐 신경망이 알아서 빠져나옴
-      const w0 = s.duty && !(s.free > 0) && s.way && s.way[s.wi], go = w0 && ((p.y || 0) - (w0[2] || 0) > 1.2 && hypot(w0[0] - p.x, w0[1] - p.z) < 1.5 ? w0 : ahead(p, s, 1.5)); // (아래층으로 뛰어내리는 곳은 그 자리까지 곧장)
-      if (go) { const dx = go[0] - p.x, dz = go[1] - p.z, l = hypot(dx, dz), sy = sin(p.yaw), cy = cos(p.yaw); if (l > 0.3) { tx = (cy * dx - sy * dz) / l; tz = (-sy * dx - cy * dz) / l; } }
+      const o = unpin(p, s, dt, s.stuck > 0), w0 = !o && s.duty && !(s.free > 0) && s.way && s.way[s.wi], go = o || w0 && ((p.y || 0) - (w0[2] || 0) > 1.2 && hypot(w0[0] - p.x, w0[1] - p.z) < 1.5 ? w0 : ahead(p, s, 1.5)); // (아래층으로 뛰어내리는 곳은 그 자리까지 곧장)
+      if (go) { const dx = go[0] - p.x, dz = go[1] - p.z, l = hypot(dx, dz), sy = sin(p.yaw), cy = cos(p.yaw); if (l > (o ? 0.05 : 0.3)) { tx = (cy * dx - sy * dz) / l; tz = (-sy * dx - cy * dz) / l; } }
       const deck = G.MAP.decks && G.bridgeOpen && G.bridgeLeftMs < 2200 ? onDeck(p.x, p.z) : null;
       if (deck) { const k = p.x - deck.x0 < deck.x1 - p.x ? -1 : 1; tx = cos(p.yaw) * k; tz = -sin(p.yaw) * k; } // 곧 접힐 다리 위: 가까운 땅으로 뜀
       const lim = dt / K.stick, dx = tx - s.mx, dz = tz - s.mz, l = hypot(dx, dz);
