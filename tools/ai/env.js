@@ -135,7 +135,7 @@ class World {
     list.forEach((l, i) => { const f = l === '예전' ? pick(o.past) : l === '약점' ? hunter(o) : null, p = this.addAiBot(this.team && i % 2 ? 'red' : 'blue', l && BOT(l) ? l : 'ai2'); if (l) this.bots.push({ p, l, d: 0, script: !BOT(l), ...hand(l, o), net: f && pastNet(f), f: l === '약점' ? f : null, v: l === '약점' ? '약점:' + path.basename(f, '.js') : l }); else this.a.push({ p, k: 0, d: 0, sh: 0, yaw: 0, still: 0, act: [0, 0, 0], shots: 0, dead: true, hx: 0, hz: 0, sx: 0 }); });
     for (const b of this.bots) if (b.real) sit(b, this);
     this.startGame(); for (const b of this.bots) if (b.real) { b.h.start(); b.h.self = b.p; }
-    for (const q of this.a) { q.p.sk = Brain.persona(o.skills ? among(o.skills) : o.skill === undefined ? band(o) : o.skill, o.aggrs ? among(o.aggrs) : o.aggr === undefined ? Math.random() : o.aggr); q.yaw = q.p.yaw; this.snipe.think(q.p, clock.now, 0.033, null); }
+    for (const q of this.a) { q.ex = Math.random() < (o.ex || 0) ? 1 + 3 * Math.random() : 1; q.p.sk = Brain.persona(o.skills ? among(o.skills) : o.skill === undefined ? band(o) : o.skill, o.aggrs ? among(o.aggrs) : o.aggr === undefined ? Math.random() : o.aggr); q.yaw = q.p.yaw; this.snipe.think(q.p, clock.now, 0.033, null); }
     for (const b of this.bots) if (b.script && !b.real) { b.p.sk = b.direct ? { ...fast(), react: 0.25 } : b.fast ? fast() : b.f ? Brain.persona(among([0.7, 1]), among(AGGR[b.f.replace(/.*-|\.js$/g, '')] || [0, 1])) : b.net && o.foeSkill ? Brain.persona(among(o.foeSkill), Math.random()) : Brain.persona((b.net ? 0.3 : 0.5) + (b.net ? 0.7 : 0.5) * Math.random(), Math.random()); if (b.l === '사람:부시') b.p.sk.hide = 0.9; else if (b.script && !b.net) b.p.sk.hide = 0.04; this.snipe.think(b.p, clock.now, 0.033, null); }
     this.left = (first ? Math.random() : 1) * (o.secs || 150) * 1000 / DT / EVERY;
   }
@@ -149,7 +149,7 @@ class Fleet {
     for (const w of this.w) w.reset(true);
   }
   clear() { this.stat = {}; for (const k of STAT) this.stat[k] = 0; this.vs = {}; }
-  observe(obs) { let i = 0; for (const w of this.w) for (const q of w.a) { this.see(q, w, obs, i * this.X); if (this.o.own) { const s = q.p.b.sn; this.own[i] = q.p.hp > 0 && s && s.life === q.p.life ? this.o.own / w.snipe.unsure(s, clock.now) : 1; } i++; } } // 옵션 own(보통 0.5): 배우는 동안에도 게임에서와 똑같은 망설임으로 고르게 함. 신경망의 답에 이 수를 곱해서 고르고, 내보낼 때는 답에 own을 곱함(export.py의 배수)
+  observe(obs) { let i = 0; for (const w of this.w) for (const q of w.a) { this.see(q, w, obs, i * this.X); if (this.o.own) { const s = q.p.b.sn; this.own[i] = q.p.hp > 0 && s && s.life === q.p.life ? this.o.own / Math.min(1, q.ex * w.snipe.unsure(s, clock.now)) : 1; } i++; } } // 옵션 own(보통 0.5): 배우는 동안에도 게임에서와 똑같은 망설임으로 고르게 함. 신경망의 답에 이 수를 곱해서 고르고, 내보낼 때는 답에 own을 곱함(export.py의 배수) · 옵션 ex = 판마다 이만큼의 봇은 망설임을 1~4배로 (게임에서처럼 뾰족하게만 고르면 싸울 때 새로운 것을 아예 안 해 봐서 실력이 제자리)
   see(q, w, obs, at) { if (q.p.hp > 0 && q.p.b.sn && q.p.b.sn.life === q.p.life) { w.snipe.observe(q.p, clock.now, obs, at); if (this.o.priv) this.priv(q.p, w, obs, at + NOBS); } else obs.fill(0, at, at + this.X); }
   priv(p, w, o, i) {
     const now = clock.now, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw), L = [], end = i + NPRIV; let n = 0;
