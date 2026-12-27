@@ -19,7 +19,7 @@
   const FOV = 0.89, FOV_UP = 0.52, FOV_SCOPE = 0.145; // 화면에 보이는 좌우 · 위아래 반쪽 각 (폰 가로 화면 약 102도 × 60도 · 조준경 동그라미)
   const ZOOM = 0.4;           // 조준경을 켜면 같은 손놀림에 이만큼만 돌아감 (24도 / 60도)
   const HEAR_SHOT = 45, HEAR_STEP = 14;
-  const MEM_MS = 8000, HEARD_MS = 4000, LURK_MS = 20000; // 본 자리 · 소리만 들은 자리 · 숨어서 안 움직이던 상대의 자리를 기억하는 시간
+  const MEM_MS = 8000, HEARD_MS = 4000, LURK_MS = 45000; // 본 자리 · 소리만 들은 자리 · 숨어서 안 움직이던 상대의 자리를 기억하는 시간
   const NEST_MS = 60000;      // 자꾸 당한 덤불을 잊어 가는 빠르기
   const MOVES = 9;            // 0 멈춤, 1~8 = 보는 쪽 기준 여덟 방향 (1 앞, 3 오른쪽, 5 뒤, 7 왼쪽)
   const LOOK = { hold: 0, foe: 1, foe2: 2, corner: 3, sound: 4, way: 5, l1: 6, r1: 7, l2: 8, r2: 9, back: 10, bush: 11 }, LOOKS = 12; // bush: 덤불 하나를 골라 겨눔 (안에 누가 있는지는 모름)
@@ -167,8 +167,12 @@
     }
     function recall(p, s, now) { // 부활: 킬캠에서 마지막으로 본 자리를 어림해서 앎 (서투를수록 대충)
       const c = p.b.cam, t = c && c.id >= 0 && now - c.t < 300 ? byId(c.id) : null; if (!t || t.hp <= 0 || !G.isEnemy(p, t)) return;
-      const e = enemy(s, t), u = clamp(s.K.skill, 0, 1), m = lerp(1.6, 0.6, u), k = bushAt(c.x, c.z, c.y); e.life = t.life; e.x = c.x + gauss() * m; e.z = c.z + gauss() * m; e.y = c.y; e.vx = e.vz = 0; e.at = now; e.src = 1; e.find = now + lerp(2200, 900, u) * (0.8 + rnd() * 0.6); // (부활하면 여기가 어딘지, 그 덤불이 어느 쪽인지부터 살핌)
+      const e = enemy(s, t), u = clamp(s.K.skill, 0, 1), k = bushAt(c.x, c.z, c.y), m = lerp(1.6, k >= 0 ? 0.4 : 0.6, u); e.life = t.life; e.x = c.x + gauss() * m; e.z = c.z + gauss() * m; if (k >= 0) { const b = G.MAP.bushes[k]; e.x += (b.x - e.x) * 0.4 * u; e.z += (b.z - e.z) * 0.4 * u; } /* 어느 덤불인지는 분명히 봤으니, 어림한 자리를 그 덤불 가운데 쪽으로 당김 */ e.y = c.y; e.vx = e.vz = 0; e.at = now; e.src = 1; e.find = now + lerp(2200, 900, u) * (0.8 + rnd() * 0.6); // (부활하면 여기가 어딘지, 그 덤불이 어느 쪽인지부터 살핌)
       e.lurk = k >= 0 ? 1 : 0; e.keep = k >= 0 || hypot(c.x - c.x0, c.z - c.z0) < 1.5 ? lerp(MEM_MS, LURK_MS, u) : MEM_MS; // (덤불이 아니면 눈으로 보고 없는 것을 아니까 숨은 것으로 치지 않음)
+    }
+    function nextAt(p, e) { // 못 맞혔으면 그 덤불 안에서 옆으로 조금 다른 곳 (기억한 자리에서 몇 m 옆인지)
+      const k = bushAt(e.x, e.z, e.y, 1), b = k >= 0 && G.MAP.bushes[k]; if (!b) return clamp(gauss() * 0.7, -1.5, 1.5);
+      const dx = e.x - p.x, dz = e.z - p.z, d = hypot(dx, dz) || 1, at = ((e.z - b.z) * dx - (e.x - b.x) * dz) / d, w = b.r * 0.85 - 0.25; return clamp(at + gauss() * 0.6, -w, w) - at;
     }
     const lurkIn = (s, b, now) => { for (const e of s.en.values()) if (!e.on && e.lurk && now - e.at < e.keep && hypot(e.x - b.x, e.z - b.z) < b.r + 1) return e; return null; };
     function boxIn(p, s, k, now) { // 덤불의 어디를 겨눌지 (한가운데에서 옆으로, 반지름의 몇 배). 숨은 자리를 봤으면 그 둘레
@@ -254,7 +258,7 @@
       const q = s.foePath; while (q.length > 1 && hypot(q[0][0] - p.x, q[0][1] - p.z) < 0.9 && abs((q[0][2] || 0) - (p.y || 0)) < 1.2) q.shift();
       s.corner = q[0];
       e.os = 0; let on = sight(p, e.x, e.z, 1.2 + (e.y || 0)); if (!on && e.lurk && !e.on && now - e.at < e.keep) { // 숨은 자리의 한쪽 끝부터 보이면 그쪽을 겨눔 (자리는 어차피 어림이고, 그 사람에게도 내가 벌써 반쯤 보임)
-        const dx = e.x - p.x, dz = e.z - p.z, d = hypot(dx, dz) || 1; for (const o of [0.5, -0.5]) if (d > 2 && sight(p, e.x - dz / d * o, e.z + dx / d * o, 1.2 + (e.y || 0))) { on = true; e.os = o; break; }
+        const dx = e.x - p.x, dz = e.z - p.z, d = hypot(dx, dz) || 1; for (const o of [0.35, -0.35]) if (d > 2 && sight(p, e.x - dz / d * o, e.z + dx / d * o, 1.2 + (e.y || 0))) { on = true; e.os = o; break; }
       }
       if (on) s.corner = [e.x, e.z, e.y || 0]; else for (let k = q.length - 2; k > 0; k--) if (sight(p, q[k][0], q[k][1], 1.2 + (q[k][2] || 0))) { s.corner = q[k]; break; }
       s.open = false; if (e.lurk && !e.on && now - e.at < e.keep && s.corner[0] !== e.x) { // 숨은 자리를 아는데 곧(한두 걸음 뒤) 그 자리가 보일 참인지: 그러면 모서리가 아니라 그 자리를 미리 겨눔
@@ -342,7 +346,7 @@
     function lurkYaw(p, e) { const dx = e.x - p.x, dz = e.z - p.z, d = max(0.8, hypot(dx, dz)); const ox = e.os || e.ox; return [yawTo(dx - dz / d * ox, dz + dx / d * ox), atan2(e.y + e.oh - EYE - (p.y || 0), d), d, dx, dz]; }
     function aimAt(p, s, now) {
       const c = s.cmd; WY = 0; s.atw = 0.07;
-      if ((c === LOOK.foe || c === LOOK.corner) && lurkAim(s, s.slots[0], now)) { const q = lurkYaw(p, s.slots[0]), d = q[2]; s.ax = q[0]; s.ay = q[1]; s.atw = 0.5 * atan2(0.56, d); WY = (q[3] * s.vz - q[4] * s.vx) / (d * d) * (d > 2 ? 1 : 0); return true; }
+      if ((c === LOOK.foe || c === LOOK.corner) && lurkAim(s, s.slots[0], now)) { const q = lurkYaw(p, s.slots[0]), d = q[2]; s.ax = q[0]; s.ay = q[1]; s.atw = 0.3 * atan2(0.56, d); WY = (q[3] * s.vz - q[4] * s.vx) / (d * d) * (d > 2 ? 1 : 0); return true; }
       const foe = c === LOOK.foe ? s.en.get(s.tid) : c === LOOK.foe2 ? s.en.get(s.tid2) : null;
       if (foe && (foe.on || now - foe.at < 350)) {
         const lead = LAG * TICK / 1000 + (now - foe.at) / 1000, x = foe.x + foe.vx * lead + foe.sx, z = foe.z + foe.vz * lead + foe.sz, dx = x - p.x, dz = z - p.z, d = max(0.8, hypot(dx, dz));
@@ -403,7 +407,7 @@
         s.scoping = false;
         if (now - (p.snipeAt || 0) >= G.snipeMs()) {
           const cp = cos(p.pitch), d = [-sin(p.yaw) * cp, sin(p.pitch), -cos(p.yaw) * cp];
-          if (G.shoot(p, now, { o: [p.x, EYE + (p.y || 0), p.z], d })) { s.shots++; const le = s.slots[0], lq = lurkAim(s, le, now) ? lurkYaw(p, le) : null; probed(p, s, d, now); if (lq && abs(wrap(lq[0] - p.yaw)) < 1.5 * atan2(0.56, lq[2])) s.probeSus = now; for (const e of s.en.values()) if (!e.on && e.lurk) { e.ox = clamp(gauss() * 0.7, -1.5, 1.5); e.oh = 0.8 + rnd() * 0.5; } s.box = s.bk >= 0 && G.MAP.bushes ? boxIn(p, s, s.bk, now) : 0; s.boh = 0.9 + rnd() * 0.4; }
+          if (G.shoot(p, now, { o: [p.x, EYE + (p.y || 0), p.z], d })) { s.shots++; const le = s.slots[0], lq = lurkAim(s, le, now) ? lurkYaw(p, le) : null; probed(p, s, d, now); if (lq && abs(wrap(lq[0] - p.yaw)) < 1.5 * atan2(0.56, lq[2])) s.probeSus = now; for (const e of s.en.values()) if (!e.on && e.lurk) { e.ox = nextAt(p, e); e.oh = 0.8 + rnd() * 0.5; } s.box = s.bk >= 0 && G.MAP.bushes ? boxIn(p, s, s.bk, now) : 0; s.boh = 0.9 + rnd() * 0.4; }
         } else s.early++; // 아직 준비가 안 됐는데 뗌
       }
       s.pressed = press;
