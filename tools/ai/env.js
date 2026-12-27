@@ -69,11 +69,14 @@ function sit(b, w) { // 봇 자리를 폰 든 사람으로 바꿈 (판을 시작
   p.ai = false; p.bot = false; p.b = null; p.connected = true; p.ws = b.ws = { readyState: 1, bufferedAmount: 0, player: p, send() {}, close() {} };
   const h = b.h = new HC.Human(S, p.ws, w.o.good ? { skill: 'good', weapon: 'sniper', up: 6, down: 6, interp: 40 } : Math.random() < 0.6 ? { skill: 'good', weapon: 'sniper', up: u(4, 12), down: u(4, 12), interp: u(35, 50), K: { react: u(230, 290), lag: u(135, 165), lead: u(0.7, 0.8), noise: u(0.016, 0.024), turn: u(8, 10), gain: u(9, 11) } } // 잘하는 사람
     : { skill: 'good', weapon: 'sniper', up: u(5, 30), down: u(5, 30), interp: u(35, 90), K: { react: u(210, 400), lag: u(110, 200), lead: u(0.55, 0.9), noise: u(0.012, 0.03), turn: u(7, 13), gain: u(8, 14) } });
-  h.policy = HC.STYLES[WAY[b.l.slice(3)] || 'rush']; b.S = S; b.msg = w.ev('onPlayerMessage'); b.flush = w.ev('flushQ'); b.v = '손:' + (WAY[b.l.slice(3)] || 'rush');
+  h.policy = HC.STYLES[WAY[b.l.slice(3)] || 'rush']; b.S = S; b.msg = w.ev('onPlayerMessage'); b.flush = w.ev('flushQ'); b.v = '손:' + (WAY[b.l.slice(3)] || 'rush') + (b.den ? '안' : ''); b.den = b.den && h.policy === HC.STYLES.nest;
 }
 function phone(b) { // 서버 한 박자(0.033초) 동안의 화면 두 장. 시계는 박자가 끝난 때로 와 있음
   const h = b.h, end = clock.now;
-  for (const t of [end - DT / 2, end]) { while (h.out.length && h.out[0][0] <= t) { const [at, m] = h.out.shift(); clock.now = Math.max(end - DT, at); b.msg(b.ws, m); } clock.now = end; b.S.t = t; h.step(DT / 2000); }
+  for (const t of [end - DT / 2, end]) { while (h.out.length && h.out[0][0] <= t) { const [at, m] = h.out.shift(); clock.now = Math.max(end - DT, at); b.msg(b.ws, m); } clock.now = end; b.S.t = t; h.step(DT / 2000); if (b.den && h.alive && h.nest && h.bornAt !== b.born) settle(b); }
+}
+function settle(b) { // 옵션 den: 부활하면 이미 덤불 안. 봇의 짐작(점 24개)이 속지 않게, 처음 2.5초는 쏘지 않음
+  const h = b.h, p = b.p, [x, z] = h.nest; b.born = h.bornAt; h.cd = Math.max(h.cd, Math.min(2.5, Math.hypot(x - h.x, z - h.z) / 5)); h.x = p.x = x; h.z = p.z = z; h.y = p.y = 0; h.vy = 0; h.out = h.out.filter((m) => m[1].t !== 'pos');
 }
 function nestGo(b, w) { // 둥지로 가는 다음 걸음 [x, z], 이미 그 안이면 null
   const p = b.p, now = clock.now, B = w.ev('MAP').bushes, find = w.path || (w.path = w.ev('findPath'));
@@ -105,7 +108,7 @@ function script(b, w) {
 const W0 = { kill: 1, die: 0.45, dieCamp: 0.4, dent: 0.35, dented: 0.3, goal: 1, way: 0.012, hunt: 0.012, face: 0.006, spin: 0.003, spinF: 0.0008, flip: 0.008, flipF: 0.003, halt: 0.015, move: 0.002, lookc: 0.0018, stuck: 0.012, idle: 0.008, sit: 0.012, peer: 0.006, blind: 0.04, miss: 0.02, early: 0.012, scope: 0.004, wall: 0.004, probe: 0.08, peek: 0.015 };
 const BOT = (l) => !NN(l) && !l.startsWith('사람:'); // 게임에 있는 기존 봇인지
 const band = (o) => { if (!o.bands) return Math.random(); const u = Math.random(), f = (a, b) => a + (b - a) * Math.random(); return u < 0.5 ? f(0.85, 1) : u < 0.73 ? f(-0.06, 0.19) : u < 0.88 ? f(-1.2, -0.9) : f(0, 1); }; // 옵션 bands: 게임에서 쓰는 솜씨(server.js의 ai1~ai3)를 더 자주
-const hand = (l, o) => { const u = Math.random(); return l.startsWith('사람:') ? o.real && Math.random() < o.real ? { real: true } : { den: Math.random() < (o.den || 0), sw: Math.random() < 0.5, direct: u < (o.direct || 0), fast: u >= (o.direct || 0) && u < (o.direct || 0) + (o.fast || 0) } : {}; };
+const hand = (l, o) => { const u = Math.random(); return l.startsWith('사람:') ? o.real && Math.random() < o.real ? { real: true, den: l === '사람:둥지' && Math.random() < (o.den || 0) } : { den: Math.random() < (o.den || 0), sw: Math.random() < 0.5, direct: u < (o.direct || 0), fast: u >= (o.direct || 0) && u < (o.direct || 0) + (o.fast || 0) } : {}; };
 const among = ([a, b]) => a + (b - a) * Math.random();
 const LOSS = {}, met = (l, k) => { const q = LOSS[l] || (LOSS[l] = [0, 0]); q[k]++; if (q[0] + q[1] > 200) { q[0] /= 2; q[1] /= 2; } }; // 상대마다 [이긴 수, 진 수] (옵션 adapt: 자주 지는 상대를 더 자주 만남)
 class World {
