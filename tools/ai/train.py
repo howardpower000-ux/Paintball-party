@@ -13,6 +13,7 @@ ap.add_argument('--bc', type=float, default=1.0) # 시킨 걸음(env.js force)�
 ap.add_argument('--idle', type=float, default=0.3) # 보이는 상대가 없을 때의 엉뚱함(ent)은 이만큼만. 한가할 때 헤매는 것보다 싸울 때 이것저것 해 보는 것이 중요함
 ap.add_argument('--sure', type=float, default=3e-4) # 한 가지만 너무 굳게 믿지 않게 함 (싸울 때 다른 때 쏴 보기를 아예 안 하게 되는 것을 막음). ent와 같이 줄어듦
 ap.add_argument('--since', type=float, default=0); ap.add_argument('--until', type=float, default=0); ap.add_argument('--stop', type=float, default=0) # 시계로 정한 시작 · 끝 (초). 중간에 멈췄다 다시 켜도 줄어드는 속도가 이어짐. stop은 그만둘 때만 앞당김
+ap.add_argument('--ema', type=float, default=0) # 신경망을 천천히 따라가는 평균(예: 0.995)을 ema.npz로 같이 저장. 배우는 동안의 흔들림이 빠져서 대개 그때그때의 것보다 잘함
 a = ap.parse_args()
 if a.until and not a.since: a.since = time.time() # 끝낼 때만 주면 지금부터 줄어듦
 import jax, jax.numpy as jnp, optax
@@ -41,8 +42,8 @@ def mlp(p, x):
 hid = [int(q) for q in a.hidden.split(',')]; vh = [int(q) for q in a.vhidden.split(',')]; k1, k2 = jax.random.split(jax.random.PRNGKey(a.seed))
 params = {'pi': mlp_init(k1, [NOBS, *hid, NOUT], 0.01), 'v': mlp_init(k2, [NV, *vh, 1], 1.0)}
 norm = {'mean': np.zeros(NV), 'var': np.ones(NV), 'n': 1e-3, 'rm': 0.0, 'rs': 1.0}; base = 0
-def save(path, steps):
-    d = {f'{k}{i}{q}': np.asarray(l[q]) for k in ('pi', 'v') for i, l in enumerate(params[k]) for q in 'wb'}
+def save(path, steps, P=None):
+    d = {f'{k}{i}{q}': np.asarray(l[q]) for k in ('pi', 'v') for i, l in enumerate((P or params)[k]) for q in 'wb'}
     np.savez(path + '.tmp.npz', steps=steps + base, **{'n_' + k: v for k, v in norm.items()}, **d); os.replace(path + '.tmp.npz', path)
 if a.init:
     z = np.load(a.init); base = int(z['steps'])
@@ -85,6 +86,7 @@ def gae(rew, val, flag, last): # flag 1: 쓰러짐(뒤는 없음)  2: 쉬는 중
     _, adv = jax.lax.scan(f, (last, jnp.zeros_like(last)), (rew, val, flag), reverse=True); return adv, adv + val
 O = np.zeros((T, N, NV), np.float32); A = np.zeros((T, N, H), np.uint8); LP = np.zeros((T, N), np.float32); V = np.zeros((T, N), np.float32); R = np.zeros((T, N), np.float32); FO = np.zeros((T, N), bool); C = np.zeros((T, N), np.uint8)
 rs = np.random.default_rng(a.seed); key = jax.random.PRNGKey(a.seed + 7); sync(); steps = 0; it = 0; t0 = time.time(); total = int(a.steps); log = open(a.out + '/log.jsonl', 'a'); print(f'배우는 봇 {N}, 한 번에 {N * T}걸음, 입력 {NOBS}', flush=True)
+slow = jax.jit(lambda e, p: jax.tree_util.tree_map(lambda x, y: x * a.ema + y * (1 - a.ema), e, p)); ema = params if a.ema else None
 cur = np.zeros((N, NV), np.float32); row = np.arange(N)[:, None]; off = cuts[:H][None]; tr = tl = 0.0; klv = 0.0
 try:
     while steps < total and time.time() - t0 < a.minutes * 60 and not (a.until and time.time() > a.until) and not (a.stop and time.time() > a.stop):
@@ -105,6 +107,7 @@ try:
         for e in range(a.epochs):
             params, ost, aux = epoch(params, ost, data, jnp.asarray(rs.permutation(ok)[:M * a.mb].reshape(M, -1)), ent); aux = np.asarray(aux)
             if aux[2] > 0.025: break
+        if a.ema: ema = slow(ema, params)
         live = float((C != 2).mean()); steps += N * T; it += 1; r0 = 0.05 if it > 5 else 0.5; norm['rm'] += r0 * (float(ret[ok].mean()) - norm['rm']); norm['rs'] += r0 * (float(ret[ok].std()) + 1e-3 - norm['rs'])
         if steps < a.freeze_norm and not a.init: # 본 것의 평균 · 퍼짐
             q = o[ok]; bm, bv, bn = q.mean(0, dtype=np.float64), q.var(0, dtype=np.float64), len(ok); d = bm - norm['mean']; tot = norm['n'] + bn; norm['var'] = (norm['var'] * norm['n'] + bv * bn + d * d * norm['n'] * bn / tot) / tot; norm['mean'] = norm['mean'] + d * bn / tot; norm['n'] = min(tot, 60 * bn)
@@ -122,10 +125,10 @@ try:
                 vs={k: round(v[0] / max(1, v[1]), 2) for k, v in sorted(vs.items())}, r=round(float(R.mean()), 4), ev=round(float(1 - np.var(ret[ok] - (V * rsd + rm).reshape(-1)[ok]) / np.var(ret[ok])), 3), vl=round(float(aux[0]), 3), H=round(float(aux[1]), 2), Hon=[round(float(q), 3) for q in aux[4:]], kl=round(float(aux[2]), 4), bc=round(float(aux[3]), 2), fo=round(float(FO.mean()), 4), live=round(live, 2), sps=int(steps / (time.time() - t0)), roll=round(tr / 20, 2), learn=round(tl / 20, 2)); tr = tl = 0.0
             log.write(json.dumps(rec) + '\n'); log.flush(); print(json.dumps(rec), flush=True)
         if a.early and it <= a.early: save(f'{a.out}/e{steps + base}.npz', steps)
-        if it % 50 == 0: save(a.out + '/last.npz', steps)
+        if it % 50 == 0: save(a.out + '/last.npz', steps); a.ema and save(a.out + '/ema.npz', steps, ema)
         if it % 350 == 0: save(f'{a.out}/s{(steps + base) // 1000000}.npz', steps)
 finally:
-    save(a.out + '/last.npz', steps)
+    save(a.out + '/last.npz', steps); a.ema and save(a.out + '/ema.npz', steps, ema)
     for p in procs:
         try: p.stdin.write(b'q')
         except Exception: pass
