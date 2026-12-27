@@ -1,7 +1,7 @@
 #!/bin/bash
 # 약점 찾기 리그: 지금 봇을 이기는 법만 배우는 봇(약점 찾는 봇)을 키움 → 지금 봇이 그 봇을 상대에 더해 더 배움 → 되풀이
 #   tools/ai/league.sh 폴더 시작시각(초) 끝낼시각(초) 처음.npz        (멈췄다가 똑같이 다시 켜면 시계를 보고 하던 데부터 이어짐)
-#   HUNT=45(0이면 약점 찾기 없이) MAIN=63 (분)   N0=몇 바퀴를 이미 돌았는지 (다시 시작할 때 이름이 이어지게)   LR=3e-4 ENT=0.004 (지금 봇의 처음 값)   KEEP=저장본을 복사할 폴더   MX=',"guess":0.1'(지금 봇의 학습장 옵션 더하기)   AFTER=지금 봇의 차례가 끝날 때마다 부를 명령 (저장본 · 이름을 넘겨줌)
+#   HUNT=45(0이면 약점 찾기 없이) MAIN=63 (분)   N0=몇 바퀴를 이미 돌았는지 (다시 시작할 때 이름이 이어지게)   LR=3e-4 ENT=0.004 LR1=3e-5 ENT1=0.0006 SURE=3e-4 (지금 봇의 처음 값 · 끝 값)   KEEP=저장본을 복사할 폴더   MX=',"guess":0.1'(지금 봇의 학습장 옵션 더하기)   AFTER=지금 봇의 차례가 끝날 때마다 부를 명령 (저장본 · 이름을 넘겨줌)
 #   폴더/main/last.npz 지금 봇 · 폴더/hunt/ 찾은 약점들 · 폴더/past/ 예전 봇들 (있던 것을 미리 넣어 두면 같이 씀) · 폴더/league.txt 기록
 cd "$(dirname "$0")/../.." || exit 1
 D=$1 START=$2 END=$3 INIT=$4; HL=$((${HUNT:-45} * 60)) CYC=$(((${HUNT:-45} + ${MAIN:-63}) * 60)); mkdir -p "$D"/{main,hunt,past,foe}; NET="--hidden 384,224 --vhidden 384,256 --mb 4096 --gamma 0.994 --lam 0.96"
@@ -28,7 +28,7 @@ while NOW=$(date +%s); [ "$NOW" -lt "$END" ]; do
   else # 지금 봇이 배움: 자기 자신 · 예전 봇 · 기존 봇 · 사람 흉내 + 찾은 약점들
     O=$D/main STOP=$((P0 + CYC)); [ $STOP -gt "$END" ] && STOP=$END
     if [ -f "$D/$X/last.npz" ] && [ ! -f "$D/hunt/$X.js" ]; then put "$D/$X/last.npz" "$D/hunt/$X.js"; keep "$D/$X/last.npz" "$X.npz"; score "$D/$X/log.jsonl" "$(TZ=Asia/Seoul date +%H:%M) $X 끝 (예전 = 이긴 봇 하나):" >> "$D/league.txt"; fi
-    ARGS=("$O" --from "$O/last.npz" --since "$START" --until "$END" --stop $STOP --lr ${LR:-3e-4} --lr1 3e-5 --ent ${ENT:-0.004} --ent1 0.0006
+    ARGS=("$O" --from "$O/last.npz" --since "$START" --until "$END" --stop $STOP --lr ${LR:-3e-4} --lr1 ${LR1:-3e-5} --ent ${ENT:-0.004} --ent1 ${ENT1:-0.0006} --sure ${SURE:-3e-4}
       --layout '[[1,1],[1,1],[1,1],[1,1],[1,1],[1,1],[1,2],[1,2],[1,3],[1,3],[2,2],[2,3],[2,3],[2,3],[2,4],[3,2],[3,2],[3,3],[3,1],[4,1],[4,2],[4,0],[5,0],[2,0],[3,0]]'
       --opt "{\"lv\":\"league\",\"pastDir\":\"$D/past\",\"huntDir\":\"$D/hunt\",\"force\":0.003,\"fast\":0.25,\"direct\":0.5,\"W\":{\"die\":0.6,\"idle\":0.002,\"sit\":0.003},\"team\":0.3,\"bands\":1,\"adapt\":1${MX:-}}")
   fi

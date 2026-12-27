@@ -45,6 +45,7 @@
       jit: lerp(0.017, 0.0026, skill),    // 손끝이 떨리는 정도 (rad, 조준경에서는 0.4배)
       slow: lerp(1.55, 0.56, skill),       // 손놀림 시간 배수
       stick: lerp(0.115, 0.05, skill),     // 스틱을 가운데에서 끝까지 미는 시간 (초)
+      waver: lerp(1, 0.25, clamp(skill, 0, 1)), // 망설임: 1 = 배운 대로 이것저것 섞어 고름, 작을수록 가장 낫다고 믿는 것을 고름. 싸우다 엉뚱한 쪽으로 한 걸음 내딛는 것이 줄어 덜 죽음
     };
   }
 
@@ -118,6 +119,7 @@
       if (s.stuck > 0.8) s.free = 2.5; else if (s.free > 0) s.free -= dt; // 맡은 곳으로 가다 끼면 잠깐 신경망이 알아서 빠져나옴
       const o = unpin(p, s, dt, s.stuck > 0), w0 = !o && s.duty && !(s.free > 0) && s.way && s.way[s.wi], go = o || w0 && ((p.y || 0) - (w0[2] || 0) > 1.2 && hypot(w0[0] - p.x, w0[1] - p.z) < 1.5 ? w0 : ahead(p, s, 1.5)); // (아래층으로 뛰어내리는 곳은 그 자리까지 곧장)
       if (go) { const dx = go[0] - p.x, dz = go[1] - p.z, l = hypot(dx, dz), sy = sin(p.yaw), cy = cos(p.yaw); if (l > (o ? 0.05 : 0.3)) { tx = (cy * dx - sy * dz) / l; tz = (-sy * dx - cy * dz) / l; } }
+      if (!tx && !tz && !s.scoping) for (const q of players.values()) if (q !== p && q.hp > 0 && !q.out && !G.isEnemy(p, q) && abs((q.y || 0) - (p.y || 0)) < 1) { const dx = p.x - q.x, dz = p.z - q.z, l = hypot(dx, dz); if (l < 0.9) { const w = l > 0.05 ? atan2(dx, -dz) : p.id, r = w + p.yaw; tx = sin(r) * 0.6; tz = cos(r) * 0.6; break; } } // 서 있을 때 우리 편과 겹쳐 있으면 옆으로 비켜 섬
       const deck = G.MAP.decks && G.bridgeOpen && G.bridgeLeftMs < 2200 ? onDeck(p.x, p.z) : null;
       if (deck) { const k = p.x - deck.x0 < deck.x1 - p.x ? -1 : 1; tx = cos(p.yaw) * k; tz = -sin(p.yaw) * k; } // 곧 접힐 다리 위: 가까운 땅으로 뜀
       const lim = dt / K.stick, dx = tx - s.mx, dz = tz - s.mz, l = hypot(dx, dz);
@@ -504,7 +506,7 @@
       }
       look(p, s, now, dt); hand(p, s, now, dt); walk(p, s, dt); trigger(p, s, now, dt);
       if (p.inv && p.inv.invis > 0 && !(p.invisUntil > now) && s.slots[0] && s.slots[0].on && rnd() < dt * 1.5) G.useItem(p, 'invis'); // 투명 물약: 상대를 보면 곧 씀
-      if (net && s.t % EVERY === p.id % EVERY) { s.old = net.old; observe(p, now, buf, 0); net(buf, out3); decide(p, out3[0], out3[1], out3[2]); }
+      if (net && s.t % EVERY === p.id % EVERY) { s.old = net.old; observe(p, now, buf, 0); net(buf, out3, s.K.waver); decide(p, out3[0], out3[1], out3[2]); }
     }
     const buf = new Float32Array(NOBS), out3 = [0, 0, 0];
     return { think, observe, decide, hear, lurkAim, lurkYaw };
@@ -520,7 +522,7 @@
     });
     const mean = Float32Array.from(N.mean), inv = Float32Array.from(N.inv), x0 = new Float32Array(n0);
     const pick = (y, a, n, temp) => { let m = -1e9, sum = 0; for (let k = 0; k < n; k++) if (y[a + k] > m) m = y[a + k]; for (let k = 0; k < n; k++) sum += exp((y[a + k] - m) / temp); let r = Math.random() * sum; for (let k = 0; k < n; k++) { r -= exp((y[a + k] - m) / temp); if (r <= 0) return k; } return n - 1; };
-    const run = (o, out) => {
+    const run = (o, out, waver = 1) => {
       for (let k = 0; k < n0; k++) x0[k] = clamp((o[k] - mean[k]) * inv[k], -6, 6);
       let x = x0;
       for (let q = 0; q < L.length; q++) {
@@ -529,7 +531,7 @@
         if (q < L.length - 1) for (let j = 0; j < m; j++) if (y[j] < 0) y[j] = 0;
         x = y;
       }
-      let a = 0; for (let h = 0; h < 3; h++) { out[h] = pick(x, a, HEADS[h], 1); a += HEADS[h]; }
+      let a = 0; for (let h = 0; h < 3; h++) { out[h] = pick(x, a, HEADS[h], waver); a += HEADS[h]; }
     };
     run.old = n0 < NOBS; return run;
   }
