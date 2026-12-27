@@ -11,10 +11,10 @@
   // att 상대 깃발로(들었으면 우리 기지로, 우리 편이 들었으면 곁에서 지킴) · attL/attR 왼쪽 · 오른쪽으로 돌아서(우리 편이 들었으면 앞장서기 · 뒤 막기) · def 우리 깃발(지키기 · 되찾기 · 도둑 쫓기)
   // cut 가운데서 막기(도둑이 갈 길목) · hunt 상대 찾아다니기 · item 아이템 · camp 상대 기지 둘레에서 기다리기
   const GOAL = { att: 0, attL: 1, attR: 2, def: 3, cut: 4, hunt: 5, item: 6, camp: 7 }, GOALS = 8;
-  // auto 상대가 안 보일 때만 길 따라 달림 · rush 상대가 보여도 달리면서 쏨 · slow 싸우는 신경망이 알아서 걸음(모서리마다 살피며)
-  const GAIT = { auto: 0, rush: 1, slow: 2 }, GAITS = 3, HEADS = [GOALS, GAITS];
+  // auto 상대가 안 보일 때만 길 따라 달림 · rush 상대가 보여도 달리면서 쏨 · slow 싸우는 신경망이 알아서 걸음(모서리마다 살피며) · wait 자리까지 달려가서는 자리를 잡고 기다림 · seek 알아서 걷되 상대를 찾아 나섬
+  const GAIT = { auto: 0, rush: 1, slow: 2, wait: 3, seek: 4 }, GAITS = 5, HEADS = [GOALS, GAITS];
   const EVERY = 5, HOLD = 4; // 싸우는 판단(0.1초) 몇 번마다 걸음새를 다시 고르는지 · 그것 몇 번마다 맡을 일을 다시 고르는지 (너무 자주 바꾸면 이것도 저것도 아니게 됨)
-  const MATES = 2, MATE_N = 6 + GOALS, FLAG_N = 4 + GOALS + GAITS + 20 + 12 + 6 + 5 + MATES * MATE_N + 8, NOBS = Snipe.NOBS + FLAG_N, TICK = Snipe.NOBS; // TICK: 지금이 맡을 일을 고르는 때인지가 적히는 칸
+  const MATES = 2, MATE_N = 6 + GOALS, FLAG_N = 4 + GOALS + GAITS + 20 + 12 + 7 + 5 + MATES * MATE_N + 8, NOBS = Snipe.NOBS + FLAG_N, TICK = Snipe.NOBS; // TICK: 지금이 맡을 일을 고르는 때인지가 적히는 칸
 
   function create(G) { // G.ctf(p) → 두 깃발 · 점수 · 시간 (server.js flagView)
     function see(p, now, o, i0) {
@@ -31,7 +31,7 @@
       const m = C.mine, t = C.theirs, home = C.dist(m, p.x, p.z, p.y), away = C.dist(t, p.x, p.z, p.y);
       o[i++] = t.holder === p.id ? 1 : 0; o[i++] = t.holder && t.holder !== p.id ? 1 : 0; rel(m.bx - p.x, m.bz - p.z); o[i++] = min(3, home / 40); o[i++] = exp(-home / 5); rel(t.bx - p.x, t.bz - p.z); o[i++] = min(3, away / 40);
       o[i++] = m.state === 'carried' ? min(3, C.dist(t, m.x, m.z, m.y) / 40) : 0; o[i++] = m.state === 'carried' ? clamp((C.dist(t, m.x, m.z, m.y) / 0.85 - away) / 20, -2, 2) : 0; o[i++] = t.state === 'carried' ? min(3, C.dist(m, t.x, t.z, t.y) / 40) : 0;
-      o[i++] = C.my / C.target; o[i++] = C.their / C.target; o[i++] = clamp((C.my - C.their) / 3, -1, 1); o[i++] = clamp(C.left / 60, 0, 5) / 2; o[i++] = C.sudden ? 1 : 0; o[i++] = min(2, C.target / 5);
+      o[i++] = C.my / C.target; o[i++] = C.their / C.target; o[i++] = clamp((C.my - C.their) / 3, -1, 1); o[i++] = clamp(C.lead / 8, -1.5, 1.5); /* 점수가 같으면 킬이 많은 편이 이김 */ o[i++] = clamp(C.left / 60, 0, 5) / 2; o[i++] = C.sudden ? 1 : 0; o[i++] = min(2, C.target / 5);
       let a = 0, n = 0, fa = 0, fn = 0, soon = 9; const L = [];
       for (const q of G.players.values()) { if (!q.connected || q.benched) continue; if (G.isEnemy(p, q)) { fn++; if (q.hp > 0) fa++; else soon = min(soon, max(0, (q.respawnAt || 0) - now) / 1000); } else { n++; if (q.hp > 0) a++; if (q !== p) L.push(q); } }
       o[i++] = a / 3; o[i++] = n / 3; o[i++] = fa / 3; o[i++] = fn / 3; o[i++] = soon < 9 ? 1 - soon / 5 : 0;

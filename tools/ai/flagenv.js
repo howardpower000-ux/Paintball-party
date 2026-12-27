@@ -4,7 +4,7 @@
 'use strict';
 const fs = require('fs'), path = require('path'), E = require('./env.js'), Flag = require('../../public/flagbrain.js'), { Brain, MAPS, clock, HC, DT } = E, { EVERY } = Brain, { fast } = require('./fastnet.js'), G = Flag.GOAL, GAIT = Flag.GAIT;
 const NOBS = Flag.NOBS, HEADS = Flag.HEADS, FOES = 3, NPRIV = E.NPRIV + FOES * (1 + Flag.GOALS); // 채점하는 신경망만 더 보는 것: 상대마다 언제 부활하는지 · 무엇을 맡았는지
-// 상 (한 편이 다 같이 받는 것: cap 득점 · flag 깃발이 집에 가까워진 만큼 · win 이김. 그 일을 한 봇은 own만큼 더, 나머지는 그 절반씩 덜 받음 → 누가 한 일인지 알아야 빨리 배움. 혼자 받는 것: save 우리 깃발 든 상대를 잡음 · back 떨어진 우리 깃발을 되찾음 · kill · die)
+// 상 (한 편이 다 같이 받는 것: cap 득점 · flag 깃발이 집에 가까워진 만큼 · win 이김. 그 일을 한 봇은 own만큼 더, 나머지는 그 절반씩 덜 받음 → 누가 한 일인지 알아야 빨리 배움. save · back도 같은 편끼리 나눔: save 우리 깃발 든 상대를 잡음 · back 떨어진 우리 깃발을 되찾음 · kill · die)
 const FW = { cap: 4, flag: 3, win: 4, own: 0.5, save: 0.5, back: 0.3, kill: 0.25, die: 0.25 };
 const rnd = Math.random, pick = (l) => l[Math.floor(Math.random() * l.length)], u = (a, b) => a + (b - a) * Math.random();
 const wpick = (L) => { let s = 0; for (const [, w] of L) s += w; let r = Math.random() * s; for (const [k, w] of L) if ((r -= w) <= 0) return k; return L[0][0]; };
@@ -62,12 +62,12 @@ class World extends E.World {
     if (f.state === 'dropped') return 0.45 * (0.35 + 0.65 * this.flagAt(f, t));
     let m = 1e9; for (const p of this.players.values()) if (p.team === t && p.hp > 0) { const d = this.dist(o, p.x, p.z, p.y); if (d < m) { m = d; this.who = p.id; } } return m > 1e8 ? 0 : 0.25 * Math.max(0, 1 - m / Math.max(1, this.dist(o, g.bx, g.bz, g.by)));
   }
-  teach(q) { // 걸음마 때 보고 따라 하는 본보기 → [맡을 일, 걸음새]. 여러 작전을 붙여 보니 '조심조심 다가가고, 깃발을 들거나 상대가 다 쓰러졌을 때만 뜀'이 가장 나았음. 가끔은 아무거나
-    const p = q.p, c = this.c, mine = c.flags[p.team], theirs = c.flags[p.team === 'blue' ? 'red' : 'blue']; if (q.life !== p.life) { q.life = p.life; q.job = Math.random() < 0.2 ? G.def : Math.random() < 0.15 ? G.cut : pick([G.att, G.att, G.attL, G.attR]); }
+  teach(q) { // 걸음마 때 보고 따라 하는 본보기 → [맡을 일, 걸음새]. 여러 작전을 붙여 보니 '조심조심 다가가고, 깃발을 들거나 상대가 다 쓰러졌을 때만 뜀' + '한 명은 깃발 곁에 자리를 잡고 기다림'이 가장 나았음. 가끔은 아무거나
+    const p = q.p, c = this.c, mine = c.flags[p.team], theirs = c.flags[p.team === 'blue' ? 'red' : 'blue']; if (q.life !== p.life) { q.life = p.life; let g = 0; for (const o of this.a) if (o !== q && o.p.team === p.team && o.p.hp > 0 && o.job === G.def) g++; q.job = !g && Math.random() < 0.7 ? G.def : Math.random() < 0.08 ? G.cut : Math.random() < 0.05 ? G.camp : pick([G.att, G.att, G.attL, G.attR]); }
     let foes = 0; for (const t of this.players.values()) if (t.team !== p.team && t.hp > 0) foes++; const slow = foes ? GAIT.slow : GAIT.rush;
     if (Math.random() < 0.1) return [Math.floor(Math.random() * Flag.GOALS), Math.floor(Math.random() * Flag.GAITS)]; if (theirs.holder === p.id) return [G.att, GAIT.rush];
     if (mine.state === 'dropped' && Math.hypot(mine.x - p.x, mine.z - p.z) < 30) return [G.def, GAIT.auto]; if (mine.state === 'carried') return [Math.random() < 0.6 ? G.def : G.cut, GAIT.auto];
-    if ((p.shield || 0) <= 0 && this.items().some((i) => i.kind === 'shield' && Math.hypot(i.x - p.x, i.z - p.z) < 9)) return [G.item, slow]; return [foes ? q.job : G.att, slow];
+    if ((p.shield || 0) <= 0 && this.items().some((i) => i.kind === 'shield' && Math.hypot(i.x - p.x, i.z - p.z) < 9)) return [G.item, slow]; return [foes ? q.job : G.att, foes && (q.job === G.def || q.job === G.camp) ? GAIT.wait : foes && Math.random() < 0.15 ? GAIT.seek : slow];
   }
   items() { return this.itf ? this.itf() : (this.itf = this.ev('(() => items)'))(); }
 }
@@ -116,14 +116,15 @@ class Fleet extends E.Fleet {
     this.observe(obs);
   }
   team(w, T0) { // 0.1초 동안 깃발에 생긴 일 → 편 상 (w.R)과 그 일을 한 봇의 몫 (w.extra)
-    const W = w.W, S = this.stat, c = w.c, give = (p, v) => w.extra.set(p, (w.extra.get(p) || 0) + v);
+    const W = w.W, S = this.stat, c = w.c, give = (p, v) => w.extra.set(p, (w.extra.get(p) || 0) + v), mate = (p, v) => { for (const q of w.a) if (q.p.team === p.team) give(q.p, q.p === p ? v : -v / 2); }; // mate: 그 봇에게 주는 만큼 같은 편에서 뺌 (편으로는 0. 안 그러면 일부러 깃발을 내주고 되찾는 것이 이득)
     ['blue', 'red'].forEach((t, k) => {
-      const f = c.flags[t === 'blue' ? 'red' : 'blue'], was = T0[1 - k], x = w.prog(t), n = c.score[t] - w.sc[t], v = W.flag * (x - w.ph[t]) + W.cap * n, who = n ? w.pw[t] : w.who === w.pw[t] ? w.who : null; w.R[t] += v;
-      if (who) for (const q of w.a) if (q.p.team === t) give(q.p, v * (q.p.id === who ? W.own : -W.own / 2)); // 그 일을 한 봇은 더, 나머지는 덜
+      const f = c.flags[t === 'blue' ? 'red' : 'blue'], was = T0[1 - k], x = w.prog(t), n = c.score[t] - w.sc[t], v = W.flag * (x - w.ph[t]) + W.cap * n; w.R[t] += v;
+      // 그 일을 한 봇은 더, 나머지는 덜. 이것도 '지금 값'의 차이로만 줌: 깃발로 뛰어가 더 받은 것은 죽거나 떨어뜨리면 도로 빠짐 (안 빼면 무작정 뛰어들고 죽기를 되풀이하는 것이 이득이 됨)
+      const part = (id, who, val) => (who ? val * (id === who ? W.own : -W.own / 2) : 0); for (const q of w.a) if (q.p.team === t) give(q.p, W.flag * (part(q.p.id, w.who, x) - part(q.p.id, w.pw[t], w.ph[t])) + (n ? part(q.p.id, w.pw[t], W.cap * n) : 0));
       w.ph[t] = x; w.pw[t] = w.who; w.sc[t] = c.score[t]; const took = was.state === 'base' && f.state !== 'base' ? 1 : 0, us = !w.S || t === w.side;
       if (us) { S.caps += n; S.takes += took; } if (!us || !w.S) { S.lost += n; S.taken += took; } if (w.S) this.tally('점' + w.kind, us ? n : 0, us ? 0 : n);
-      if (was.h && was.h.deaths > was.d) for (const q of w.a) if (q.p.team !== t && q.p.kills > (q.k1 === undefined ? q.k : q.k1)) { give(q.p, W.save); S.saves++; } // 우리 깃발 든 상대를 잡음
-      if (was.state === 'dropped' && f.state === 'base' && was.left > 400) for (const q of w.a) if (q.p.team !== t && q.p.hp > 0 && Math.hypot(q.p.x - was.x, q.p.z - was.z) < 2.6) { give(q.p, W.back); S.backs++; } // 되찾음
+      if (was.h && was.h.deaths > was.d) for (const q of w.a) if (q.p.team !== t && q.p.kills > (q.k1 === undefined ? q.k : q.k1)) { mate(q.p, W.save); S.saves++; } // 우리 깃발 든 상대를 잡음
+      if (was.state === 'dropped' && f.state === 'base' && was.left > 400) for (const q of w.a) if (q.p.team !== t && q.p.hp > 0 && Math.hypot(q.p.x - was.x, q.p.z - was.z) < 2.6) { mate(q.p, W.back); S.backs++; } // 되찾음
       const h = f.holder && w.find(f.holder); T0[1 - k] = { state: f.state, h, d: h ? h.deaths : 0, x: f.x, z: f.z, left: 10000 - (clock.now - f.dropAt) };
     }); for (const q of w.a) q.k1 = q.p.kills;
   }

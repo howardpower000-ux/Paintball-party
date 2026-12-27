@@ -2066,14 +2066,14 @@ function flagDist(team, x, z, y = 0) {
 function flagAt(f, home) { return f.state === 'base' ? 0 : Math.max(0, Math.min(1, 1 - flagDist(home, f.x, f.z, f.y) / Math.max(1, flagDist(home, f.bx, f.bz, f.by)))); } // 깃발이 상대 기지까지 얼마나 왔는지 (0 제자리 ~ 1 득점)
 function flagView(p) { // 신경망이 보는 판 전체 (폰 화면에 나오는 것만)
   const mine = ctf.flags[p.team], o = other(p.team), theirs = ctf.flags[o], now = Date.now();
-  return { mine, theirs, sig: mine.state + (mine.holder || 0) + theirs.state + (theirs.holder || 0), mineAt: flagAt(mine, o), theirsAt: flagAt(theirs, p.team), dist: (f, x, z, y) => flagDist(f.team, x, z, y), my: ctf.score[p.team], their: ctf.score[o], target: settings.ctfTarget, left: ctf.sudden ? 0 : Math.max(0, (endsAt - now) / 1000), sudden: ctf.sudden, items, span: flagDist(p.team, theirs.bx, theirs.bz, theirs.by) };
+  return { mine, theirs, sig: mine.state + (mine.holder || 0) + theirs.state + (theirs.holder || 0), mineAt: flagAt(mine, o), theirsAt: flagAt(theirs, p.team), dist: (f, x, z, y) => flagDist(f.team, x, z, y), my: ctf.score[p.team], their: ctf.score[o], lead: ctf.kills[p.team] - ctf.kills[o], target: settings.ctfTarget, left: ctf.sudden ? 0 : Math.max(0, (endsAt - now) / 1000), sudden: ctf.sudden, items, span: flagDist(p.team, theirs.bx, theirs.bz, theirs.by) };
 }
 function flagLane(p, g, side) { // 왼쪽(-1) · 오른쪽(1)으로 돌아가게, 가운데와 반대쪽을 피할 곳으로 찍음
   const dx = g[0] - p.x, dz = g[1] - p.z, d = Math.hypot(dx, dz); if (d < 12) return null; const ux = dx / d, uz = dz / d, H = Math.min(MAP.w, MAP.d) / 2, out = [];
   for (const u of [0.3, 0.5, 0.7]) for (const [v, r] of [[0, 0.38], [-side * 0.62, 0.42]]) out.push({ x: p.x + ux * u * d - uz * v * H, z: p.z + uz * u * d + ux * v * H, y: flY(p), r: r * H, w: 2.5 });
   return out;
 }
-const postNear = (p, now, key, cx, cz, cy, r0, r1, ex, ez) => { const el = Math.hypot(ex, ez) || 1; return postGoal(p, now, key, () => { const a = Math.random() * 6.283, r = r0 + Math.random() * (r1 - r0), x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r, y = !nav.multi ? 0 : levelAt(x, z, cy) !== null ? levelAt(x, z, cy) : levelAt(x, z, 0); return y !== null && walkableAt(x, z, undefined, undefined, y) && canSee(x, z, cx, cz, 1 + cy, y) ? [x, z, (Math.cos(a) * ex + Math.sin(a) * ez) / el * 2, y] : null; }, 4000, 8000); };
+const postNear = (p, now, key, cx, cz, cy, r0, r1, ex, ez) => { const el = Math.hypot(ex, ez) || 1; return postGoal(p, now, key, () => { const a = Math.random() * 6.283, r = r0 + Math.random() * (r1 - r0), x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r, y = !nav.multi ? 0 : levelAt(x, z, cy) !== null ? levelAt(x, z, cy) : levelAt(x, z, 0); return y !== null && walkableAt(x, z, undefined, undefined, y) && canSee(x, z, cx, cz, 1 + cy, y) ? [x, z, (Math.cos(a) * ex + Math.sin(a) * ez) / el * 2, y] : null; }, p.b.sn.gg === 3 ? 10000 : 4000, p.b.sn.gg === 3 ? 20000 : 8000); };
 function flagGoal(p, now) {
   const b = p.b, s = b.sn, K = FlagBrain.GOAL, k = s.gl, mine = ctf.flags[p.team], theirs = ctf.flags[other(p.team)], sx = theirs.bx - mine.bx, sz = theirs.bz - mine.bz; b.lane = null;
   const att = k === K.att || k === K.attL || k === K.attR, lane = k === K.attL ? -1 : k === K.attR ? 1 : 0;

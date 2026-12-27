@@ -90,9 +90,10 @@
       return true;
     }
     function duty(p, s, now) { // 거점 · 깃발 판에서 맡은 곳으로 가는 중인지. 싸울 상대가 없으면 곧장 가고, 깃발을 들었으면 상대가 보여도 달림 (안 그러면 싸우기만 하고 깃발을 안 집음)
-      const T = G.team(p); if (!(T[1] || T[2]) || s.hold || !s.way) return false; if (s.fl && s.gg) return s.gg === 1; // (깃발 뺏기 머리는 1 무조건 달리기 · 2 조심조심도 고름)
+      const T = G.team(p); if (!(T[1] || T[2]) || s.hold || !s.way) return false; if (s.fl && s.gg && !(s.gg === 3 && !posted(p, s))) return s.gg === 1; // (깃발 뺏기 머리는 1 무조건 달리기 · 2 조심조심 · 3 자리까지 달려가서 지키기도 고름)
       return !!T[3] || !s.slots.some((e) => e && (e.on || (e.src && now - e.seen < 1500)));
     }
+    const posted = (p, s) => { const g = s.wayG; return s.hold || !!g && hypot(g[0] - p.x, g[1] - p.z) < 4 && abs((g[2] || 0) - (p.y || 0)) < 1.2; }; // 맡은 자리에 다 왔는지
     // 틈에 낀 것 같을 때(길 안내가 벽 너머를 가리키는 자리 등): 진짜 몸으로 갈 수 있는 곳을 가까운 데부터 더듬어, 가장 가까운 트인 자리까지의 길을 찾음
     const RQ = 0.2, RN = 61, rAt = new Int32Array(RN * RN), roomy = (x, z, y) => { for (const [u, v] of D8) { collide(x + u * 0.5, z + v * 0.5, y); if (abs(X - x - u * 0.5) + abs(Z - z - v * 0.5) > 0.01) return false; } return true; };
     function wayOut(p, drop) {
@@ -436,7 +437,7 @@
       o[i++] = clamp(ry, -2, 2); o[i++] = clamp(rp * 4, -2, 2); o[i++] = clamp(s.py, -3, 3); o[i++] = clamp((s.planAt - now) / 200, 0, 1.5); o[i++] = (p.pitch || 0) * 4;
       o[i++] = min(2, (now - (p.lastShot || 0)) / 1000); o[i++] = min(3, (now - s.seenAny) / 2000); o[i++] = min(1, s.stuck); o[i++] = p.b.hurtAt ? exp(-(now - p.b.hurtAt) / 1000) : 0; o[i++] = G.inBushS(p.x, p.z, py) ? 1 : 0;
       // 성격 · 솜씨 · 방금 하던 것
-      o[i++] = max(0, K.skill) * 2 - 1; o[i++] = lerp(K.aggr, 1, itch(s, now)) * 2 - 1;
+      o[i++] = max(0, K.skill) * 2 - 1; o[i++] = mood(s, now) * 2 - 1;
       const tm = G.team(p); for (let k = 0; k < 5; k++) o[i++] = tm[k]; // 팀 경기 · 거점 · 깃발 뺏기 · 깃발 들었음 · 거점 안
       let al = null, ad = 1e9; if (tm[0]) for (const t of players.values()) if (t !== p && t.hp > 0 && t.connected && !G.isEnemy(p, t)) { const d = hypot(t.x - p.x, t.z - p.z); if (d < ad) { ad = d; al = t; } }
       if (al) { o[i++] = 1; rel(al.x - p.x, al.z - p.z); o[i++] = min(2, ad / 15); } else for (let k = 0; k < 4; k++) o[i++] = 0;
@@ -513,7 +514,8 @@
     }
     // 좀이 쑤심: 아무도 못 본 지 오래될수록(8초부터, 18초면 다) 기다리는 성격도 찾아 나섬. 숨어만 있는 상대 앞에서 서로 기다리기만 하지 않게
     function itch(s, now) { return clamp((now - s.seenAny - 8000) / 10000, 0, 1); }
-    function unsure(s, now) { const e = s.slots[0]; return e && (e.on || now - e.at < 6000) ? s.K.waver : lerp(s.K.roam, 1, itch(s, now)); } // 지금 얼마나 망설일지
+    function mood(s, now) { return s.fl && s.gg > 2 ? s.gg - 3 : lerp(s.K.aggr, 1, itch(s, now)); } // 기다릴지(0) 찾아 나설지(1). 깃발 뺏기 머리는 스스로 고르기도 함 (3 기다림 · 4 찾아 나섬)
+    function unsure(s, now) { if (s.fl && s.gg === 3) return s.K.waver; const e = s.slots[0]; return e && (e.on || now - e.at < 6000) ? s.K.waver : lerp(s.K.roam, 1, itch(s, now)); } // 지금 얼마나 망설일지
     const buf = new Float32Array(NOBS), out3 = [0, 0, 0];
     return { think, observe, decide, unsure, itch, hear, lurkAim, lurkYaw };
   }
