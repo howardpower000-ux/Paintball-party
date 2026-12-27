@@ -21,7 +21,7 @@ function boot() {
   const emitter = (o) => { o.on = () => o; o.emit = () => {}; return o; }, noFile = () => { const e = new Error('ENOENT'); e.code = 'ENOENT'; throw e; }, none = () => ({ unref() {}, ref() {} });
   const mods = {
     http: { createServer: () => emitter({ listen() {} }), get: () => emitter({ setTimeout() {}, destroy() {} }) }, fs: { readFileSync: noFile, readFile() {}, writeFileSync() {}, mkdirSync() {}, renameSync() {} }, path, os: { networkInterfaces: () => ({}) }, child_process: { exec() {} },
-    perf_hooks: { performance: { now: () => clock.now - 1e12 } }, ws: { WebSocketServer: class { constructor() { emitter(this); this.clients = new Set(); } } }, 'qrcode-generator': () => ({}), './public/maps.json': MAPS, './public/snipebrain.js': Brain,
+    perf_hooks: { performance: { now: () => clock.now - 1e12 } }, ws: { WebSocketServer: class { constructor() { emitter(this); this.clients = new Set(); } } }, 'qrcode-generator': () => ({}), './public/maps.json': MAPS, './public/snipebrain.js': Brain, './public/flagbrain.js': require('../../public/flagbrain.js'),
   };
   let ev = null; make((n) => mods[n], ROOT, { env: {}, platform: 'test', exit() {} }, { log() {}, error: console.error, warn() {} }, none, none, none, () => {}, () => {}, navs, made++, (f) => { ev = f; });
   return ev;
@@ -249,7 +249,7 @@ class Fleet {
     return r;
   }
 }
-module.exports = { NPRIV, Fleet, World, boot, clock, Brain, MAPS, NOBS, HEADS };
+module.exports = { NPRIV, Fleet, World, boot, clock, Brain, MAPS, NOBS, HEADS, W0, DT, sit, phone, pastNet, HC }; // (뒤의 다섯은 깃발 뺏기 학습장 flagenv.js가 씀)
 if (require.main === module) { // 빠르기 재기: node tools/ai/env.js
   const F = new Fleet(JSON.parse(process.argv[2] || '[[1,3],[2,3],[3,2],[5,0],[4,1],[2,2]]'), 1, {}), n = F.N, obs = new Float32Array(n * NOBS), rew = new Float32Array(n), flag = new Uint8Array(n), act = new Uint8Array(n * 3); F.observe(obs);
   const t = process.hrtime.bigint(); let bad = 0, T = Number(process.argv[3] || 1500);

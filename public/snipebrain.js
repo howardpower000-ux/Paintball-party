@@ -55,7 +55,7 @@
       K, t: 0, life: p.life, act: [0, 5, 0], next: null, nextAt: 0, cmd: LOOK.way, tid: 0, tid2: 0, relYaw: 0, side: 1,
       mx: 0, mz: 0, wob: 0, sw: [], trav: 0, swEnd: 0, planAt: 0, py: 0, pp: 0, zoom: 0, scoping: false, scopeAt: 0, pressed: false,
       en: new Map(), slots: [null, null, null], snd: null, step: null, way: null, wayAt: 0, wayG: null, wi: 0, foePath: null, foeAt: 0, foeKey: 0, corner: null, open: false,
-      vx: 0, vz: 0, still: 0, hold: false, duty: false, free: 0, out: null, oi: 0, ot: 0, pin: 0, px: 0, pz: 0, tx: 0, ty: 0, stuck: 0, bl: null, bs: [], buAt: 0, bk: -1, box: 0, boh: 1, bc: new Map(), probe: 0, probeK: -1, probeNew: 0, probeSus: -1e9, shots: 0, early: 0, seenAny: now, ax: 0, ay: 0, atw: 0, hn: 0, hz: null, old: false,
+      vx: 0, vz: 0, still: 0, hold: false, duty: false, free: 0, out: null, oi: 0, ot: 0, pin: 0, px: 0, pz: 0, tx: 0, ty: 0, stuck: 0, bl: null, bs: [], buAt: 0, bk: -1, box: 0, boh: 1, bc: new Map(), probe: 0, probeK: -1, probeNew: 0, probeSus: -1e9, shots: 0, early: 0, seenAny: now, ax: 0, ay: 0, atw: 0, hn: 0, hz: null, old: false, fl: false, gl: 0, gn: 1e9, gt: false, gsig: null, // fl: 깃발 뺏기 머리(flagbrain.js)를 쓰는지 · gl: 맡은 일
     };
   }
 
@@ -89,7 +89,7 @@
       return true;
     }
     function duty(p, s, now) { // 거점 · 깃발 판에서 맡은 곳으로 가는 중인지. 싸울 상대가 없으면 곧장 가고, 깃발을 들었으면 상대가 보여도 달림 (안 그러면 싸우기만 하고 깃발을 안 집음)
-      const T = G.team(p); if (!(T[1] || T[2]) || s.hold || !s.way) return false;
+      const T = G.team(p); if (s.fl || !(T[1] || T[2]) || s.hold || !s.way) return false; // (깃발 뺏기 머리는 언제 곧장 갈지도 스스로 고름)
       return !!T[3] || !s.slots.some((e) => e && (e.on || (e.src && now - e.seen < 1500)));
     }
     // 틈에 낀 것 같을 때(길 안내가 벽 너머를 가리키는 자리 등): 진짜 몸으로 갈 수 있는 곳을 가까운 데부터 더듬어, 가장 가까운 트인 자리까지의 길을 찾음
@@ -116,9 +116,9 @@
     }
     function walk(p, s, dt) {
       const K = s.K, a = s.act[0]; let tx = 0, tz = 0;
-      if (a) { tx = D8[a - 1][0]; tz = D8[a - 1][1]; }
+      if (a && a < MOVES) { tx = D8[a - 1][0]; tz = D8[a - 1][1]; }
       if (s.stuck > 0.8) s.free = 2.5; else if (s.free > 0) s.free -= dt; // 맡은 곳으로 가다 끼면 잠깐 신경망이 알아서 빠져나옴
-      const o = unpin(p, s, dt, s.stuck > 0), w0 = !o && s.duty && !(s.free > 0) && s.way && s.way[s.wi], go = o || w0 && ((p.y || 0) - (w0[2] || 0) > 1.2 && hypot(w0[0] - p.x, w0[1] - p.z) < 1.5 ? w0 : ahead(p, s, 1.5)); // (아래층으로 뛰어내리는 곳은 그 자리까지 곧장)
+      const o = unpin(p, s, dt, s.stuck > 0), w0 = !o && (s.fl ? a === MOVES : s.duty) && !(s.free > 0) && s.way && s.way[s.wi], go = o || w0 && ((p.y || 0) - (w0[2] || 0) > 1.2 && hypot(w0[0] - p.x, w0[1] - p.z) < 1.5 ? w0 : ahead(p, s, 1.5)); // (아래층으로 뛰어내리는 곳은 그 자리까지 곧장)
       if (go) { const dx = go[0] - p.x, dz = go[1] - p.z, l = hypot(dx, dz), sy = sin(p.yaw), cy = cos(p.yaw); if (l > (o ? 0.05 : 0.3)) { tx = (cy * dx - sy * dz) / l; tz = (-sy * dx - cy * dz) / l; } }
       if (!tx && !tz && !s.scoping) for (const q of players.values()) if (q !== p && q.hp > 0 && !q.out && !G.isEnemy(p, q) && abs((q.y || 0) - (p.y || 0)) < 1) { const dx = p.x - q.x, dz = p.z - q.z, l = hypot(dx, dz); if (l < 0.9) { const w = l > 0.05 ? atan2(dx, -dz) : p.id, r = w + p.yaw; tx = sin(r) * 0.6; tz = cos(r) * 0.6; break; } } // 서 있을 때 우리 편과 겹쳐 있으면 옆으로 비켜 섬
       const deck = G.MAP.decks && G.bridgeOpen && G.bridgeLeftMs < 2200 ? onDeck(p.x, p.z) : null;
@@ -218,6 +218,7 @@
           const q = SPOT[e.spot]; e.sx = -dz / l * q[0]; e.sz = dx / l * q[0]; e.h = q[1];
         }
         else if (e.lurk && !(e.aw > 0) && now - e.at > 600 && now - e.at < e.keep && hypot(e.x - p.x, e.z - p.z) < 3 && abs(wrap(yawTo(e.x - p.x, e.z - p.z) - p.yaw)) < half) { e.lurk = 0; e.at = -1e9; const k = bushAt(e.x, e.z, e.y, 1); grudge(p, k, now, -0.5 * nestOf(p, k, now)); } // 숨어 있던 자리를 들여다봤는데 없음
+        if (s.fl && !e.on && (s.t + t.id) % 6 === 0 && G.carrying(t)) { e.x = t.x; e.z = t.z; e.y = t.y || 0; e.vx = t.vx || 0; e.vz = t.vz || 0; e.at = now; e.src = 1; e.lurk = 0; e.keep = HEARD_MS; } // 깃발 든 상대: 폰에는 벽 너머로도 깃발 표시가 보임
         // 발소리
         if (!e.on && (s.t + t.id * 3) % 12 === 0 && d < HEAR_STEP && hypot(t.vx || 0, t.vz || 0) > 2.5) heard(p, s, t, now, 0.3, 0.25, 0);
       }
@@ -241,7 +242,7 @@
     function route(p, s, now) {
       const b = p.b, w = s.way;
       if (now >= s.wayAt && !(G.busy() && w)) {
-        s.wayAt = now + 1500 + rnd() * 700;
+        s.wayAt = now + (s.fl ? 700 : 1500) + rnd() * 700;
         for (const t of G.nav.tiles) if (abs(t.x - p.x) < 6 && abs(t.z - p.z) < 6 && abs((t.y || 0) - (p.y || 0)) < 1.5) b.seen.set(t.id, now);
         b.hold = false; b.roam = false; const e = s.slots[0], g = b.goal = G.goal(p, now, e && e.on ? e.p : null), d = g ? hypot(g[0] - p.x, g[1] - p.z) : 0, up = g ? abs((g[2] || 0) - (p.y || 0)) : 0;
         if (g && d < 1.2 && up < 1.2) { s.way = [[g[0], g[1], g[2] || 0]]; s.wi = 0; s.wayG = g; s.hold = b.hold; s.wayAt = now + 500; if (!b.hold) b.patrol = null; return; }
@@ -439,7 +440,7 @@
       let al = null, ad = 1e9; if (tm[0]) for (const t of players.values()) if (t !== p && t.hp > 0 && t.connected && !G.isEnemy(p, t)) { const d = hypot(t.x - p.x, t.z - p.z); if (d < ad) { ad = d; al = t; } }
       if (al) { o[i++] = 1; rel(al.x - p.x, al.z - p.z); o[i++] = min(2, ad / 15); } else for (let k = 0; k < 4; k++) o[i++] = 0;
       o[i++] = s.hold ? 1 : 0; o[i++] = min(2, py / 4);
-      for (let k = 0; k < NOUT; k++) o[i + k] = 0; o[i + s.act[0]] = 1; o[i + MOVES + s.act[1]] = 1; o[i + MOVES + LOOKS + s.act[2]] = 1; i += NOUT;
+      for (let k = 0; k < NOUT; k++) o[i + k] = 0; if (s.act[0] < MOVES) o[i + s.act[0]] = 1; o[i + MOVES + s.act[1]] = 1; o[i + MOVES + LOOKS + s.act[2]] = 1; i += NOUT;
       // 둘레: 벽까지의 거리 (눈높이) · 낮은 벽과 물까지의 거리
       for (let k = 0; k < RAYS; k++) { const a = y - k * PI / 8; o[i++] = exp(-G.castWorld(p.x, py + 1.5, p.z, -sin(a), 0, -cos(a), 24, true, -1) / 8); }
       for (let k = 0; k < LOWS; k++) {
@@ -490,15 +491,15 @@
       return i - i0;
     }
     // 신경망이 고른 것 [걷기, 보기, 단추]를 손에 전함 (조금 뒤에 움직임)
-    function decide(p, a0, a1, a2) { const s = p.b.sn; s.next = [a0, a1, a2]; s.nextAt = s.t + DELAY; }
+    function decide(p, a0, a1, a2, a3) { const s = p.b.sn; s.next = [a0, a1, a2]; s.nextAt = s.t + DELAY; if (s.fl) G.flag.choose(s, a3); }
 
     // 박자마다 (0.033초). net이 있으면 스스로 생각함. 학습장에서는 net 없이 부르고 밖에서 decide를 부름
     function think(p, now, dt, net) {
       if (!p.b) p.b = G.newBrain(p, now);
-      let s = p.b.sn; if (!s) s = p.b.sn = newState(p, now, p.sk || (p.sk = persona(0.6, 0.5)));
+      let s = p.b.sn; if (!s) { s = p.b.sn = newState(p, now, p.sk || (p.sk = persona(0.6, 0.5))); s.fl = !!(G.flagOn && G.flagOn(p)); }
       if (p.hp <= 0 || p.out) { s.dead = true; if (!p.out) killcam(p, now); return; }
       if (s.dead || s.life !== p.life || now - s.lastT > 500) { // 부활했거나, RPG를 들고 다른 봇처럼 움직이다 돌아옴
-        const K = p.sk, { bc, probe } = s; s = p.b.sn = newState(p, now, K); s.bc = bc; s.probe = probe; s.life = p.life; s.side = rnd() < 0.5 ? 1 : -1; p.b.patrol = null; p.b.route = null; recall(p, s, now); }
+        const K = p.sk, { bc, probe } = s; s = p.b.sn = newState(p, now, K); s.fl = !!(G.flagOn && G.flagOn(p)); s.bc = bc; s.probe = probe; s.life = p.life; s.side = rnd() < 0.5 ? 1 : -1; p.b.patrol = null; p.b.route = null; recall(p, s, now); }
       s.t++; s.lastT = now;
       if (s.next && s.t >= s.nextAt) { // 마음먹은 것이 손에 닿음
         const a = s.act = s.next; s.next = null; s.cmd = a[1]; s.tid = s.slots[0] ? s.slots[0].id : 0; s.tid2 = s.slots[1] ? s.slots[1].id : 0;
@@ -507,18 +508,19 @@
       }
       look(p, s, now, dt); hand(p, s, now, dt); walk(p, s, dt); trigger(p, s, now, dt);
       if (p.inv && p.inv.invis > 0 && !(p.invisUntil > now) && s.slots[0] && s.slots[0].on && rnd() < dt * 1.5) G.useItem(p, 'invis'); // 투명 물약: 상대를 보면 곧 씀
-      if (net && s.t % EVERY === p.id % EVERY) { s.old = net.old; observe(p, now, buf, 0); net(buf, out3, unsure(s, now)); decide(p, out3[0], out3[1], out3[2]); }
+      if (net && s.fl && s.t % EVERY === p.id % EVERY) { const f = G.flagNet(p), b = f.buf || (f.buf = new Float32Array(f.n)); observe(p, now, b, 0); G.flag.see(p, now, b, NOBS); f(b, out4, f.fw || 1); decide(p, out4[0], out4[1], out4[2], out4[3]); }
+      else if (net && s.t % EVERY === p.id % EVERY) { s.old = net.old; observe(p, now, buf, 0); net(buf, out3, unsure(s, now)); decide(p, out3[0], out3[1], out3[2]); }
     }
     // 좀이 쑤심: 아무도 못 본 지 오래될수록(8초부터, 18초면 다) 기다리는 성격도 찾아 나섬. 숨어만 있는 상대 앞에서 서로 기다리기만 하지 않게
     function itch(s, now) { return clamp((now - s.seenAny - 8000) / 10000, 0, 1); }
     function unsure(s, now) { const e = s.slots[0]; return e && (e.on || now - e.at < 6000) ? s.K.waver : lerp(s.K.roam, 1, itch(s, now)); } // 지금 얼마나 망설일지
-    const buf = new Float32Array(NOBS), out3 = [0, 0, 0];
+    const buf = new Float32Array(NOBS), out3 = [0, 0, 0], out4 = [0, 0, 0, 0];
     return { think, observe, decide, unsure, itch, hear, lurkAim, lurkYaw };
   }
 
   // ---------- 신경망 (snipenet.js의 숫자로) ----------
-  function loadNet(N) {
-    const n0 = N && N.L && N.mean.length; if (n0 !== NOBS && n0 !== NOBS0) return null;
+  function loadNet(N, heads = HEADS, sizes = [NOBS, NOBS0]) {
+    const n0 = N && N.L && N.mean.length; if (!sizes.includes(n0)) return null;
     const L = N.L.map((l) => {
       const raw = typeof Buffer !== 'undefined' ? Uint8Array.from(Buffer.from(l.w, 'base64')) : Uint8Array.from(atob(l.w), (c) => c.charCodeAt(0)), w8 = new Int8Array(raw.buffer), w = new Float32Array(l.n * l.m);
       for (let i = 0; i < l.n; i++) for (let j = 0; j < l.m; j++) w[i * l.m + j] = w8[i * l.m + j] * l.s[i];
@@ -535,9 +537,9 @@
         if (q < L.length - 1) for (let j = 0; j < m; j++) if (y[j] < 0) y[j] = 0;
         x = y;
       }
-      let a = 0; for (let h = 0; h < 3; h++) { out[h] = pick(x, a, HEADS[h], waver); a += HEADS[h]; }
+      let a = 0; for (let h = 0; h < heads.length; h++) { out[h] = pick(x, a, heads[h], waver); a += heads[h]; }
     };
-    run.old = n0 < NOBS; return run;
+    run.old = n0 < NOBS; run.n = n0; return run;
   }
   return { NOBS, HEADS, EVERY, LOOK, FOE_AT, HIDE_AT, HIDE, persona, create, loadNet };
 });

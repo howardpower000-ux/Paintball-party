@@ -3,7 +3,7 @@
 'use strict';
 const fs = require('fs');
 const [, , dir, id, seed, layout, opt] = process.argv;
-const { Fleet, HEADS } = require('./env.js'), F = new Fleet(JSON.parse(layout), Number(seed), { ...JSON.parse(opt || '{}'), priv: 1 }), N = F.N, H = HEADS.length;
+const { Fleet, HEADS } = require(process.env.AI_ENV || './env.js'), F = new Fleet(JSON.parse(layout), Number(seed), { ...JSON.parse(opt || '{}'), priv: 1 }), N = F.N, H = HEADS.length;
 const obs = new Float32Array(N * F.X), rew = new Float32Array(N), flag = new Uint8Array(N), act = new Uint8Array(N * H), raw = (a) => Buffer.from(a.buffer), bo = raw(obs), br = raw(rew), bf = raw(flag), ba = raw(act);
 const open = (n) => fs.openSync(`${dir}/${n}${id}`, 'r+'), fo = open('obs'), fr = open('rew'), fa = open('act'), cmd = Buffer.alloc(1), ok = Buffer.from('k');
 F.observe(obs); fs.writeSync(fo, bo, 0, bo.length, 0); fs.writeSync(1, ok);
@@ -11,6 +11,6 @@ for (;;) {
   let n = 0; try { n = fs.readSync(0, cmd, 0, 1); } catch (e) { if (e.code === 'EAGAIN') continue; throw e; } if (!n) break; const c = String.fromCharCode(cmd[0]);
   if (c === 'q') break;
   if (c === 't') { fs.writeSync(1, JSON.stringify(Object.assign({ vs: F.vs }, F.stat)) + '\n'); F.clear(); continue; }
-  fs.readSync(fa, ba, 0, N * H, 0); F.step(act, obs, rew, flag); if (F.o.force || F.o.guess) { let i = 0; for (const w of F.w) for (const q of w.a) { if (q.fnow) ba[i * H + H - 1] |= 128; i++; } fs.writeSync(fa, ba, 0, N * H, 0); } // (시킨 걸음에는 표시)
+  fs.readSync(fa, ba, 0, N * H, 0); F.step(act, obs, rew, flag); if (F.o.force || F.o.guess || F.o.teach) { let i = 0; for (const w of F.w) for (const q of w.a) { if (q.fnow) ba[i * H + H - 1] |= 128; if (q.fb) for (let h = 0; h < H; h++) if (q.fb & (1 << h)) ba[i * H + h] |= 128; i++; } fs.writeSync(fa, ba, 0, N * H, 0); } // (시킨 걸음에는 표시: fnow는 걸음 통째로, fb는 칸마다)
   fs.writeSync(fo, bo, 0, bo.length, 0); fs.writeSync(fr, br, 0, br.length, 0); fs.writeSync(fr, bf, 0, N, br.length); fs.writeSync(1, ok);
 }
