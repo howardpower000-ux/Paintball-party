@@ -46,6 +46,7 @@
       slow: lerp(1.55, 0.56, skill),       // 손놀림 시간 배수
       stick: lerp(0.115, 0.05, skill),     // 스틱을 가운데에서 끝까지 미는 시간 (초)
       waver: lerp(1, 0.25, clamp(skill, 0, 1)), // 망설임: 1 = 배운 대로 이것저것 섞어 고름, 작을수록 가장 낫다고 믿는 것을 고름. 싸우다 엉뚱한 쪽으로 한 걸음 내딛는 것이 줄어 덜 죽음
+      roam: lerp(1, 0.6, clamp(skill, 0, 1)),   // 상대가 어디 있는지 모를 때의 망설임: 이때도 뾰족하면 한곳에 서서 기다리기만 하고, 숨어 있는 상대를 안 찾아감
     };
   }
 
@@ -433,7 +434,7 @@
       o[i++] = clamp(ry, -2, 2); o[i++] = clamp(rp * 4, -2, 2); o[i++] = clamp(s.py, -3, 3); o[i++] = clamp((s.planAt - now) / 200, 0, 1.5); o[i++] = (p.pitch || 0) * 4;
       o[i++] = min(2, (now - (p.lastShot || 0)) / 1000); o[i++] = min(3, (now - s.seenAny) / 2000); o[i++] = min(1, s.stuck); o[i++] = p.b.hurtAt ? exp(-(now - p.b.hurtAt) / 1000) : 0; o[i++] = G.inBushS(p.x, p.z, py) ? 1 : 0;
       // 성격 · 솜씨 · 방금 하던 것
-      o[i++] = max(0, K.skill) * 2 - 1; o[i++] = K.aggr * 2 - 1;
+      o[i++] = max(0, K.skill) * 2 - 1; o[i++] = lerp(K.aggr, 1, itch(s, now)) * 2 - 1;
       const tm = G.team(p); for (let k = 0; k < 5; k++) o[i++] = tm[k]; // 팀 경기 · 거점 · 깃발 뺏기 · 깃발 들었음 · 거점 안
       let al = null, ad = 1e9; if (tm[0]) for (const t of players.values()) if (t !== p && t.hp > 0 && t.connected && !G.isEnemy(p, t)) { const d = hypot(t.x - p.x, t.z - p.z); if (d < ad) { ad = d; al = t; } }
       if (al) { o[i++] = 1; rel(al.x - p.x, al.z - p.z); o[i++] = min(2, ad / 15); } else for (let k = 0; k < 4; k++) o[i++] = 0;
@@ -506,10 +507,13 @@
       }
       look(p, s, now, dt); hand(p, s, now, dt); walk(p, s, dt); trigger(p, s, now, dt);
       if (p.inv && p.inv.invis > 0 && !(p.invisUntil > now) && s.slots[0] && s.slots[0].on && rnd() < dt * 1.5) G.useItem(p, 'invis'); // 투명 물약: 상대를 보면 곧 씀
-      if (net && s.t % EVERY === p.id % EVERY) { s.old = net.old; observe(p, now, buf, 0); net(buf, out3, s.K.waver); decide(p, out3[0], out3[1], out3[2]); }
+      if (net && s.t % EVERY === p.id % EVERY) { s.old = net.old; observe(p, now, buf, 0); net(buf, out3, unsure(s, now)); decide(p, out3[0], out3[1], out3[2]); }
     }
+    // 좀이 쑤심: 아무도 못 본 지 오래될수록(8초부터, 18초면 다) 기다리는 성격도 찾아 나섬. 숨어만 있는 상대 앞에서 서로 기다리기만 하지 않게
+    function itch(s, now) { return clamp((now - s.seenAny - 8000) / 10000, 0, 1); }
+    function unsure(s, now) { const e = s.slots[0]; return e && (e.on || now - e.at < 6000) ? s.K.waver : lerp(s.K.roam, 1, itch(s, now)); } // 지금 얼마나 망설일지
     const buf = new Float32Array(NOBS), out3 = [0, 0, 0];
-    return { think, observe, decide, hear, lurkAim, lurkYaw };
+    return { think, observe, decide, unsure, itch, hear, lurkAim, lurkYaw };
   }
 
   // ---------- 신경망 (snipenet.js의 숫자로) ----------

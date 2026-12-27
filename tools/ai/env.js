@@ -87,7 +87,7 @@ function nestGo(b, w) { // 둥지로 가는 다음 걸음 [x, z], 이미 그 안
 }
 function script(b, w) {
   const p = b.p, s = p.b && p.b.sn, now = clock.now; if (!(p.hp > 0) || !s || s.life !== p.life) return;
-  s.old = !!(b.net && b.net.old); w.snipe.observe(p, now, scrap, 0); if (b.net) { b.net(scrap, out3, p.sk.waver); w.snipe.decide(p, out3[0], out3[1], out3[2]); return; }
+  s.old = !!(b.net && b.net.old); w.snipe.observe(p, now, scrap, 0); if (b.net) { b.net(scrap, out3, w.snipe.unsure(s, now)); w.snipe.decide(p, out3[0], out3[1], out3[2]); return; }
   if (b.life !== p.life) { if (b.den && b.l === '사람:둥지') { nestGo(b, w); if (Math.random() < 0.8) { p.x = b.nb.x; p.z = b.nb.z; p.y = 0; b.np = null; } } b.life = p.life; b.swayT = 0; b.stay = now + 4000 + Math.random() * 6000; b.press = 0; }
   const e = s.slots[0], on = e && e.on, ms = w.ms, ready = now - (p.snipeAt || 0) >= ms - 120, style = b.l.slice(3), dir = (x, z) => 1 + ((Math.round(wrap(p.yaw - Math.atan2(-(x - p.x), -(z - p.z))) / (Math.PI / 4)) + 8) & 7);
   let mv = 0, look = on ? LOOK.foe : e ? LOOK.corner : s.snd && now - s.snd.t < 3000 ? LOOK.sound : LOOK.way, trig = 0;
@@ -210,7 +210,7 @@ class Fleet {
     this.observe(obs);
   }
   reward(w, q, t0) {
-    const p = q.p, s = p.b.sn, W = w.W, K = p.sk, S = this.stat, now = clock.now; let r = 0;
+    const p = q.p, s = p.b.sn, W = w.W, S = this.stat, now = clock.now, K = { ...p.sk, aggr: p.sk.aggr + (1 - p.sk.aggr) * w.snipe.itch(s, now) }; let r = 0;
     const k = p.kills - q.k; if (k > 0) { r += W.kill * k; S.kills += k; }
     if (p.deaths > q.d) { S.deaths++; return r - W.die - W.dieCamp * (1 - K.aggr); }
     for (const h of p.b.dealt.values()) if (h.t > t0 && h.sum > 0) r += h.sum < 100 ? W.dent : 0; // 보호막을 깬 것
