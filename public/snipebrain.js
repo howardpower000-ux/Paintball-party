@@ -215,14 +215,14 @@
         if (!e.on && (s.t + t.id * 3) % 12 === 0 && d < HEAR_STEP && hypot(t.vx || 0, t.vz || 0) > 2.5) heard(p, s, t, now, 0.3, 0.25, 0);
       }
     }
-    // 소리: 방향은 대충, 거리는 더 대충
+    // 소리: 방향은 대충, 거리는 더 대충. 여러 층 맵에서 몇 층인지는 소리로는 모름 (폰 소리는 크기와 좌우뿐)
     function heard(p, s, t, now, na, nd, shot) {
       const dx = t.x - p.x, dz = t.z - p.z, d = hypot(dx, dz) * exp(gauss() * nd), a = yawTo(dx, dz) + gauss() * na, x = clamp(p.x - sin(a) * d, -G.MAP.w / 2, G.MAP.w / 2), z = clamp(p.z - cos(a) * d, -G.MAP.d / 2, G.MAP.d / 2);
-      const e = enemy(s, t), q = { x, z, y: t.y || 0, t: now, id: t.id };
+      const F = G.MAP.floors, y = F ? F[floor(rnd() * F.length)] : t.y || 0, e = enemy(s, t), q = { x, z, y, t: now, id: t.id };
       if (shot) { s.snd = q; e.shot = now; } else s.step = q;
       if (!e.on && now - e.at > 700) {
         if (e.lurk && now - e.at < e.keep && e.life === t.life) { const u = e.x - p.x, v = e.z - p.z, l = hypot(u, v); if (abs(wrap(yawTo(u, v) - a)) < 0.45 && d < l * 2 + 3 && l < d * 2 + 3) { e.at = now; return; } } // 숨어 있던 그 자리에서 또 남
-        e.x = x; e.z = z; e.y = t.y || 0; e.vx = e.vz = 0; e.at = now; e.src = 0; e.life = t.life; e.lurk = 0; e.keep = HEARD_MS;
+        e.x = x; e.z = z; e.y = y; e.vx = e.vz = 0; e.at = now; e.src = 0; e.life = t.life; e.lurk = 0; e.keep = HEARD_MS;
       }
     }
     function hear(p, shooter, now) { // server.js botsHear가 부름 (총소리)
