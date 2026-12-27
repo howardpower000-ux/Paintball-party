@@ -18,7 +18,7 @@ a = ap.parse_args()
 if a.until and not a.since: a.since = time.time() # 끝낼 때만 주면 지금부터 줄어듦
 import jax, jax.numpy as jnp, optax
 here = os.path.dirname(os.path.abspath(__file__)); os.makedirs(a.out, exist_ok=True)
-NOBS, HEADS, NP, FOE = json.loads(subprocess.check_output(['node', '-e', "const B=require('" + here + "/env.js');console.log(JSON.stringify([B.NOBS,B.HEADS,B.NPRIV,B.Brain.FOE_AT]))"])); NV = NOBS + NP # 채점하는 신경망(v)만 NP칸을 더 봄
+NOBS, HEADS, NP, FOE = json.loads(subprocess.check_output(['node', '-e', "const B=require('" + (os.environ.get('AI_ENV') or here + '/env.js') + "');console.log(JSON.stringify([B.NOBS,B.HEADS,B.NPRIV,B.Brain.FOE_AT]))"])); NV = NOBS + NP # 채점하는 신경망(v)만 NP칸을 더 봄
 NOUT = sum(HEADS); H = len(HEADS); cuts = np.cumsum([0] + HEADS); lay = json.loads(a.layout); n = sum(q[0] for q in lay); W = a.workers; N = n * W; T = a.T
 shm = tempfile.mkdtemp(prefix='snipeai', dir='/dev/shm' if os.path.isdir('/dev/shm') else None); procs = []; mo, mr, ma, mw = [], [], [], []
 for i in range(W):

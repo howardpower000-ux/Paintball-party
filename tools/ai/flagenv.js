@@ -97,7 +97,7 @@ class Fleet extends E.Fleet {
       const p = q.p, s = p.b.sn, a = i * H; q.was = p.hp > 0 && !!s && s.life === p.life; q.k = p.kills; q.d = p.deaths; q.x = p.x; q.z = p.z; if (this.fb) this.fb[i] = 0;
       if (q.was && !q.skip) { if (warm) { [act[a], act[a + 1]] = w.teach(q); this.fb[i] = 1; } if (s.gt) { S['g' + act[a]]++; S.pick++; } S['w' + act[a + 1]]++; w.flagger.choose(p, act[a], act[a + 1]); } i++;
     }
-    const t0 = clock.now, T0 = this.w.map((w) => ['blue', 'red'].map((t) => { const f = w.c.flags[t], h = f.holder && w.find(f.holder); return { state: f.state, h, d: h ? h.deaths : 0, x: f.x, z: f.z, left: 10000 - (t0 - f.dropAt) }; })); for (const w of this.w) { w.fin = null; w.R = { blue: 0, red: 0 }; w.extra = new Map(); }
+    const t0 = clock.now, T0 = this.w.map((w) => this.before(w, t0)); for (const w of this.w) { w.fin = null; w.R = { blue: 0, red: 0 }; w.extra = new Map(); }
     for (let n = 0; n < Flag.EVERY; n++) {
       for (const w of this.w) if (!w.fin) { for (const q of w.a) this.fight(q, w, n); for (const b of w.bots) if (b.net) this.fight(b, w, n); }
       for (let m = 0; m < EVERY; m++) { clock.now += DT; for (const w of this.w) { if (w.fin) continue; for (const b of w.bots) if (b.real) E.phone(b); w.tick(); for (const b of w.bots) if (b.real) { b.flush(b.ws); b.S.t = clock.now; b.h.snap(); } w.late(); const g = w.peek(); if (g.phase !== 'game') w.fin = g; } }
@@ -115,6 +115,7 @@ class Fleet extends E.Fleet {
     }
     this.observe(obs);
   }
+  before(w, t0) { return ['blue', 'red'].map((t) => { const f = w.c.flags[t], h = f.holder && w.find(f.holder); return { state: f.state, h, d: h ? h.deaths : 0, x: f.x, z: f.z, left: 10000 - (t0 - f.dropAt) }; }); }
   team(w, T0) { // 0.1초 동안 깃발에 생긴 일 → 편 상 (w.R)과 그 일을 한 봇의 몫 (w.extra)
     const W = w.W, S = this.stat, c = w.c, give = (p, v) => w.extra.set(p, (w.extra.get(p) || 0) + v), mate = (p, v) => { for (const q of w.a) if (q.p.team === p.team) give(q.p, q.p === p ? v : -v / 2); }; // mate: 그 봇에게 주는 만큼 같은 편에서 뺌 (편으로는 0. 안 그러면 일부러 깃발을 내주고 되찾는 것이 이득)
     ['blue', 'red'].forEach((t, k) => {
@@ -129,7 +130,7 @@ class Fleet extends E.Fleet {
     }); for (const q of w.a) q.k1 = q.p.kills;
   }
 }
-module.exports = { NPRIV, NOBS, HEADS, Fleet, World, Brain, Flag, TICK: Flag.TICK, flagNet, human, VS };
+module.exports = { NPRIV, NOBS, HEADS, Fleet, World, Brain, Flag, TICK: Flag.TICK, flagNet, human, VS, FW, wpick, met, hard }; // (뒤의 넷은 flagfight.js가 씀)
 if (require.main === module) { // 빠르기 · 이상한 값 재기: node tools/ai/flagenv.js [짜임] [걸음] [옵션]
   const F = new Fleet(JSON.parse(process.argv[2] || '[[6,0],[3,3],[3,3],[2,3,1],[2,2]]'), 1, { priv: 1, ...JSON.parse(process.argv[4] || '{}') }), n = F.N, H = HEADS.length, obs = new Float32Array(n * F.X), rew = new Float32Array(n), flag = new Uint8Array(n), act = new Uint8Array(n * H); F.observe(obs);
   const t = process.hrtime.bigint(), T = Number(process.argv[3] || 600); let bad = 0, sum = 0; const fl = [0, 0, 0, 0, 0], mx = new Float32Array(F.X);
