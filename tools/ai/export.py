@@ -2,7 +2,7 @@
 #   python3 tools/ai/export.py 저장폴더/last.npz [public/snipenet.js]     (깃발 뺏기 신경망이면 public/flagnet.js로. FW=0.5 처럼 주면 게임에서 덜 망설이게)
 import base64, json, os, sys
 import numpy as np
-z = np.load(sys.argv[1]); flag = z[f"pi{max(int(k[2]) for k in z if k.startswith('pi'))}w"].shape[1] == 32 # 고르는 것이 32칸이면 깃발 뺏기 (flagbrain.js)
+z = np.load(sys.argv[1]); flag = z[f"pi{max(int(k[2]) for k in z if k.startswith('pi'))}w"].shape[1] == 11 # 고르는 것이 11칸이면 깃발 뺏기 (flagbrain.js)
 name, what = ('FlagNet', '깃발 뺏기 AI 봇') if flag else ('SnipeNet', '저격전 AI 봇'); out = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../public', name.lower() + '.js')
 L = []; i = 0; N = z['pi0w'].shape[0]; r = lambda a: [float(f'{v:.5g}') for v in a]
 while f'pi{i}w' in z:

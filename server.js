@@ -2063,11 +2063,10 @@ function flagDist(team, x, z, y = 0) {
   for (let r = 0; r < 3 && m >= 1e4; r++) for (let b = -r; b <= r; b++) for (let a = -r; a <= r; a++) { const u = i + a, v = j + b; if (u >= 0 && v >= 0 && u < nav.W && v < nav.D) m = Math.min(m, d[v * nav.W + u]); }
   return Math.min(200, m);
 }
-const flagSig = () => ctf.flags.blue.state + (ctf.flags.blue.holder || 0) + ctf.flags.red.state + (ctf.flags.red.holder || 0); // 깃발에 일이 생겼는지 (누가 들었나 · 떨어졌나)
 function flagAt(f, home) { return f.state === 'base' ? 0 : Math.max(0, Math.min(1, 1 - flagDist(home, f.x, f.z, f.y) / Math.max(1, flagDist(home, f.bx, f.bz, f.by)))); } // 깃발이 상대 기지까지 얼마나 왔는지 (0 제자리 ~ 1 득점)
 function flagView(p) { // 신경망이 보는 판 전체 (폰 화면에 나오는 것만)
   const mine = ctf.flags[p.team], o = other(p.team), theirs = ctf.flags[o], now = Date.now();
-  return { mine, theirs, sig: flagSig(), mineAt: flagAt(mine, o), theirsAt: flagAt(theirs, p.team), dist: (f, x, z, y) => flagDist(f.team, x, z, y), my: ctf.score[p.team], their: ctf.score[o], target: settings.ctfTarget, left: ctf.sudden ? 0 : Math.max(0, (endsAt - now) / 1000), sudden: ctf.sudden, items, span: flagDist(p.team, theirs.bx, theirs.bz, theirs.by) };
+  return { mine, theirs, sig: mine.state + (mine.holder || 0) + theirs.state + (theirs.holder || 0), mineAt: flagAt(mine, o), theirsAt: flagAt(theirs, p.team), dist: (f, x, z, y) => flagDist(f.team, x, z, y), my: ctf.score[p.team], their: ctf.score[o], target: settings.ctfTarget, left: ctf.sudden ? 0 : Math.max(0, (endsAt - now) / 1000), sudden: ctf.sudden, items, span: flagDist(p.team, theirs.bx, theirs.bz, theirs.by) };
 }
 function flagLane(p, g, side) { // 왼쪽(-1) · 오른쪽(1)으로 돌아가게, 가운데와 반대쪽을 피할 곳으로 찍음
   const dx = g[0] - p.x, dz = g[1] - p.z, d = Math.hypot(dx, dz); if (d < 12) return null; const ux = dx / d, uz = dz / d, H = Math.min(MAP.w, MAP.d) / 2, out = [];
@@ -2714,14 +2713,14 @@ let aiExt = false; // 학습장에서만 켬: 신경망 대신 밖에서 결정�
 // 깃발 뺏기에서 flagbrain.js의 머리를 쓰는지 (BOT_LEVELS의 flag. p.fnet은 견주어 볼 때 신경망을 바꿔 끼우는 자리: tools/ai/flagcheck.js)
 const flagNet = (p) => (p.fnet !== undefined ? p.fnet : BOT_LEVELS[p.lvl || botLevel].flag ? FLAG_NET : null);
 const flagOn = (p) => !!ctf && !!FlagBrain && (aiExt && p.flagExt !== undefined ? p.flagExt : !!flagNet(p));
-const flagger = FlagBrain && FlagBrain.create({ players, isEnemy, ctf: flagView, sig: flagSig });
+const flagger = FlagBrain && FlagBrain.create({ players, isEnemy, ctf: flagView, net: (p) => flagNet(p) });
 const AI_GOAL = { wise: 1, bush: 0.2, loot: 16 }, AI_TEAM = [0, 0, 0, 0, 0];
 function aiBush(p, now, foe) { // 개인전: 가끔 덤불에 숨어 기다림 (숨는 성격일수록 자주). 쏘고 나면 자리를 옮김
   const b = p.b, a = b.amb, K = p.sk || {}; if (a && (p.lastShot || 0) > a.from) a.shot = true; if (foe && !a) return null;
   AI_GOAL.bush = K.hide !== undefined ? K.hide : 0.06 + 0.26 * (1 - (K.aggr === undefined ? 0.5 : K.aggr)); const g = bushGoal(p, AI_GOAL, now); AI_GOAL.bush = 0.2; return g;
 }
 const snipe = SnipeBrain && SnipeBrain.create({
-  players, isEnemy, carrying, inBushS, bushBetween, onGround, floorY, rayBlocked, castWorld, settle, useItem, findPath, newBrain, snipeMs, flagOn, flagNet, flag: flagger,
+  players, isEnemy, carrying, inBushS, bushBetween, onGround, floorY, rayBlocked, castWorld, settle, useItem, findPath, newBrain, snipeMs, flagOn, flag: flagger,
   routeSpots: (p, L, g, now) => (p.b.sn && p.b.sn.fl ? p.b.lane || null : routeSpots(p, L, g, now)),
   get MAP() { return MAP; }, get nav() { return nav; }, get rayHit() { return rayHit; }, get bridgeOpen() { return bridgeOpen; }, get bridgeLeftMs() { return bridgeLeftMs; },
   grid: () => (pgridOf === MAP ? pgrid : physGrid()),

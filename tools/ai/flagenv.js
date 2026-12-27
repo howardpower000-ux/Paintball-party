@@ -1,11 +1,11 @@
-// 깃발 뺏기 학습장: env.js(저격전 학습장)와 같은 몸 · 같은 서버로, 진짜 규칙의 깃발 뺏기 한 판 한 판을 처음부터 끝까지 치르며 배움
-//   const F = new Fleet([[배우는 봇, 상대, 함께할 다른 편], …], 씨앗, 옵션)    상대가 0이면 배우는 봇끼리 반씩 나눠 붙음
-//   train.py --env flagenv.js 로 씀. 판단은 넷: 걷기(9번 = 길 따라 곧장) · 보기 · 단추 · 맡을 일 (public/flagbrain.js)
+// 깃발 뺏기 학습장: 진짜 규칙의 깃발 뺏기를 처음부터 끝까지 치르며 '작전'(맡을 일 · 걸음새, public/flagbrain.js)을 배움. 싸우는 법은 저격전 신경망(public/snipenet.js) 그대로
+//   const F = new Fleet([[배우는 봇, 상대, 함께할 다른 편], …], 씨앗, 옵션)    상대가 0이면 배우는 봇끼리 반씩 나눠 붙음. 한 걸음 = 0.5초
+//   flagtrain.py가 씀
 'use strict';
-const fs = require('fs'), path = require('path'), E = require('./env.js'), Flag = require('../../public/flagbrain.js'), { Brain, MAPS, clock, HC, DT } = E, { EVERY } = Brain, G = Flag.GOAL;
+const fs = require('fs'), path = require('path'), E = require('./env.js'), Flag = require('../../public/flagbrain.js'), { Brain, MAPS, clock, HC, DT } = E, { EVERY } = Brain, { fast } = require('./fastnet.js'), G = Flag.GOAL, GAIT = Flag.GAIT;
 const NOBS = Flag.NOBS, HEADS = Flag.HEADS, FOES = 3, NPRIV = E.NPRIV + FOES * (1 + Flag.GOALS); // 채점하는 신경망만 더 보는 것: 상대마다 언제 부활하는지 · 무엇을 맡았는지
-// 상 (한 편이 다 같이 받는 것: cap 득점 · flag 깃발이 집에 가까워진 만큼 · win 이김. 혼자 받는 것: kill · die · dent, 그리고 사람다운 몸가짐은 env.js의 것을 작게)
-const FW = { cap: 6, flag: 4, win: 3, save: 0, kill: 0.3, die: 0.3, dieCamp: 0, dent: 0.15, dented: 0.15, goal: 0, way: 0.003, hunt: 0.003, idle: 0.003, sit: 0.004, probe: 0.03, peek: 0.005 };
+// 상 (한 편이 다 같이 받는 것: cap 득점 · flag 깃발이 집에 가까워진 만큼 · win 이김. 그 일을 한 봇은 own만큼 더, 나머지는 그 절반씩 덜 받음 → 누가 한 일인지 알아야 빨리 배움. 혼자 받는 것: save 우리 깃발 든 상대를 잡음 · back 떨어진 우리 깃발을 되찾음 · kill · die)
+const FW = { cap: 4, flag: 3, win: 4, own: 0.5, save: 0.5, back: 0.3, kill: 0.25, die: 0.25 };
 const rnd = Math.random, pick = (l) => l[Math.floor(Math.random() * l.length)], u = (a, b) => a + (b - a) * Math.random();
 const wpick = (L) => { let s = 0; for (const [, w] of L) s += w; let r = Math.random() * s; for (const [k, w] of L) if ((r -= w) <= 0) return k; return L[0][0]; };
 
@@ -22,15 +22,17 @@ function human(h, dt) {
 }
 const VS = {}, met = (k, w) => { const q = VS[k] || (VS[k] = [1, 2]); q[0] += w; q[1]++; if (q[1] > 60) { q[0] /= 2; q[1] /= 2; } }, hard = (k) => { const q = VS[k] || [1, 2]; return 0.2 + 1.2 * (1 - q[0] / q[1]); }; // 자주 지는 상대를 더 자주 만남
 let pastN = 0, pastL = []; const pasts = (o) => { if (o.pastDir && pastN++ % 40 === 0) pastL = fs.readdirSync(o.pastDir).filter((f) => f.endsWith('.js')).map((f) => path.join(o.pastDir, f)).filter((f) => flagNet(f)); return pastL; };
-const fnets = new Map(), flagNet = (f) => { if (!fnets.has(f)) fnets.set(f, Flag.loadNet(require(path.resolve(f)))); return fnets.get(f); };
-const base = new Float32Array(NOBS), out4 = [0, 0, 0, 0], out3 = [0, 0, 0];
+const fights1 = new Map(), fightNet = (f) => { if (!fights1.has(f)) fights1.set(f, fast(require(path.resolve(f)))); return fights1.get(f); };
+const fnets = new Map(), flagNet = (f) => { if (!fnets.has(f)) fnets.set(f, fast(require(path.resolve(f)), HEADS, [NOBS])); return fnets.get(f); };
+const base = new Float32Array(NOBS), out2 = [0, 0], out3 = [0, 0, 0];
 
 class World extends E.World {
   constructor([L, S, M], o) {
-    super(L, S, o); this.M = M || 0; this.W = { ...E.W0, ...FW, ...o.W }; this.team = true; this.mode = 'ctf';
+    super(L, S, o); this.M = M || 0; this.W = { ...FW, ...o.W }; this.team = true; this.mode = 'ctf';
     this.cfg = this.ev('((map, ms, target) => { mode = "ctf"; weapon = "sniper"; mapSel.ctf = map; settings.ctfTarget = target; settings.ctfSec = 300; settings.rpg = false; settings.snipeMs = ms; botLevel = "normal"; aiExt = true; for (const k of [...players.keys()]) players.delete(k); phase = "lobby"; })');
     this.init = this.ev('((a, b, secs) => { ctf.score.blue = a; ctf.score.red = b; endsAt = Date.now() + secs * 1000; })'); this.peek = this.ev('(() => ({ phase, ctf, winner }))'); this.flagAt = this.ev('flagAt'); this.flagger = this.ev('flagger'); this.dist = this.ev('flagDist');
-    this.maps = Object.keys(MAPS).filter((id) => (!o.maps || o.maps.includes(id)) && this.supports(id, 'ctf')); this.old = E.pastNet(path.join(__dirname, '..', '..', 'public', 'snipenet.js'));
+    this.late = this.ev('(() => { const k = ctf.kills; if (phase === "game" && ctf.sudden && k.blue !== k.red) endGame(k.blue > k.red ? "blue" : "red"); })'); // 연장전에서 킬이 나면 끝 (server.js는 setTimeout으로 하는데 학습장에는 그 시계가 없음)
+    this.maps = Object.keys(MAPS).filter((id) => (!o.maps || o.maps.includes(id)) && this.supports(id, 'ctf')); this.net = fightNet(o.net || path.join(__dirname, '..', '..', 'public', 'snipenet.js')); // 싸우는 신경망
   }
   foes() { // 이번 판 상대 한 편의 종류
     const o = this.o, P = pasts(o), F = o.foes || { past: 3, old: 0.8, bot: 3.4, human: 2.8 }, k = wpick(Object.entries(F).filter(([q]) => q !== 'past' || P.length));
@@ -46,34 +48,34 @@ class World extends E.World {
     this.a = []; this.bots = [];
     for (const [team, k] of list) {
       const p = this.addAiBot(team, k && k[0] === 'bot' ? k[1] : 'ai3'); p.flagExt = !k && !this.oldWay || !!k && k[0] === 'past';
-      if (!k) this.a.push({ p, k: 0, d: 0, still: 0, teach: Math.random() < (o.teach || 0) }); else this.bots.push({ p, kind: k[0], l: '사람:달려들기', real: k[0] === 'human', d: 0, net: k[0] === 'past' ? flagNet(k[1]) : k[0] === 'old' ? this.old : null });
+      if (!k) this.a.push({ p, k: 0, d: 0, still: 0, net: this.net }); else this.bots.push({ p, kind: k[0], l: '사람:달려들기', real: k[0] === 'human', d: 0, net: k[0] === 'past' || k[0] === 'old' ? this.net : null, fnet: k[0] === 'past' ? flagNet(k[1]) : null });
     }
     for (const b of this.bots) if (b.real) { E.sit(b, this); b.h.policy = human; }
     this.startGame(); for (const b of this.bots) if (b.real) { b.h.start(); b.h.self = b.p; }
     for (const q of this.a) q.p.sk = Brain.persona(o.skill !== undefined ? o.skill : Math.random() < 0.85 ? u(0.85, 1) : u(0, 0.85), Math.random()); for (const b of this.bots) if (b.net) b.p.sk = Brain.persona(u(0.85, 1), Math.random());
     const secs = o.secs || (Math.random() < 0.5 ? 300 : u(45, 300)), late = !o.even && Math.random() < 0.4; this.init(late ? Math.floor(Math.random() * target) : 0, late ? Math.floor(Math.random() * target) : 0, first ? u(20, secs) : secs);
     for (const q of [...this.a, ...this.bots]) if (!q.real) this.snipe.think(q.p, clock.now, 0.033, null);
-    this.c = this.peek().ctf; this.sc = { ...this.c.score }; this.ph = { blue: this.prog('blue'), red: this.prog('red') };
+    this.c = this.peek().ctf; this.sc = { ...this.c.score }; this.ph = { blue: this.prog('blue') }; this.pw = { blue: this.who }; this.ph.red = this.prog('red'); this.pw.red = this.who;
   }
   prog(t) { // 그 편이 득점에 얼마나 가까운지 (0 ~ 1): 깃발로 다가감 0.25까지 → 듦 0.35 → 집에 가까워질수록 1. 어느 때고 이 값이 오르면 상, 내리면 벌 (되돌아가면 도로 빼니까 맴돌아서 벌 수는 없음)
-    const o = t === 'blue' ? 'red' : 'blue', f = this.c.flags[o], g = this.c.flags[t]; if (f.state === 'carried') return 0.35 + 0.65 * this.flagAt(f, t);
+    const o = t === 'blue' ? 'red' : 'blue', f = this.c.flags[o], g = this.c.flags[t]; this.who = null; if (f.state === 'carried') { this.who = f.holder; return 0.35 + 0.65 * this.flagAt(f, t); }
     if (f.state === 'dropped') return 0.45 * (0.35 + 0.65 * this.flagAt(f, t));
-    let m = 1e9; for (const p of this.players.values()) if (p.team === t && p.hp > 0) m = Math.min(m, this.dist(o, p.x, p.z, p.y)); return m > 1e8 ? 0 : 0.25 * Math.max(0, 1 - m / Math.max(1, this.dist(o, g.bx, g.bz, g.by)));
+    let m = 1e9; for (const p of this.players.values()) if (p.team === t && p.hp > 0) { const d = this.dist(o, p.x, p.z, p.y); if (d < m) { m = d; this.who = p.id; } } return m > 1e8 ? 0 : 0.25 * Math.max(0, 1 - m / Math.max(1, this.dist(o, g.bx, g.bz, g.by)));
   }
-  teach(q) { // 걸음마 때 보고 따라 하는 본보기: 예전 규칙(ctfGoal)과 비슷하게, 가끔은 아무거나
-    const p = q.p, c = this.c, mine = c.flags[p.team], theirs = c.flags[p.team === 'blue' ? 'red' : 'blue'], D = (f) => this.dist(p.team, p.x, p.z, p.y) ; if (q.life !== p.life) { q.life = p.life; q.job = Math.random() < 0.36 ? 'def' : 'att'; }
-    if (Math.random() < 0.12) return Math.floor(Math.random() * Flag.GOALS); if (theirs.holder === p.id) return Math.random() < 0.7 ? G.att : pick([G.attL, G.attR]);
-    if (mine.state === 'dropped' && (q.job === 'def' || Math.hypot(mine.x - p.x, mine.z - p.z) < 30)) return G.def; if (mine.state === 'carried') return Math.random() < 0.5 ? G.def : G.cut;
-    if ((p.shield || 0) <= 0 && Math.random() < 0.5 && this.c && this.items().some((i) => Math.hypot(i.x - p.x, i.z - p.z) < 9)) return G.item;
-    if (q.job === 'def') return Math.random() < 0.7 ? G.def : G.cut; if (theirs.state === 'carried') return pick([G.att, G.att, G.attL, G.attR, G.camp]); return Math.random() < 0.5 ? G.att : pick([G.attL, G.attR]);
+  teach(q) { // 걸음마 때 보고 따라 하는 본보기 → [맡을 일, 걸음새]. 여러 작전을 붙여 보니 '조심조심 다가가고, 깃발을 들거나 상대가 다 쓰러졌을 때만 뜀'이 가장 나았음. 가끔은 아무거나
+    const p = q.p, c = this.c, mine = c.flags[p.team], theirs = c.flags[p.team === 'blue' ? 'red' : 'blue']; if (q.life !== p.life) { q.life = p.life; q.job = Math.random() < 0.2 ? G.def : Math.random() < 0.15 ? G.cut : pick([G.att, G.att, G.attL, G.attR]); }
+    let foes = 0; for (const t of this.players.values()) if (t.team !== p.team && t.hp > 0) foes++; const slow = foes ? GAIT.slow : GAIT.rush;
+    if (Math.random() < 0.1) return [Math.floor(Math.random() * Flag.GOALS), Math.floor(Math.random() * Flag.GAITS)]; if (theirs.holder === p.id) return [G.att, GAIT.rush];
+    if (mine.state === 'dropped' && Math.hypot(mine.x - p.x, mine.z - p.z) < 30) return [G.def, GAIT.auto]; if (mine.state === 'carried') return [Math.random() < 0.6 ? G.def : G.cut, GAIT.auto];
+    if ((p.shield || 0) <= 0 && this.items().some((i) => i.kind === 'shield' && Math.hypot(i.x - p.x, i.z - p.z) < 9)) return [G.item, slow]; return [foes ? q.job : G.att, slow];
   }
   items() { return this.itf ? this.itf() : (this.itf = this.ev('(() => items)'))(); }
 }
 
-const STAT = ['steps', 'alive', 'kills', 'deaths', 'shots', 'hits', 'calm', 'flip', 'spin', 'stuck', 'idle', 'speed', 'scope', 'blind', 'early', 'halt', 'probe', 'probeHit', 'hide', 'sus', 'susHit', 'games', 'caps', 'lost', 'takes', 'taken', 'run'].concat(Array.from({ length: Flag.GOALS }, (_, k) => 'g' + k));
+const STAT = ['steps', 'alive', 'kills', 'deaths', 'speed', 'still', 'games', 'caps', 'lost', 'takes', 'taken', 'saves', 'backs', 'pick'].concat(Array.from({ length: Flag.GOALS }, (_, k) => 'g' + k), Array.from({ length: Flag.GAITS }, (_, k) => 'w' + k));
 class Fleet extends E.Fleet {
   constructor(layout, seed, o = {}) {
-    super([], seed, o); this.X = NOBS + (o.priv ? NPRIV : 0); this.w = layout.map((l) => new World(l, o)); this.N = layout.reduce((s, q) => s + q[0], 0); for (const w of this.w) w.reset(true);
+    super([], seed, o); this.X = NOBS + (o.priv ? NPRIV : 0); this.w = layout.map((l) => new World(l, o)); this.N = layout.reduce((s, q) => s + q[0], 0); this.T = 0; if (o.warm) this.fb = new Uint8Array(this.N); /* 본보기대로 시킨 걸음 */ for (const w of this.w) w.reset(true);
   }
   clear() { this.stat = {}; for (const k of STAT) this.stat[k] = 0; this.vs = {}; }
   tally(k, a, b) { const q = this.vs[k] || (this.vs[k] = [0, 0]); q[0] += a; q[1] += b; }
@@ -83,43 +85,53 @@ class Fleet extends E.Fleet {
     let i = at + NOBS + E.NPRIV; const L = []; for (const t of w.players.values()) if (t !== p && w.foe(p, t)) L.push([t.hp > 0 ? Math.hypot(t.x - p.x, t.z - p.z) : 999, t]); L.sort((a, b) => a[0] - b[0]);
     for (let k = 0; k < FOES; k++) { const t = L[k] && L[k][1], z = t && t.b && t.b.sn; obs[i++] = t && t.hp <= 0 ? 0.2 + Math.max(0, t.respawnAt - clock.now) / 5000 : 0; for (let j = 0; j < Flag.GOALS; j++) obs[i++] = t && t.hp > 0 && z && z.fl && z.gl === j ? 1 : 0; }
   }
-  script(b, w) { // 신경망으로 움직이는 상대 (전에 배운 깃발 머리 · 예전 AI 고수)
+  fight(b, w, n) { // 0.1초마다: 싸우는 신경망 (배우는 봇 · 예전의 나 · 예전 AI 고수가 모두 같은 것). 예전의 나는 작전도 스스로 고름
     const p = b.p, s = p.b && p.b.sn, now = clock.now; if (!(p.hp > 0) || !s || s.life !== p.life) return; s.old = false; w.snipe.observe(p, now, base, 0);
-    if (s.fl) { w.flagger.see(p, now, base, Brain.NOBS); b.net(base, out4, 1); w.snipe.decide(p, out4[0], out4[1], out4[2], out4[3]); } else { b.net(base, out3, w.snipe.unsure(s, now)); w.snipe.decide(p, out3[0], out3[1], out3[2]); }
+    if (b.fnet && (n === 0 || s.gn > 1e8)) { w.flagger.see(p, now, base, Brain.NOBS); b.fnet(base, out2, 1); w.flagger.choose(p, out2[0], out2[1]); }
+    b.net(base, out3, w.snipe.unsure(s, now)); w.snipe.decide(p, out3[0], out3[1], out3[2]);
   }
-  // flag: 0 보통  1 판이 끝남  3 쓰러져 있음(판단은 안 배우고 점수 매기기만)  4 쓰러진 채로 판이 끝남
-  // q.fb: 본보기대로 시킨 칸 (비트마다 걷기 · 보기 · 단추 · 맡을 일)
+  // flag: 0 보통  1 판이 끝남  3 쓰러져 있음(판단은 안 배우고 점수 매기기만)  4 쓰러진 채로 판이 끝남.
   step(act, obs, rew, flag) {
-    let i = 0; const S = this.stat, H = HEADS.length;
+    let i = 0; const S = this.stat, H = HEADS.length, warm = this.o.warm && this.T++ < this.o.warm;
     for (const w of this.w) for (const q of w.a) {
-      const p = q.p, s = p.b.sn, a = i * H; q.was = p.hp > 0 && !!s && s.life === p.life; q.k = p.kills; q.sc = p.score; q.d = p.deaths; q.sh = p.shield || 0; q.yaw = p.yaw; q.act0 = q.was ? s.act : null; q.shots = q.was ? s.shots : 0; q.early = q.was ? s.early : 0; q.x = p.x; q.z = p.z; q.on0 = q.was && !!(s.slots[0] && s.slots[0].on); q.fb = 0;
-      if (q.was) {
-        if (q.teach) { const got = w.c.flags[p.team === 'blue' ? 'red' : 'blue'].holder === p.id; if (s.gt) { act[a + 3] = w.teach(q); q.fb |= 8; } if (!s.hold && s.way && (got || !s.slots.some((e) => e && (e.on || (e.src && clock.now - e.seen < 1500))))) { act[a] = Flag.RUN; q.fb |= 1; } }
-        if (s.gt) S['g' + act[a + 3]]++; if (act[a] === Flag.RUN) S.run++; if (!q.skip) w.snipe.decide(p, act[a], act[a + 1], act[a + 2], act[a + 3]);
-      }
-      i++;
+      const p = q.p, s = p.b.sn, a = i * H; q.was = p.hp > 0 && !!s && s.life === p.life; q.k = p.kills; q.d = p.deaths; q.x = p.x; q.z = p.z; if (this.fb) this.fb[i] = 0;
+      if (q.was && !q.skip) { if (warm) { [act[a], act[a + 1]] = w.teach(q); this.fb[i] = 1; } if (s.gt) { S['g' + act[a]]++; S.pick++; } S['w' + act[a + 1]]++; w.flagger.choose(p, act[a], act[a + 1]); } i++;
     }
-    for (const w of this.w) for (const b of w.bots) if (b.net) this.script(b, w);
-    const t0 = clock.now, T0 = this.w.map((w) => [w.c.flags.blue.state, w.c.flags.red.state]); for (const w of this.w) w.fin = null;
-    for (let n = 0; n < EVERY; n++) { clock.now += DT; for (const w of this.w) { if (w.fin) continue; for (const b of w.bots) if (b.real) E.phone(b); w.tick(); for (const b of w.bots) if (b.real) { b.flush(b.ws); b.S.t = clock.now; b.h.snap(); } const g = w.peek(); if (g.phase !== 'game') w.fin = g; } }
+    const t0 = clock.now, T0 = this.w.map((w) => ['blue', 'red'].map((t) => { const f = w.c.flags[t], h = f.holder && w.find(f.holder); return { state: f.state, h, d: h ? h.deaths : 0, x: f.x, z: f.z, left: 10000 - (t0 - f.dropAt) }; })); for (const w of this.w) { w.fin = null; w.R = { blue: 0, red: 0 }; w.extra = new Map(); }
+    for (let n = 0; n < Flag.EVERY; n++) {
+      for (const w of this.w) if (!w.fin) { for (const q of w.a) this.fight(q, w, n); for (const b of w.bots) if (b.net) this.fight(b, w, n); }
+      for (let m = 0; m < EVERY; m++) { clock.now += DT; for (const w of this.w) { if (w.fin) continue; for (const b of w.bots) if (b.real) E.phone(b); w.tick(); for (const b of w.bots) if (b.real) { b.flush(b.ws); b.S.t = clock.now; b.h.snap(); } w.late(); const g = w.peek(); if (g.phase !== 'game') w.fin = g; } }
+      this.w.forEach((w, wi) => { if (!w.done) this.team(w, T0[wi]); w.done = !!w.fin; });
+    }
     i = 0;
-    this.w.forEach((w, wi) => {
-      const W = w.W, c = w.c, R = {}; for (const t of ['blue', 'red']) { const x = w.prog(t), n = c.score[t] - w.sc[t]; R[t] = W.flag * (x - w.ph[t]) + W.cap * n; w.ph[t] = x; w.sc[t] = c.score[t]; const own = !w.S || t === w.side, f = t === 'blue' ? 1 : 0, took = T0[wi][f] === 'base' && c.flags[t === 'blue' ? 'red' : 'blue'].state !== 'base' ? 1 : 0; if (own) { S.caps += n; S.takes += took; } if (!own || !w.S) { S.lost += n; S.taken += took; } if (w.S) this.tally('점' + w.kind, own ? n : 0, own ? 0 : n); }
-      const win = w.fin ? w.fin.winner : null; if (w.fin) { this.lastWin = win; S.games++; if (w.S) { const v = win === w.side ? 1 : 0; this.tally(w.kind, v, 1); met(w.kind, v); } }
+    for (const w of this.w) {
+      const W = w.W, win = w.fin ? w.fin.winner : null; w.done = false; if (w.fin) { this.lastWin = win; S.games++; if (w.S) { const v = win === w.side ? 1 : 0; this.tally(w.kind, v, 1); met(w.kind, v); } }
       for (const q of w.a) {
-        const p = q.p, o = p.team === 'blue' ? 'red' : 'blue'; let r = R[p.team] - R[o]; if (win) r += win === p.team ? W.win : -W.win;
-        if (q.was) { S.steps++; r += this.reward(w, q, t0); flag[i] = w.fin ? 1 : 0; } else flag[i] = w.fin ? 4 : 3;
-        rew[i++] = r;
+        const p = q.p, o = p.team === 'blue' ? 'red' : 'blue'; let r = w.R[p.team] - w.R[o] + (w.extra.get(p) || 0) + W.kill * (p.kills - q.k) - (p.deaths > q.d ? W.die : 0); if (win) r += win === p.team ? W.win : -W.win;
+        S.kills += p.kills - q.k; S.deaths += p.deaths - q.d; S.steps++; if (q.was) { S.alive++; const v = Math.hypot(p.x - q.x, p.z - q.z); if (p.deaths === q.d) { S.speed += v / 0.495; if (v < 0.1) S.still++; } }
+        flag[i] = q.was ? (w.fin ? 1 : 0) : w.fin ? 4 : 3; rew[i++] = r;
       }
       if (w.fin) w.reset(false);
-    });
+    }
     this.observe(obs);
   }
+  team(w, T0) { // 0.1초 동안 깃발에 생긴 일 → 편 상 (w.R)과 그 일을 한 봇의 몫 (w.extra)
+    const W = w.W, S = this.stat, c = w.c, give = (p, v) => w.extra.set(p, (w.extra.get(p) || 0) + v);
+    ['blue', 'red'].forEach((t, k) => {
+      const f = c.flags[t === 'blue' ? 'red' : 'blue'], was = T0[1 - k], x = w.prog(t), n = c.score[t] - w.sc[t], v = W.flag * (x - w.ph[t]) + W.cap * n, who = n ? w.pw[t] : w.who === w.pw[t] ? w.who : null; w.R[t] += v;
+      if (who) for (const q of w.a) if (q.p.team === t) give(q.p, v * (q.p.id === who ? W.own : -W.own / 2)); // 그 일을 한 봇은 더, 나머지는 덜
+      w.ph[t] = x; w.pw[t] = w.who; w.sc[t] = c.score[t]; const took = was.state === 'base' && f.state !== 'base' ? 1 : 0, us = !w.S || t === w.side;
+      if (us) { S.caps += n; S.takes += took; } if (!us || !w.S) { S.lost += n; S.taken += took; } if (w.S) this.tally('점' + w.kind, us ? n : 0, us ? 0 : n);
+      if (was.h && was.h.deaths > was.d) for (const q of w.a) if (q.p.team !== t && q.p.kills > (q.k1 === undefined ? q.k : q.k1)) { give(q.p, W.save); S.saves++; } // 우리 깃발 든 상대를 잡음
+      if (was.state === 'dropped' && f.state === 'base' && was.left > 400) for (const q of w.a) if (q.p.team !== t && q.p.hp > 0 && Math.hypot(q.p.x - was.x, q.p.z - was.z) < 2.6) { give(q.p, W.back); S.backs++; } // 되찾음
+      const h = f.holder && w.find(f.holder); T0[1 - k] = { state: f.state, h, d: h ? h.deaths : 0, x: f.x, z: f.z, left: 10000 - (clock.now - f.dropAt) };
+    }); for (const q of w.a) q.k1 = q.p.kills;
+  }
 }
-module.exports = { NPRIV, NOBS, HEADS, Fleet, World, Brain, TICK: Flag.TICK, flagNet, human, VS };
+module.exports = { NPRIV, NOBS, HEADS, Fleet, World, Brain, Flag, TICK: Flag.TICK, flagNet, human, VS };
 if (require.main === module) { // 빠르기 · 이상한 값 재기: node tools/ai/flagenv.js [짜임] [걸음] [옵션]
   const F = new Fleet(JSON.parse(process.argv[2] || '[[6,0],[3,3],[3,3],[2,3,1],[2,2]]'), 1, { priv: 1, ...JSON.parse(process.argv[4] || '{}') }), n = F.N, H = HEADS.length, obs = new Float32Array(n * F.X), rew = new Float32Array(n), flag = new Uint8Array(n), act = new Uint8Array(n * H); F.observe(obs);
-  const t = process.hrtime.bigint(), T = Number(process.argv[3] || 1500); let bad = 0, sum = 0; const fl = [0, 0, 0, 0, 0], mx = new Float32Array(F.X);
-  for (let k = 0; k < T; k++) { for (let i = 0; i < n; i++) { if (Math.random() < 0.3) act[i * H] = Math.random() * 10; if (Math.random() < 0.3) act[i * H + 1] = Math.random() * 11; if (Math.random() < 0.1) act[i * H + 2] ^= 1; act[i * H + 3] = Math.random() * Flag.GOALS; } F.step(act, obs, rew, flag); for (let i = 0; i < n; i++) { fl[flag[i]]++; sum += rew[i]; } for (let i = 0; i < obs.length; i++) { const v = Math.abs(obs[i]); if (v > mx[i % F.X]) mx[i % F.X] = v; if (!(v < 50)) { bad++; if (bad < 8) console.log('이상한 값', i % F.X, obs[i]); } } }
-  const s = Number(process.hrtime.bigint() - t) / 1e9; console.log(`배우는 봇 ${n}, ${Math.round(T * n / s)}걸음/초, 이상한 값 ${bad}, 상 합 ${sum.toFixed(1)}, flag ${fl}`); console.log(JSON.stringify(F.stat), JSON.stringify(F.vs)); console.log('늘 0인 칸', [...mx].map((v, k) => (v ? -1 : k)).filter((k) => k >= 0).join(' '));
+  const t = process.hrtime.bigint(), T = Number(process.argv[3] || 600); let bad = 0, sum = 0; const fl = [0, 0, 0, 0, 0], mx = new Float32Array(F.X);
+  for (let k = 0; k < T; k++) { for (let i = 0; i < n; i++) if (Math.random() < 0.5) for (let h = 0; h < H; h++) act[i * H + h] = Math.random() * HEADS[h]; F.step(act, obs, rew, flag); for (let i = 0; i < n; i++) { fl[flag[i]]++; sum += rew[i]; } for (let i = 0; i < obs.length; i++) { const v = Math.abs(obs[i]); if (v > mx[i % F.X]) mx[i % F.X] = v; if (!(v < 50)) { bad++; if (bad < 8) console.log('이상한 값', i % F.X, obs[i]); } } }
+  const s = Number(process.hrtime.bigint() - t) / 1e9; console.log(`배우는 봇 ${n}, ${Math.round(T * n / s)}걸음/초 (한 걸음 0.5초), 이상한 값 ${bad}, 상 합 ${sum.toFixed(1)}, flag ${fl}`); console.log(JSON.stringify(F.stat), JSON.stringify(F.vs)); console.log('늘 0인 칸', [...mx].map((v, k) => (v ? -1 : k)).filter((k) => k >= 0).join(' '));
 }

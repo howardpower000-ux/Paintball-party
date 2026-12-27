@@ -10,7 +10,7 @@ if (!isMainThread) {
   const H = F.HEADS.length, obs = new Float32Array(n * E.X), rew = new Float32Array(n), flag = new Uint8Array(n), act = new Uint8Array(n * H), out = [0, 0, 0, 0], one = new Float32Array(F.NOBS), w = E.w[0], R = { net, win: 0, n: 0, us: 0, them: 0, k: 0, d: 0, still: 0, alive: 0, maps: {} };
   if (old) { w.oldWay = true; w.reset(false); } E.observe(obs); let map = w.map, last = [0, 0];
   while (R.n < games) {
-    let i = 0; for (const q of w.a) { const p = q.p, s = p.b.sn; if (p.hp > 0 && s && s.life === p.life) { if (old) E.script({ p, net: w.old }, w); else { for (let k = 0; k < F.NOBS; k++) one[k] = obs[i * E.X + k]; f(one, out, fw || f.fw); for (let h = 0; h < H; h++) act[i * H + h] = out[h]; } } i++; }
+    let i = 0; for (const q of w.a) { const p = q.p, s = p.b.sn; if (!old && p.hp > 0 && s && s.life === p.life) { for (let k = 0; k < F.NOBS; k++) one[k] = obs[i * E.X + k]; f(one, out, fw || f.fw); for (let h = 0; h < H; h++) act[i * H + h] = out[h]; } i++; }
     if (old) for (const q of w.a) q.skip = true; const g0 = E.stat.games; const pa = w.a, sc = w.c, side = w.side; E.step(act, obs, rew, flag);
     if (E.stat.games > g0) { const a = sc.score[side], b = sc.score[side === 'blue' ? 'red' : 'blue'], ok = E.lastWin === side ? 1 : 0; R.n++; R.win += ok; R.us += a; R.them += b; for (const q of pa) { R.k += q.p.kills; R.d += q.p.deaths; } const m = R.maps[map] || (R.maps[map] = [0, 0]); m[0] += ok; m[1]++; map = w.map; }
   }
