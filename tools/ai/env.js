@@ -32,6 +32,7 @@ const LV = { duel: ['사람:달려들기', '사람:흔들기', '사람:치고빠
 // 사람 흉내 상대: 몸(눈 · 손)은 배우는 봇과 같고, 노는 방식만 정해져 있음. 기존 봇에게만 익숙해지지 않게 섞음 (사람은 봇보다 훨씬 많이 흔들고 달려듦)
 LV.nest = LV.long.concat(Array(7).fill('사람:둥지'));
 LV.league = LV.nest.concat(LV.duel, LV.duel, Array(5).fill('사람:둥지'), Array(8).fill('약점')); // '약점' = 지금 봇을 이기는 법만 배운 신경망들 (옵션 huntDir, league.sh가 만듦)
+LV.focus = [...Array(4).fill(LV.duel).flat(), '사람:잔흔들기', '사람:잔흔들기', '사람:부시', '사람:부시', ...Array(4).fill('사람:둥지'), 'hell', 'inferno', 'abyss', 'god', 'beyond', 'doom', ...Array(3).fill('예전'), ...Array(5).fill('약점')]; // 사람 흉내를 셋에 둘쯤. league로 오래 배우면 자기들끼리 싸우는 판(제로섬)이 대부분이라 1:1 실력이 제자리에서 떠돎
 LV.only = ['사람:둥지']; // 재기용
 LV.hunt = ['예전'];                                  // 약점 찾는 봇을 키울 때: pastDir에 이길 봇 하나만 넣음
 const { LOOK } = Brain, wrap = (d) => Math.atan2(Math.sin(d), Math.cos(d)), scrap = new Float32Array(NOBS);
@@ -107,7 +108,7 @@ function script(b, w) {
 }
 const W0 = { kill: 1, die: 0.45, dieCamp: 0.4, dent: 0.35, dented: 0.3, goal: 1, way: 0.012, hunt: 0.012, face: 0.006, spin: 0.003, spinF: 0.0008, flip: 0.008, flipF: 0.003, halt: 0.015, move: 0.002, lookc: 0.0018, stuck: 0.012, idle: 0.008, sit: 0.012, peer: 0.006, blind: 0.04, miss: 0.02, early: 0.012, scope: 0.004, wall: 0.004, probe: 0.08, peek: 0.015 };
 const BOT = (l) => !NN(l) && !l.startsWith('사람:'); // 게임에 있는 기존 봇인지
-const band = (o) => { if (!o.bands) return Math.random(); const u = Math.random(), f = (a, b) => a + (b - a) * Math.random(); return u < 0.5 ? f(0.85, 1) : u < 0.73 ? f(-0.06, 0.19) : u < 0.88 ? f(-1.2, -0.9) : f(0, 1); }; // 옵션 bands: 게임에서 쓰는 솜씨(server.js의 ai1~ai3)를 더 자주
+const band = (o) => { if (!o.bands) return Math.random(); const f = (a, b) => a + (b - a) * Math.random(), u = Math.random(); if (u < (o.top || 0.5)) return f(0.85, 1); const v = Math.random(); return v < 0.46 ? f(-0.84, -0.59) : v < 0.76 ? f(-2.5, -2.2) : f(0, 1); }; // 옵션 bands: 게임에서 쓰는 솜씨(server.js의 ai1~ai3)를 더 자주 · top: 그 가운데 고수의 몫
 const hand = (l, o) => { const u = Math.random(); return l.startsWith('사람:') ? o.real && Math.random() < o.real ? { real: true, den: l === '사람:둥지' && Math.random() < (o.den || 0) } : { den: Math.random() < (o.den || 0), sw: Math.random() < 0.5, direct: u < (o.direct || 0), fast: u >= (o.direct || 0) && u < (o.direct || 0) + (o.fast || 0) } : {}; };
 const among = ([a, b]) => a + (b - a) * Math.random();
 const LOSS = {}, met = (l, k) => { const q = LOSS[l] || (LOSS[l] = [0, 0]); q[k]++; if (q[0] + q[1] > 200) { q[0] /= 2; q[1] /= 2; } }; // 상대마다 [이긴 수, 진 수] (옵션 adapt: 자주 지는 상대를 더 자주 만남)
@@ -134,7 +135,7 @@ class World {
     list.forEach((l, i) => { const f = l === '예전' ? pick(o.past) : l === '약점' ? hunter(o) : null, p = this.addAiBot(this.team && i % 2 ? 'red' : 'blue', l && BOT(l) ? l : 'ai2'); if (l) this.bots.push({ p, l, d: 0, script: !BOT(l), ...hand(l, o), net: f && pastNet(f), f: l === '약점' ? f : null, v: l === '약점' ? '약점:' + path.basename(f, '.js') : l }); else this.a.push({ p, k: 0, d: 0, sh: 0, yaw: 0, still: 0, act: [0, 0, 0], shots: 0, dead: true, hx: 0, hz: 0, sx: 0 }); });
     for (const b of this.bots) if (b.real) sit(b, this);
     this.startGame(); for (const b of this.bots) if (b.real) { b.h.start(); b.h.self = b.p; }
-    for (const q of this.a) { q.p.sk = Brain.persona(o.skills ? among(o.skills) : o.skill === undefined ? band(o) : o.skill, o.aggrs ? among(o.aggrs) : o.aggr === undefined ? Math.random() : o.aggr); q.yaw = q.p.yaw; this.snipe.think(q.p, clock.now, 0.033, null); }
+    for (const q of this.a) { q.ex = Math.random() < (o.ex || 0) ? 1 + 3 * Math.random() : 1; q.p.sk = Brain.persona(o.skills ? among(o.skills) : o.skill === undefined ? band(o) : o.skill, o.aggrs ? among(o.aggrs) : o.aggr === undefined ? Math.random() : o.aggr); q.yaw = q.p.yaw; this.snipe.think(q.p, clock.now, 0.033, null); }
     for (const b of this.bots) if (b.script && !b.real) { b.p.sk = b.direct ? { ...fast(), react: 0.25 } : b.fast ? fast() : b.f ? Brain.persona(among([0.7, 1]), among(AGGR[b.f.replace(/.*-|\.js$/g, '')] || [0, 1])) : b.net && o.foeSkill ? Brain.persona(among(o.foeSkill), Math.random()) : Brain.persona((b.net ? 0.3 : 0.5) + (b.net ? 0.7 : 0.5) * Math.random(), Math.random()); if (b.l === '사람:부시') b.p.sk.hide = 0.9; else if (b.script && !b.net) b.p.sk.hide = 0.04; this.snipe.think(b.p, clock.now, 0.033, null); }
     this.left = (first ? Math.random() : 1) * (o.secs || 150) * 1000 / DT / EVERY;
   }
@@ -144,11 +145,11 @@ const FOES = 4, NPRIV = FOES * 14 + 2; // 채점하는 신경망만 보는 것 (
 class Fleet {
   constructor(layout, seed, o = {}) {
     let sd = (Number(seed) || 1) >>> 0; Math.random = () => { sd = (sd + 0x6D2B79F5) | 0; let t = Math.imul(sd ^ (sd >>> 15), 1 | sd); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; // 같은 씨앗이면 같은 판
-    this.o = o; this.X = NOBS + (o.priv ? NPRIV : 0); this.w = layout.map(([l, s]) => new World(l, s, o)); this.N = layout.reduce((s, q) => s + q[0], 0); this.clear();
+    this.o = o; this.X = NOBS + (o.priv ? NPRIV : 0); this.w = layout.map(([l, s]) => new World(l, s, o)); this.N = layout.reduce((s, q) => s + q[0], 0); this.own = new Float32Array(this.N).fill(1); this.clear();
     for (const w of this.w) w.reset(true);
   }
   clear() { this.stat = {}; for (const k of STAT) this.stat[k] = 0; this.vs = {}; }
-  observe(obs) { let i = 0; for (const w of this.w) for (const q of w.a) { this.see(q, w, obs, i * this.X); i++; } }
+  observe(obs) { let i = 0; for (const w of this.w) for (const q of w.a) { this.see(q, w, obs, i * this.X); if (this.o.own) { const s = q.p.b.sn; this.own[i] = q.p.hp > 0 && s && s.life === q.p.life ? this.o.own / Math.min(1, q.ex * w.snipe.unsure(s, clock.now)) : 1; } i++; } } // 옵션 own(보통 0.5): 배우는 동안에도 게임에서와 똑같은 망설임으로 고르게 함. 신경망의 답에 이 수를 곱해서 고르고, 내보낼 때는 답에 own을 곱함(export.py의 배수) · 옵션 ex = 판마다 이만큼의 봇은 망설임을 1~4배로 (게임에서처럼 뾰족하게만 고르면 싸울 때 새로운 것을 아예 안 해 봐서 실력이 제자리)
   see(q, w, obs, at) { if (q.p.hp > 0 && q.p.b.sn && q.p.b.sn.life === q.p.life) { w.snipe.observe(q.p, clock.now, obs, at); if (this.o.priv) this.priv(q.p, w, obs, at + NOBS); } else obs.fill(0, at, at + this.X); }
   priv(p, w, o, i) {
     const now = clock.now, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw), L = [], end = i + NPRIV; let n = 0;
