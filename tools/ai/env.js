@@ -31,7 +31,8 @@ const LV = { duel: ['사람:달려들기', '사람:흔들기', '사람:치고빠
   long: ['normal', 'hard', 'hell', 'hell', 'inferno', 'abyss', 'god', 'god', 'beyond', 'doom', '사람:달려들기', '사람:달려들기', '사람:흔들기', '사람:흔들기', '사람:흔들기', '사람:흔들기', '사람:잔흔들기', '사람:치고빠지기', '사람:치고빠지기', '사람:자리잡기', '사람:부시', '사람:부시', '예전', '예전', '예전', '예전', '예전'] }; // 사람:둥지 = 한 덤불에 계속 숨어 쏘고, 죽어도 그 덤불로 되돌아감 · '예전' = 전에 배운 신경망들 (옵션 past). 지금 자기 자신에게만 통하는 버릇이 안 생기게
 // 사람 흉내 상대: 몸(눈 · 손)은 배우는 봇과 같고, 노는 방식만 정해져 있음. 기존 봇에게만 익숙해지지 않게 섞음 (사람은 봇보다 훨씬 많이 흔들고 달려듦)
 LV.nest = LV.long.concat(Array(7).fill('사람:둥지'));
-LV.league = LV.nest.concat(Array(14).fill('약점')); // '약점' = 지금 봇을 이기는 법만 배운 신경망들 (옵션 huntDir, league.sh가 만듦)
+LV.league = LV.nest.concat(LV.duel, LV.duel, Array(5).fill('사람:둥지'), Array(8).fill('약점')); // '약점' = 지금 봇을 이기는 법만 배운 신경망들 (옵션 huntDir, league.sh가 만듦)
+LV.only = ['사람:둥지']; // 재기용
 LV.hunt = ['예전'];                                  // 약점 찾는 봇을 키울 때: pastDir에 이길 봇 하나만 넣음
 const { LOOK } = Brain, wrap = (d) => Math.atan2(Math.sin(d), Math.cos(d)), scrap = new Float32Array(NOBS);
 const fast = () => ({ skill: 1, aggr: Math.random(), react: 0.45 + Math.random() * 0.35, theta: 0.03 + Math.random() * 0.03, jit: 0.0035, slow: 0.3 + Math.random() * 0.3, stick: 0.05 }); // 손이 아주 빠른 사람 (humancheck의 good쯤)
@@ -60,6 +61,23 @@ function direct(b, w) {
   }
   p.yaw = wrap(p.yaw + b.nx - ox); p.pitch = Math.max(-1.25, Math.min(1.25, p.pitch + b.ny - oy));
 }
+// 폰을 든 사람 (옵션 real): humancheck의 가짜 폰을 그대로 앉힘. 화면이 늦고, 보고 나서야 쏘고, 손이 떨리고, 화면 밖은 못 봄. 위의 direct(봇의 눈 + 빠른 손)보다 진짜 사람에 가까움
+// 재는 상대에게만 통하는 버릇이 안 생기게 솜씨와 늦는 정도를 판마다 다르게. (옵션 good = humancheck의 good 그대로, 재기용. humancheck의 kite · pro는 일부러 안 넣음 → 처음 보는 상대에게도 통하는지 재는 데 씀)
+const HC = require('../humancheck.js'), WAY = { 달려들기: 'rush', 흔들기: 'strafe', 잔흔들기: 'jig', 치고빠지기: 'corner', 자리잡기: 'camp', 부시: 'camp', 둥지: 'nest' }, FIX = ['findPlayer', 'teamish', 'carrying', 'steepHit', 'settings', 'players'];
+function sit(b, w) { // 봇 자리를 폰 든 사람으로 바꿈 (판을 시작하기 전에)
+  const p = b.p, S = { t: clock.now, now: () => S.t, ev: (c) => (S[c] || (FIX.includes(c) ? (S[c] = w.ev(c)) : w.ev(c))) }, u = (lo, hi) => lo + (hi - lo) * Math.random();
+  p.ai = false; p.bot = false; p.b = null; p.connected = true; p.ws = b.ws = { readyState: 1, bufferedAmount: 0, player: p, send() {}, close() {} };
+  const h = b.h = new HC.Human(S, p.ws, w.o.good ? { skill: 'good', weapon: 'sniper', up: 6, down: 6, interp: 40 } : Math.random() < 0.6 ? { skill: 'good', weapon: 'sniper', up: u(4, 12), down: u(4, 12), interp: u(35, 50), K: { react: u(230, 290), lag: u(135, 165), lead: u(0.7, 0.8), noise: u(0.016, 0.024), turn: u(8, 10), gain: u(9, 11) } } // 잘하는 사람
+    : { skill: 'good', weapon: 'sniper', up: u(5, 30), down: u(5, 30), interp: u(35, 90), K: { react: u(210, 400), lag: u(110, 200), lead: u(0.55, 0.9), noise: u(0.012, 0.03), turn: u(7, 13), gain: u(8, 14) } });
+  h.policy = HC.STYLES[WAY[b.l.slice(3)] || 'rush']; b.S = S; b.msg = w.ev('onPlayerMessage'); b.flush = w.ev('flushQ'); b.v = '손:' + (WAY[b.l.slice(3)] || 'rush') + (b.den ? '안' : ''); b.den = b.den && h.policy === HC.STYLES.nest;
+}
+function phone(b) { // 서버 한 박자(0.033초) 동안의 화면 두 장. 시계는 박자가 끝난 때로 와 있음
+  const h = b.h, end = clock.now;
+  for (const t of [end - DT / 2, end]) { while (h.out.length && h.out[0][0] <= t) { const [at, m] = h.out.shift(); clock.now = Math.max(end - DT, at); b.msg(b.ws, m); } clock.now = end; b.S.t = t; h.step(DT / 2000); if (b.den && h.alive && h.nest && h.bornAt !== b.born) settle(b); }
+}
+function settle(b) { // 옵션 den: 부활하면 이미 덤불 안. 봇의 짐작(점 24개)이 속지 않게, 처음 2.5초는 쏘지 않음
+  const h = b.h, p = b.p, [x, z] = h.nest; b.born = h.bornAt; h.cd = Math.max(h.cd, Math.min(2.5, Math.hypot(x - h.x, z - h.z) / 5)); h.x = p.x = x; h.z = p.z = z; h.y = p.y = 0; h.vy = 0; h.out = h.out.filter((m) => m[1].t !== 'pos');
+}
 function nestGo(b, w) { // 둥지로 가는 다음 걸음 [x, z], 이미 그 안이면 null
   const p = b.p, now = clock.now, B = w.ev('MAP').bushes, find = w.path || (w.path = w.ev('findPath'));
   if (!b.nb || (b.nd !== p.deaths && Math.random() < 0.15)) for (let k = 0; k < 8; k++) { b.nb = B[Math.floor(Math.random() * B.length)]; if (find(p.x, p.z, b.nb.x, b.nb.z, null, 0, p.y || 0, 0)) break; }
@@ -69,8 +87,8 @@ function nestGo(b, w) { // 둥지로 가는 다음 걸음 [x, z], 이미 그 안
 }
 function script(b, w) {
   const p = b.p, s = p.b && p.b.sn, now = clock.now; if (!(p.hp > 0) || !s || s.life !== p.life) return;
-  s.old = !!(b.net && b.net.old); w.snipe.observe(p, now, scrap, 0); if (b.net) { b.net(scrap, out3); w.snipe.decide(p, out3[0], out3[1], out3[2]); return; }
-  if (b.life !== p.life) { b.life = p.life; b.swayT = 0; b.stay = now + 4000 + Math.random() * 6000; b.press = 0; }
+  s.old = !!(b.net && b.net.old); w.snipe.observe(p, now, scrap, 0); if (b.net) { b.net(scrap, out3, p.sk.waver); w.snipe.decide(p, out3[0], out3[1], out3[2]); return; }
+  if (b.life !== p.life) { if (b.den && b.l === '사람:둥지') { nestGo(b, w); if (Math.random() < 0.8) { p.x = b.nb.x; p.z = b.nb.z; p.y = 0; b.np = null; } } b.life = p.life; b.swayT = 0; b.stay = now + 4000 + Math.random() * 6000; b.press = 0; }
   const e = s.slots[0], on = e && e.on, ms = w.ms, ready = now - (p.snipeAt || 0) >= ms - 120, style = b.l.slice(3), dir = (x, z) => 1 + ((Math.round(wrap(p.yaw - Math.atan2(-(x - p.x), -(z - p.z))) / (Math.PI / 4)) + 8) & 7);
   let mv = 0, look = on ? LOOK.foe : e ? LOOK.corner : s.snd && now - s.snd.t < 3000 ? LOOK.sound : LOOK.way, trig = 0;
   if (on) {
@@ -82,7 +100,7 @@ function script(b, w) {
   } else if (b.press && now - b.press < 900) trig = 1;
   if (!on) { const g = style === '달려들기' && e && s.foePath ? s.foePath[0] : s.way && s.way[s.wi]; if (style === '치고빠지기' && e && now - (p.snipeAt || 0) < ms - 300) mv = 0; else if (g && !(style === '자리잡기' && now > b.stay)) mv = dir(g[0], g[1]); }
   if (style === '부시' && s.hold) { mv = on && p.b.hurtAt > now - 1500 ? (b.side > 0 ? 3 : 7) : 0; if (!on) { if (now > (b.scan || 0)) { b.scan = now + 700 + Math.random() * 1500; b.turn = Math.random() < 0.5 ? LOOK.l1 : LOOK.r1; } else b.turn = LOOK.hold; if (!e && !s.snd) look = b.turn; } }
-  if (style === '둥지') { s.duty = false; const g = nestGo(b, w); if (g) { if (!on) mv = dir(g[0], g[1]); } else { mv = on && p.b.hurtAt > now - 1500 ? (b.side > 0 ? 3 : 7) : 0; if (!on && !(s.snd && now - s.snd.t < 2500)) { if (now > (b.scan || 0)) { b.scan = now + 700 + Math.random() * 1500; b.turn = [LOOK.l1, LOOK.r1, LOOK.l2, LOOK.r2][Math.floor(Math.random() * 4)]; } else b.turn = LOOK.hold; if (!e) look = b.turn; } } }
+  if (style === '둥지') { s.duty = false; const g = nestGo(b, w); if (g) { if (!on) mv = dir(g[0], g[1]); } else { if (b.sw && now > (b.swT || 0)) { b.swT = now + 200 + Math.random() * 300; b.swS = b.swS === 3 ? 7 : 3; } mv = on && b.sw ? b.swS : on && p.b.hurtAt > now - 1500 ? (b.side > 0 ? 3 : 7) : 0; if (!on && !(s.snd && now - s.snd.t < 2500)) { if (now > (b.scan || 0)) { b.scan = now + 700 + Math.random() * 1500; b.turn = [LOOK.l1, LOOK.r1, LOOK.l2, LOOK.r2][Math.floor(Math.random() * 4)]; } else b.turn = LOOK.hold; if (!e) look = b.turn; } } }
   if (b.direct) { trig = 0; if (on) look = LOOK.hold; }
   if (trig && !b.press) b.press = now; else if (!trig) b.press = 0;
   w.snipe.decide(p, mv, look, trig);
@@ -90,7 +108,7 @@ function script(b, w) {
 const W0 = { kill: 1, die: 0.45, dieCamp: 0.4, dent: 0.35, dented: 0.3, goal: 1, way: 0.012, hunt: 0.012, face: 0.006, spin: 0.003, spinF: 0.0008, flip: 0.008, flipF: 0.003, halt: 0.015, move: 0.002, lookc: 0.0018, stuck: 0.012, idle: 0.008, sit: 0.012, peer: 0.006, blind: 0.04, miss: 0.02, early: 0.012, scope: 0.004, wall: 0.004, probe: 0.08, peek: 0.015 };
 const BOT = (l) => !NN(l) && !l.startsWith('사람:'); // 게임에 있는 기존 봇인지
 const band = (o) => { if (!o.bands) return Math.random(); const u = Math.random(), f = (a, b) => a + (b - a) * Math.random(); return u < 0.5 ? f(0.85, 1) : u < 0.73 ? f(-0.06, 0.19) : u < 0.88 ? f(-1.2, -0.9) : f(0, 1); }; // 옵션 bands: 게임에서 쓰는 솜씨(server.js의 ai1~ai3)를 더 자주
-const hand = (l, o) => { const u = Math.random(); return l.startsWith('사람:') ? { direct: u < (o.direct || 0), fast: u >= (o.direct || 0) && u < (o.direct || 0) + (o.fast || 0) } : {}; };
+const hand = (l, o) => { const u = Math.random(); return l.startsWith('사람:') ? o.real && Math.random() < o.real ? { real: true, den: l === '사람:둥지' && Math.random() < (o.den || 0) } : { den: Math.random() < (o.den || 0), sw: Math.random() < 0.5, direct: u < (o.direct || 0), fast: u >= (o.direct || 0) && u < (o.direct || 0) + (o.fast || 0) } : {}; };
 const among = ([a, b]) => a + (b - a) * Math.random();
 const LOSS = {}, met = (l, k) => { const q = LOSS[l] || (LOSS[l] = [0, 0]); q[k]++; if (q[0] + q[1] > 200) { q[0] /= 2; q[1] /= 2; } }; // 상대마다 [이긴 수, 진 수] (옵션 adapt: 자주 지는 상대를 더 자주 만남)
 class World {
@@ -114,9 +132,10 @@ class World {
     if (this.team && list.length % 2) { if (list.length < 6) list.push(foe(lv)); }
     if (!(MAPS[this.map].bushes || []).length) list.forEach((l, i) => { if (l === '사람:둥지') list[i] = '사람:자리잡기'; });
     list.forEach((l, i) => { const f = l === '예전' ? pick(o.past) : l === '약점' ? hunter(o) : null, p = this.addAiBot(this.team && i % 2 ? 'red' : 'blue', l && BOT(l) ? l : 'ai2'); if (l) this.bots.push({ p, l, d: 0, script: !BOT(l), ...hand(l, o), net: f && pastNet(f), f: l === '약점' ? f : null, v: l === '약점' ? '약점:' + path.basename(f, '.js') : l }); else this.a.push({ p, k: 0, d: 0, sh: 0, yaw: 0, still: 0, act: [0, 0, 0], shots: 0, dead: true, hx: 0, hz: 0, sx: 0 }); });
-    this.startGame();
+    for (const b of this.bots) if (b.real) sit(b, this);
+    this.startGame(); for (const b of this.bots) if (b.real) { b.h.start(); b.h.self = b.p; }
     for (const q of this.a) { q.p.sk = Brain.persona(o.skills ? among(o.skills) : o.skill === undefined ? band(o) : o.skill, o.aggrs ? among(o.aggrs) : o.aggr === undefined ? Math.random() : o.aggr); q.yaw = q.p.yaw; this.snipe.think(q.p, clock.now, 0.033, null); }
-    for (const b of this.bots) if (b.script) { b.p.sk = b.direct ? { ...fast(), react: 0.25 } : b.fast ? fast() : b.f ? Brain.persona(among([0.7, 1]), among(AGGR[b.f.replace(/.*-|\.js$/g, '')] || [0, 1])) : b.net && o.foeSkill ? Brain.persona(among(o.foeSkill), Math.random()) : Brain.persona((b.net ? 0.3 : 0.5) + (b.net ? 0.7 : 0.5) * Math.random(), Math.random()); if (b.l === '사람:부시') b.p.sk.hide = 0.9; else if (b.script && !b.net) b.p.sk.hide = 0.04; this.snipe.think(b.p, clock.now, 0.033, null); }
+    for (const b of this.bots) if (b.script && !b.real) { b.p.sk = b.direct ? { ...fast(), react: 0.25 } : b.fast ? fast() : b.f ? Brain.persona(among([0.7, 1]), among(AGGR[b.f.replace(/.*-|\.js$/g, '')] || [0, 1])) : b.net && o.foeSkill ? Brain.persona(among(o.foeSkill), Math.random()) : Brain.persona((b.net ? 0.3 : 0.5) + (b.net ? 0.7 : 0.5) * Math.random(), Math.random()); if (b.l === '사람:부시') b.p.sk.hide = 0.9; else if (b.script && !b.net) b.p.sk.hide = 0.04; this.snipe.think(b.p, clock.now, 0.033, null); }
     this.left = (first ? Math.random() : 1) * (o.secs || 150) * 1000 / DT / EVERY;
   }
 }
@@ -145,10 +164,11 @@ class Fleet {
   force(q, w, act, at) {
     const p = q.p, s = p.b.sn, now = clock.now, e = s.slots[0], u = s.bs[0], ready = (p.snipeAt || 0) + w.ms + 100 < now && p.safeUntil <= now;
     // 숨은 자리를 아는 상대: 보이지 않아도 그 자리를 겨눠 한 발 (안 해 보면 못 배우는 일이라 더 자주 시켜 봄)
-    if (!q.fo && ready && w.snipe.lurkAim(s, e, now) && Math.random() < this.o.force * 12) { q.fo = now; q.fs = s.shots; q.fk = -1; q.fe = e.id; }
+    // (곧 보일 참이면 조준경부터 켜고 나감)
+    if (!q.fo && ready && (w.snipe.lurkAim(s, e, now) || (s.open && e && Math.abs(wrap(Math.atan2(-(e.x - p.x), -(e.z - p.z)) - p.yaw)) < 0.6)) && Math.random() < this.o.force * 12) { q.fo = now; q.fs = s.shots; q.fk = -1; q.fe = e.id; }
     if (q.fo && q.fk === -1) {
-      const t = now - q.fo; if (t > 2000 || !e || e.id !== q.fe || !w.snipe.lurkAim(s, e, now) || s.shots !== q.fs) { q.fo = 0; return; }
-      const [ay, ap, d] = w.snipe.lurkYaw(p, e); q.fnow = 1; act[at + 1] = Brain.LOOK.foe; act[at + 2] = t > 400 && s.pressed && Math.abs(wrap(ay - p.yaw)) < 0.8 * Math.atan2(0.56, d) && Math.abs(ap - p.pitch) < Math.atan2(0.5, d) ? 0 : t > 100 ? 1 : act[at + 2]; return;
+      const t = now - q.fo; const lk = w.snipe.lurkAim(s, e, now); if (t > 2000 || !e || e.id !== q.fe || !(lk || s.open) || s.shots !== q.fs) { q.fo = 0; return; }
+      const [ay, ap, d] = w.snipe.lurkYaw(p, e); q.fnow = 1; act[at + 1] = Brain.LOOK.foe; act[at + 2] = lk && t > 400 && s.pressed && Math.abs(wrap(ay - p.yaw)) < 0.8 * Math.atan2(0.56, d) && Math.abs(ap - p.pitch) < Math.atan2(0.5, d) ? 0 : t > 100 ? 1 : act[at + 2]; return;
     }
     if (!q.fo && ready && u && u.nest > 0.4 && !(e && e.on) && Math.abs(u.a) < 1.3 && now - (s.bc.get(u.k) || -1e9) > 5000 && Math.random() < this.o.force * 5) { q.fo = now; q.fs = s.shots; q.fk = u.k; } // 자꾸 당한 덤불도 가끔
     if (!q.fo) { if (e || !u || u.d > 35 || Math.abs(u.a) > 1.3 || now - (s.bc.get(u.k) || -1e9) < 20000 || now - (q.pr || 0) < 22000 || !ready || Math.random() > this.o.force) return; q.fo = now; q.fs = s.shots; q.fk = u.k; }
@@ -170,13 +190,13 @@ class Fleet {
       if (q.was && this.o.guess && !q.fnow) this.guess(q, w, act, i * 3);
       if (q.was) w.snipe.decide(p, act[i * 3], act[i * 3 + 1], act[i * 3 + 2]); i++;
     }
-    for (const w of this.w) for (const b of w.bots) if (b.script) script(b, w);
+    for (const w of this.w) for (const b of w.bots) if (b.script && !b.real) script(b, w);
     const t0 = clock.now;
-    for (let n = 0; n < EVERY; n++) { clock.now += DT; for (const w of this.w) { w.tick(); for (const b of w.bots) if (b.direct) direct(b, w); } }
+    for (let n = 0; n < EVERY; n++) { clock.now += DT; for (const w of this.w) { for (const b of w.bots) if (b.real) phone(b); w.tick(); for (const b of w.bots) if (b.direct) direct(b, w); else if (b.real) { b.flush(b.ws); b.S.t = clock.now; b.h.snap(); } } }
     i = 0;
     for (const w of this.w) {
       w.left--; const over = w.left <= 0;
-      for (const b of w.bots) if (b.p.deaths > b.d) { b.d = b.p.deaths; const by = b.p.b.hurtBy, q = w.a.find((c) => c.p.id === by); if (q) { (this.vs[b.v] || (this.vs[b.v] = [0, 0]))[0]++; met(b.l, 0); if (b.f) met(b.f, 0); } }
+      for (const b of w.bots) if (b.p.deaths > b.d) { b.d = b.p.deaths; const by = b.real ? 0 : b.p.b.hurtBy, q = w.a.find((c) => (b.real ? c.p.kills > c.k : c.p.id === by)); if (q) { (this.vs[b.v] || (this.vs[b.v] = [0, 0]))[0]++; met(b.l, 0); if (b.f) met(b.f, 0); } }
       for (const q of w.a) {
         const p = q.p; let r = 0; flag[i] = 2;
         if (q.was) {
@@ -216,8 +236,8 @@ class Fleet {
     if (sp < 0.5 && !s.hold) { q.still++; if (q.still > 15 && calm) { r -= W.idle * (0.25 + K.aggr); S.idle++; } else if (q.still > 22 && !e.on) r -= W.sit * (0.25 + K.aggr); } else q.still = 0;
     if (!(e && e.on)) { // 벽에 코를 박고 보기 · 조준경을 켜고 하염없이 기다리기 · 코앞 덤불이나 벽을 조준경으로 보기
       const f = w.ev0 || (w.ev0 = w.ev('rayWorld')), g = w.ev1 || (w.ev1 = w.ev('bushBetween')), o = [p.x, 1.5 + (p.y || 0), p.z], dx = -Math.sin(p.yaw), dz = -Math.cos(p.yaw), l = f(o, [dx, 0, dz], 6, true);
-      if (l < 1.4) r -= W.wall;
-      if (s.pressed) { if (now - s.scopeAt > 2000) r -= W.peer * (0.4 + K.aggr); if (l < 4 || g(o, p.x + dx * 5, o[1], p.z + dz * 5)) r -= 0.01; }
+      if (l < 1.4 && !s.open) r -= W.wall;
+      if (s.pressed) { if (now - s.scopeAt > 2000) r -= W.peer * (0.4 + K.aggr); if (!s.open && (l < 4 || g(o, p.x + dx * 5, o[1], p.z + dz * 5))) r -= 0.01; /* 숨은 상대가 곧 보일 참이면 벽 모서리 너머를 미리 겨누는 것이 맞음 */ }
     }
     if (s.shots > q.shots) { S.shots++; if (k > 0) S.hits++; else { // 덤불 찔러보기: 오래 안 살펴본 덤불에 한 발. 가끔만 (22초에 한 번까지 조금 상을 주고, 더 잦으면 헛방으로 침)
       const pr = s.probe >= t0 && s.probeNew > 15000; if (s.probeSus >= t0) { r -= W.miss * 0.3; if (!q.on0) S.sus++; if (pr && !q.on0 && now - (q.pr || 0) > 22000) { r += W.probe * (0.5 + K.aggr * 0.5); q.pr = now; } } // 누가 숨어 있는 것을 아는 덤불이면 헛방이 아님
