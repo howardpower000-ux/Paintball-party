@@ -53,9 +53,13 @@ class World extends E.World {
     for (const q of this.a) q.p.sk = Brain.persona(o.skill !== undefined ? o.skill : Math.random() < 0.85 ? u(0.85, 1) : u(0, 0.85), Math.random()); for (const b of this.bots) if (b.net) b.p.sk = Brain.persona(u(0.85, 1), Math.random());
     const secs = o.secs || (Math.random() < 0.5 ? 300 : u(45, 300)), late = !o.even && Math.random() < 0.4; this.init(late ? Math.floor(Math.random() * target) : 0, late ? Math.floor(Math.random() * target) : 0, first ? u(20, secs) : secs);
     for (const q of [...this.a, ...this.bots]) if (!q.real) this.snipe.think(q.p, clock.now, 0.033, null);
-    this.c = this.peek().ctf; this.sc = { ...this.c.score }; this.ph = { blue: 0, red: 0 };
+    this.c = this.peek().ctf; this.sc = { ...this.c.score }; this.ph = { blue: this.prog('blue'), red: this.prog('red') };
   }
-  prog(t) { const f = this.c.flags[t === 'blue' ? 'red' : 'blue']; return f.state === 'base' ? 0 : (0.35 + 0.65 * this.flagAt(f, t)) * (f.state === 'dropped' ? 0.45 : 1); } // 그 편이 득점에 얼마나 가까운지
+  prog(t) { // 그 편이 득점에 얼마나 가까운지 (0 ~ 1): 깃발로 다가감 0.25까지 → 듦 0.35 → 집에 가까워질수록 1. 어느 때고 이 값이 오르면 상, 내리면 벌 (되돌아가면 도로 빼니까 맴돌아서 벌 수는 없음)
+    const o = t === 'blue' ? 'red' : 'blue', f = this.c.flags[o], g = this.c.flags[t]; if (f.state === 'carried') return 0.35 + 0.65 * this.flagAt(f, t);
+    if (f.state === 'dropped') return 0.45 * (0.35 + 0.65 * this.flagAt(f, t));
+    let m = 1e9; for (const p of this.players.values()) if (p.team === t && p.hp > 0) m = Math.min(m, this.dist(o, p.x, p.z, p.y)); return m > 1e8 ? 0 : 0.25 * Math.max(0, 1 - m / Math.max(1, this.dist(o, g.bx, g.bz, g.by)));
+  }
   teach(q) { // 걸음마 때 보고 따라 하는 본보기: 예전 규칙(ctfGoal)과 비슷하게, 가끔은 아무거나
     const p = q.p, c = this.c, mine = c.flags[p.team], theirs = c.flags[p.team === 'blue' ? 'red' : 'blue'], D = (f) => this.dist(p.team, p.x, p.z, p.y) ; if (q.life !== p.life) { q.life = p.life; q.job = Math.random() < 0.36 ? 'def' : 'att'; }
     if (Math.random() < 0.12) return Math.floor(Math.random() * Flag.GOALS); if (theirs.holder === p.id) return Math.random() < 0.7 ? G.att : pick([G.attL, G.attR]);

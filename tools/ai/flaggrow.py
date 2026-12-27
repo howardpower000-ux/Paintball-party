@@ -1,5 +1,6 @@
 # 저격전 신경망(.npz)에서 깃발 뺏기 신경망의 처음 모습을 만듦: 싸우는 법은 그대로 두고, 판 전체를 보는 칸 · '길 따라 곧장' · '맡을 일'을 끼워 넣음
 #   python3 tools/ai/flaggrow.py 저격전.npz 깃발처음.npz     (그다음 train.py --env flagenv.js --from 깃발처음.npz --opt '{"teach":1}' 로 걸음마)
+# (저격전.npz는 이어 배우기용 = 학습하던 그대로의 것. 마지막 층을 반으로 줄인 게임용을 넣으면 두 배로 망설이며 배움)
 import json, os, subprocess, sys
 import numpy as np
 here = os.path.dirname(os.path.abspath(__file__)); z = dict(np.load(sys.argv[1]))
