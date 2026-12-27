@@ -144,11 +144,11 @@ const FOES = 4, NPRIV = FOES * 14 + 2; // 채점하는 신경망만 보는 것 (
 class Fleet {
   constructor(layout, seed, o = {}) {
     let sd = (Number(seed) || 1) >>> 0; Math.random = () => { sd = (sd + 0x6D2B79F5) | 0; let t = Math.imul(sd ^ (sd >>> 15), 1 | sd); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; // 같은 씨앗이면 같은 판
-    this.o = o; this.X = NOBS + (o.priv ? NPRIV : 0); this.w = layout.map(([l, s]) => new World(l, s, o)); this.N = layout.reduce((s, q) => s + q[0], 0); this.clear();
+    this.o = o; this.X = NOBS + (o.priv ? NPRIV : 0); this.w = layout.map(([l, s]) => new World(l, s, o)); this.N = layout.reduce((s, q) => s + q[0], 0); this.own = new Float32Array(this.N).fill(1); this.clear();
     for (const w of this.w) w.reset(true);
   }
   clear() { this.stat = {}; for (const k of STAT) this.stat[k] = 0; this.vs = {}; }
-  observe(obs) { let i = 0; for (const w of this.w) for (const q of w.a) { this.see(q, w, obs, i * this.X); i++; } }
+  observe(obs) { let i = 0; for (const w of this.w) for (const q of w.a) { this.see(q, w, obs, i * this.X); if (this.o.own) { const s = q.p.b.sn; this.own[i] = q.p.hp > 0 && s && s.life === q.p.life ? this.o.own / w.snipe.unsure(s, clock.now) : 1; } i++; } } // 옵션 own(보통 0.5): 배우는 동안에도 게임에서와 똑같은 망설임으로 고르게 함. 신경망의 답에 이 수를 곱해서 고르고, 내보낼 때는 답에 own을 곱함(export.py의 배수)
   see(q, w, obs, at) { if (q.p.hp > 0 && q.p.b.sn && q.p.b.sn.life === q.p.life) { w.snipe.observe(q.p, clock.now, obs, at); if (this.o.priv) this.priv(q.p, w, obs, at + NOBS); } else obs.fill(0, at, at + this.X); }
   priv(p, w, o, i) {
     const now = clock.now, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw), L = [], end = i + NPRIV; let n = 0;
