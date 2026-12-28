@@ -13,6 +13,6 @@ if src.endswith('.js'):
 else:
     z = dict(np.load(src))
     for k in ('pi0w', 'v0w'): z[k] = np.insert(z[k], [old] * n, 0, 0)
-    for k, v in (('mean', 0.), ('var', 1.)): z[k] = np.insert(z[k], [old] * n, v)
+    for k, v in (('n_mean', 0.), ('n_var', 1.)): z[k] = np.insert(z[k], [old] * n, v)
     np.savez(out, **z)
 print(f'{old} → {old + n}', out)

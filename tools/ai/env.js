@@ -3,7 +3,7 @@
 'use strict';
 const fs = require('fs'), path = require('path');
 const ROOT = path.join(__dirname, '..', '..'), Brain = require('../../public/snipebrain.js'), MAPS = JSON.parse(fs.readFileSync(path.join(ROOT, 'public', 'maps.json'), 'utf8'));
-const { NOBS, HEADS, EVERY } = Brain, DT = 33;
+const { NOBS, HEADS, EVERY } = Brain, DT = 33, fastNet = require('./fastnet.js').fast; // 상대가 쓰는 신경망은 C++로 (스무 배쯤 빠름)
 
 // ---------- server.js를 여러 벌 (코드는 하나를 같이 써서 빠름, 시계도 하나) ----------
 const clock = { now: 1e12 }, navs = new Map();
@@ -46,7 +46,7 @@ const hunters = (o) => { // 약점 찾은 봇들. 우리를 잘 이기는 것일
   if (o.huntDir && (o.huntN = (o.huntN || 0) + 1) % 50 === 1) o.hunt = fs.readdirSync(o.huntDir).filter((f) => f.endsWith('.js')).map((f) => path.join(o.huntDir, f)).filter(pastNet);
   return o.hunt || [];
 }, hunter = (o) => { const L = hunters(o); for (;;) { const f = L[Math.floor(Math.random() * L.length)], [a, b] = LOSS[f] || [0, 0]; if (Math.random() < Math.max(0.15, 1.3 * (b + 4) / (a + b + 8))) return f; } };
-const nets = new Map(), pastNet = (f) => { if (!nets.has(f)) nets.set(f, Brain.loadNet(require(path.resolve(f)))); return nets.get(f); }, out3 = [0, 0, 0];
+const nets = new Map(), pastNet = (f) => { if (!nets.has(f)) nets.set(f, fastNet(require(path.resolve(f)))); return nets.get(f); }, out3 = [0, 0, 0];
 // 눈으로 바로 따라가 겨누는 손 (humancheck의 good과 같은 숫자: 보고 0.26초 뒤부터, 0.15초 늦게 보며, 빗나감이 0.45m 안이면 쏨). 학습장에만 있음
 function direct(b, w) {
   const p = b.p, s = p.b && p.b.sn, now = clock.now, dt = DT / 1000; if (!(p.hp > 0) || !s || s.life !== p.life) return;
