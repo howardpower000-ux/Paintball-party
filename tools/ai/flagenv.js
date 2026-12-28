@@ -1,4 +1,4 @@
-// 깃발 뺏기 학습장: 진짜 규칙의 깃발 뺏기를 처음부터 끝까지 치르며 '작전'(맡을 일 · 걸음새, public/flagbrain.js)을 배움. 싸우는 법은 저격전 신경망(public/snipenet.js) 그대로
+// 깃발 뺏기 학습장: 진짜 규칙의 깃발 뺏기를 처음부터 끝까지 치르며 '작전'(맡을 일 · 걸음새, public/flagbrain.js)을 배움. 싸우는 법은 이미 배운 신경망(public/flagfight.js) 그대로
 //   const F = new Fleet([[배우는 봇, 상대, 함께할 다른 편], …], 씨앗, 옵션)    상대가 0이면 배우는 봇끼리 반씩 나눠 붙음. 한 걸음 = 0.5초
 //   flagtrain.py가 씀
 'use strict';
@@ -32,7 +32,7 @@ class World extends E.World {
     this.cfg = this.ev('((map, ms, target) => { mode = "ctf"; weapon = "sniper"; mapSel.ctf = map; settings.ctfTarget = target; settings.ctfSec = 300; settings.rpg = false; settings.snipeMs = ms; botLevel = "normal"; aiExt = true; for (const k of [...players.keys()]) players.delete(k); phase = "lobby"; })');
     this.init = this.ev('((a, b, secs) => { ctf.score.blue = a; ctf.score.red = b; endsAt = Date.now() + secs * 1000; })'); this.peek = this.ev('(() => ({ phase, ctf, winner }))'); this.flagAt = this.ev('flagAt'); this.flagger = this.ev('flagger'); this.dist = this.ev('flagDist');
     this.late = this.ev('(() => { const k = ctf.kills; if (phase === "game" && ctf.sudden && k.blue !== k.red) endGame(k.blue > k.red ? "blue" : "red"); })'); // 연장전에서 킬이 나면 끝 (server.js는 setTimeout으로 하는데 학습장에는 그 시계가 없음)
-    this.maps = Object.keys(MAPS).filter((id) => (!o.maps || o.maps.includes(id)) && this.supports(id, 'ctf')); this.net = fightNet(o.net || path.join(__dirname, '..', '..', 'public', 'snipenet.js')); // 싸우는 신경망
+    this.maps = Object.keys(MAPS).filter((id) => (!o.maps || o.maps.includes(id)) && this.supports(id, 'ctf')).flatMap((id) => Array((o.mapW && o.mapW[id]) || 1).fill(id)); /* 옵션 mapW: 맵마다 몇 배로 자주 할지 (지는 맵 위주로 배우기) */ this.net = fightNet(o.net || path.join(__dirname, '..', '..', 'public', 'flagfight.js')); // 싸우는 신경망
   }
   foes() { // 이번 판 상대 한 편의 종류
     const o = this.o, P = pasts(o), F = o.foes || { past: 3, old: 0.8, bot: 3.4, human: 2.8 }, k = wpick(Object.entries(F).filter(([q]) => q !== 'past' || P.length));
@@ -86,7 +86,7 @@ class Fleet extends E.Fleet {
     for (let k = 0; k < FOES; k++) { const t = L[k] && L[k][1], z = t && t.b && t.b.sn; obs[i++] = t && t.hp <= 0 ? 0.2 + Math.max(0, t.respawnAt - clock.now) / 5000 : 0; for (let j = 0; j < Flag.GOALS; j++) obs[i++] = t && t.hp > 0 && z && z.fl && z.gl === j ? 1 : 0; }
   }
   fight(b, w, n) { // 0.1초마다: 싸우는 신경망 (배우는 봇 · 예전의 나 · 예전 AI 고수가 모두 같은 것). 예전의 나는 작전도 스스로 고름
-    const p = b.p, s = p.b && p.b.sn, now = clock.now; if (!(p.hp > 0) || !s || s.life !== p.life) return; s.old = false; w.snipe.observe(p, now, base, 0);
+    const p = b.p, s = p.b && p.b.sn, now = clock.now; if (!(p.hp > 0) || !s || s.life !== p.life) return; s.old = !!b.net.old; s.lite = !!b.net.lite; s.bare = !!b.net.bare; w.snipe.observe(p, now, base, 0);
     if (b.fnet && (n === 0 || s.gn > 1e8)) { w.flagger.see(p, now, base, Brain.NOBS); b.fnet(base, out2, 1); w.flagger.choose(p, out2[0], out2[1]); }
     b.net(base, out3, w.snipe.unsure(s, now)); w.snipe.decide(p, out3[0], out3[1], out3[2]);
   }

@@ -56,7 +56,7 @@ function boot(file, { seed = 1, env = {} } = {}) {
     perf_hooks: { performance: { now: () => now - 1e12 } },
     ws: { WebSocketServer: class { constructor() { emitter(this); this.clients = new Set(); wss = this; } } },
     'qrcode-generator': () => ({}),
-    './public/snipebrain.js': SnipeBrain(path.dirname(file)), './public/snipenet.js': SnipeNet(path.dirname(file)), './public/flagbrain.js': Flag(path.dirname(file), 'flagbrain'), './public/flagnet.js': Flag(path.dirname(file), 'flagnet'), './public/snipemap.js': SnipeMap(path.dirname(file)),
+    './public/snipebrain.js': SnipeBrain(path.dirname(file)), './public/snipenet.js': SnipeNet(path.dirname(file)), './public/flagbrain.js': Flag(path.dirname(file), 'flagbrain'), './public/flagnet.js': Flag(path.dirname(file), 'flagnet'), './public/flagfight.js': Flag(path.dirname(file), 'flagfight'), './public/snipemap.js': SnipeMap(path.dirname(file)),
     './public/maps.json': JSON.parse(fs.readFileSync(path.join(path.dirname(file), 'public', 'maps.json'), 'utf8')),
   };
   const names = ['require', '__dirname', 'process', 'console', 'setTimeout', 'setInterval', 'setImmediate', 'clearTimeout', 'clearInterval', '__hook'];
