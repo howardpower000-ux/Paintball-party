@@ -75,7 +75,7 @@ class World extends E.World {
 const STAT = ['steps', 'alive', 'kills', 'deaths', 'speed', 'still', 'games', 'caps', 'lost', 'takes', 'taken', 'saves', 'backs', 'pick'].concat(Array.from({ length: Flag.GOALS }, (_, k) => 'g' + k), Array.from({ length: Flag.GAITS }, (_, k) => 'w' + k));
 class Fleet extends E.Fleet {
   constructor(layout, seed, o = {}) {
-    super([], seed, o); this.X = NOBS + (o.priv ? NPRIV : 0); this.w = layout.map((l) => new World(l, o)); this.N = layout.reduce((s, q) => s + q[0], 0); this.T = 0; if (o.warm) this.fb = new Uint8Array(this.N); /* 본보기대로 시킨 걸음 */ for (const w of this.w) w.reset(true);
+    super([], seed, o); this.X = NOBS + (o.priv ? NPRIV : 0); this.w = layout.map((l) => new World(l, o)); this.N = layout.reduce((s, q) => s + q[0], 0); this.T = 0; this.own = null; if (o.warm) this.fb = new Uint8Array(this.N); /* 본보기대로 시킨 걸음 */ for (const w of this.w) w.reset(true);
   }
   clear() { this.stat = {}; for (const k of STAT) this.stat[k] = 0; this.vs = {}; }
   tally(k, a, b) { const q = this.vs[k] || (this.vs[k] = [0, 0]); q[0] += a; q[1] += b; }
