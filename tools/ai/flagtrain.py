@@ -8,6 +8,7 @@ A('out'); A('--env', default='flagenv.js'); A('--from', dest='init'); A('--hours
 A('--layout', default='[[6,0],[6,0],[6,0],[6,0],[4,0],[2,0],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[2,3,1],[2,3,1],[2,2],[1,1],[1,3,2]]'); A('--opt', default='{}'); A('--seed', type=int, default=1)
 A('--lr', type=float, default=6e-4); A('--lr1', type=float, default=1e-4); A('--ent', type=float, default=0.012); A('--ent1', type=float, default=0.003); A('--gamma', type=float, default=0.985); A('--lam', type=float, default=0.95); A('--epochs', type=int, default=4); A('--mb', type=int, default=2048); A('--clip', type=float, default=0.2)
 A('--hidden', default='192,128'); A('--vhidden', default='256,192'); A('--ema', type=float, default=0.99); A('--freeze', type=float, default=3e6) # freeze: 여기까지만 본 것의 평균 · 퍼짐을 고침
+A('--bc', type=float, default=1) # 시킨 걸음을 얼마나 따라 할지 (0이면 시킨 걸음은 배움에서 뺌)
 a = ap.parse_args(); a.since = a.since or time.time(); until = a.since + a.hours * 3600
 import jax, jax.numpy as jnp, optax
 here = os.path.dirname(os.path.abspath(__file__)); os.makedirs(a.out, exist_ok=True)
@@ -48,7 +49,7 @@ def policy(p, m, s, o, key):
 def loss(p, o, act, lp0, adv, ret, own, fol, tick, ent): # tick: 맡을 일은 고르는 때만 뜻이 있음 · own: 스스로 고른 걸음 · fol: 시킨 걸음 (흉내 내기). 쓰러져 있는 걸음은 둘 다 0이고 점수 매기기만
     L = split(mlp(p['pi'], o[:, :NOBS])); ix = jnp.arange(o.shape[0]); on = jnp.stack([tick, jnp.ones_like(tick)], 1); lp = sum(L[h][ix, act[:, h]] * on[:, h] for h in range(H)); r = jnp.exp(lp - lp0); w = own / jnp.maximum(1, own.sum()); E = jnp.stack([-(jnp.exp(l) * l).sum(1) for l in L], 1)
     pg = -(w * jnp.minimum(r * adv, jnp.clip(r, 1 - a.clip, 1 + a.clip) * adv)).sum(); vl = optax.huber_loss(mlp(p['v'], o)[:, 0], ret, delta=2.0).mean(); bc = -(fol * lp).sum() / jnp.maximum(1, fol.sum())
-    return pg + vl * 0.5 - ent * (w * (E * on).sum(1)).sum() + bc, jnp.stack([vl, (w * ((r - 1) - (lp - lp0))).sum(), bc, *((w[:, None] * E * on).sum(0) / jnp.maximum(1e-6, (w[:, None] * on).sum(0)))])
+    return pg + vl * 0.5 - ent * (w * (E * on).sum(1)).sum() + a.bc * bc, jnp.stack([vl, (w * ((r - 1) - (lp - lp0))).sum(), bc, *((w[:, None] * E * on).sum(0) / jnp.maximum(1e-6, (w[:, None] * on).sum(0)))])
 tx = optax.chain(optax.clip_by_global_norm(0.7), optax.inject_hyperparams(optax.adam)(learning_rate=a.lr, eps=1e-5)); ost = tx.init(params)
 @jax.jit
 def epoch(p, ost, data, perm, ent):

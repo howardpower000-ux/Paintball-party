@@ -2,7 +2,7 @@
 //
 //  보는 것  싸우는 신경망이 보는 것 모두 + 두 깃발이 어디에 어떤 상태인지 · 점수 · 남은 시간 · 우리 편이 어디서 무엇을 하는지 · 몇 명이 쓰러져 있는지 · 어느 맵인지 (모두 폰 화면에 나오는 것)
 //  고르는 것 맡을 일(GOAL) 아홉 가지: 2초마다, 또는 깃발에 일이 생기면 바로 · 걸음새(GAIT) 다섯 가지: 0.5초마다
-//  정해 놓은 작전은 없음. 언제 공격하고 언제 지킬지는 tools/ai/flagenv.js에서 3:3으로 수없이 붙어 보며 배움 (public/flagnet.js)
+//  정해 놓은 작전은 하나뿐(아래 DASH: 트인 맵에서 상대가 거의 다 쓰러진 틈에 깃발로 뛰기). 언제 공격하고 언제 지킬지는 tools/ai/flagenv.js에서 3:3으로 수없이 붙어 보며 배움 (public/flagnet.js)
 //
 // 실제로 어디로 걸어갈지(맡을 일 → 자리)는 server.js의 flagGoal
 (function (root, make) { if (typeof module === 'object' && module.exports) module.exports = make(require('./snipebrain.js')); else root.FlagBrain = make(root.SnipeBrain); })(typeof self !== 'undefined' ? self : this, (Snipe) => {
@@ -16,6 +16,10 @@
   const EVERY = 5, HOLD = 4; // 싸우는 판단(0.1초) 몇 번마다 걸음새를 다시 고르는지 · 그것 몇 번마다 맡을 일을 다시 고르는지 (너무 자주 바꾸면 이것도 저것도 아니게 됨)
   const MAPS = ['team', 'yard', 'maze', 'factory', 'ice', 'bridge', 'rooftop', 'blossom', 'highrise', 'school', 'kmla', 'minjok']; // 어느 맵인지: 맵마다 통하는 작전이 다름 (순서를 바꾸지 말 것. 여기 없는 새 맵은 모두 0이라, 어느 맵에서나 통하는 작전으로 함)
   const MATES = 2, MATE_N = 6 + GOALS, FLAG_N = 4 + GOALS + GAITS + 20 + 12 + 7 + 5 + MATES * MATE_N + 8 + MAPS.length, NOBS = Snipe.NOBS + FLAG_N, TICK = Snipe.NOBS; // TICK: 지금이 맡을 일을 고르는 때인지가 적히는 칸
+
+  // 틈이 나면 깃발로 뛰기: 저격전은 한 발에 쓰러져서, 트인 맵에서는 킬만 하는 것이 이기기에 가장 좋음. 그래서 배우게만 두면 깃발을 아예 안 가지러 감(득점도 0:0)
+  // → 상대 셋 가운데 둘 넘게 쓰러져 있으면 부활하기 전에 다 같이 뜀. 얼음 호수 · 움직이는 다리 · 벚꽃 정원은 뛰어도 깃발까지 거의 못 가고 이기는 판만 줄어서 뺌
+  const DASH = new Set(['team', 'yard', 'factory', 'rooftop']);
 
   function create(G) { // G.ctf(p) → 두 깃발 · 점수 · 시간 (server.js flagView)
     function see(p, now, o, i0) {
@@ -46,7 +50,8 @@
       let r = 0; for (const q of L) if (q.id < p.id) r++; o[i++] = r / 2; let wl = 0; if (alive && s.way) { let x = p.x, z = p.z; for (let k = s.wi; k < s.way.length; k++) { wl += hypot(s.way[k][0] - x, s.way[k][1] - z); x = s.way[k][0]; z = s.way[k][1]; } } o[i++] = min(3, wl / 40); o[i++] = C.span / 80; o[i++] = p.team === 'red' ? 1 : -1; for (const m of MAPS) o[i++] = m === C.map ? 1 : 0;
       return i - i0;
     }
-    function choose(p, g, gait) { const s = p.b.sn; if (s.gt) { if (g !== s.gl) { s.gl = g; s.wayAt = 0; } s.gk = 0; s.gsig = s.gs; s.gt = false; } s.gk++; s.gg = gait; s.gn = 0; }
+    function dash(p) { const C = G.ctf(p); if (!DASH.has(C.map) || C.theirs.state === 'carried') return false; let on = 0, n = 0; for (const q of G.players.values()) if (q.connected && !q.benched && G.isEnemy(p, q)) { n++; if (q.hp > 0) on++; } return n > on && on <= Math.floor(n / 3); }
+    function choose(p, g, gait) { const s = p.b.sn, d = dash(p); if (d) { g = GOAL.att; gait = GAIT.rush; if (s.gl !== g) s.gt = true; } if (s.gt) { if (g !== s.gl) { s.gl = g; s.wayAt = 0; } s.gk = 0; s.gsig = s.gs; s.gt = false; } s.gk++; s.gg = gait; s.gn = 0; return d; }
     const buf = new Float32Array(NOBS), out = [0, 0];
     function think(p, now, o) { // 싸우는 판단을 할 때마다 부름 (o = 싸우는 신경망이 보는 것)
       const s = p.b.sn, f = G.net(p); if (!f || s.gn++ < EVERY) return; buf.set(o); see(p, now, buf, Snipe.NOBS); f(buf, out, f.fw); choose(p, out[0], out[1]); s.gn = 1;

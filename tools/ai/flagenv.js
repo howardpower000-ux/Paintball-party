@@ -77,7 +77,7 @@ const STAT = ['steps', 'alive', 'kills', 'deaths', 'speed', 'still', 'games', 'c
 class Fleet extends E.Fleet {
   get B() { return Flag; } get STAT() { return STAT; } make(l, o) { return new World(l, o); } // (siteenv.js가 거점 팀전 것으로 바꿔 끼움)
   constructor(layout, seed, o = {}) {
-    super([], seed, o); this.NP = E.NPRIV + FOES * (1 + this.B.GOALS); this.X = this.B.NOBS + (o.priv ? this.NP : 0); this.w = layout.map((l) => this.make(l, o)); this.N = layout.reduce((s, q) => s + q[0], 0); this.T = 0; this.own = null; if (o.warm) this.fb = new Uint8Array(this.N); /* 본보기대로 시킨 걸음 */ for (const w of this.w) w.reset(true);
+    super([], seed, o); this.NP = E.NPRIV + FOES * (1 + this.B.GOALS); this.X = this.B.NOBS + (o.priv ? this.NP : 0); this.w = layout.map((l) => this.make(l, o)); this.N = layout.reduce((s, q) => s + q[0], 0); this.T = 0; this.own = null; if (o.warm || o.dash) this.fb = new Uint8Array(this.N); /* 본보기대로 시킨 걸음 */ for (const w of this.w) w.reset(true);
   }
   clear() { this.stat = {}; for (const k of this.STAT) this.stat[k] = 0; this.vs = {}; }
   tally(k, a, b) { const q = this.vs[k] || (this.vs[k] = [0, 0]); q[0] += a; q[1] += b; }
@@ -97,7 +97,7 @@ class Fleet extends E.Fleet {
     let i = 0; const S = this.stat, H = HEADS.length, warm = this.o.warm && this.T++ < this.o.warm;
     for (const w of this.w) for (const q of w.a) {
       const p = q.p, s = p.b.sn, a = i * H; q.was = p.hp > 0 && !!s && s.life === p.life; q.k = p.kills; q.d = p.deaths; q.x = p.x; q.z = p.z; if (this.fb) this.fb[i] = 0;
-      if (q.was && !q.skip) { if (warm) { [act[a], act[a + 1]] = w.teach(q); this.fb[i] = 1; } if (s.gt) { S['g' + act[a]]++; S.pick++; } S['w' + act[a + 1]]++; w.flagger.choose(p, act[a], act[a + 1]); } i++;
+      if (q.was && !q.skip) { if (warm) { [act[a], act[a + 1]] = w.teach(q); this.fb[i] = 1; } if (s.gt) { S['g' + act[a]]++; S.pick++; } S['w' + act[a + 1]]++; if (w.flagger.choose(p, act[a], act[a + 1]) && this.o.dash) this.fb[i] = 1; /* 옵션 dash: 틈이 나서 뛴 걸음(flagbrain.js dash)은 스스로 고른 것이 아니라고 적음 (flagtrain.py --bc 0이면 배움에서 뺌) */ } i++;
     }
     const t0 = clock.now, T0 = this.w.map((w) => this.before(w, t0)); for (const w of this.w) { w.fin = null; w.R = { blue: 0, red: 0 }; w.extra = new Map(); }
     for (let n = 0; n < Flag.EVERY; n++) {
@@ -109,7 +109,7 @@ class Fleet extends E.Fleet {
     for (const w of this.w) {
       const W = w.W, win = w.fin ? w.fin.winner : null; w.done = false; if (w.fin) { this.lastWin = win; S.games++; if (w.S) { const v = win === w.side ? 1 : 0; this.tally(w.kind, v, 1); met(w.kind, v); } }
       for (const q of w.a) {
-        const p = q.p, o = p.team === 'blue' ? 'red' : 'blue'; let r = w.R[p.team] - w.R[o] + (w.extra.get(p) || 0) + W.kill * (p.kills - q.k) - (p.deaths > q.d ? W.die : 0); if (win) r += win === p.team ? W.win : -W.win;
+        const p = q.p, o = p.team === 'blue' ? 'red' : 'blue'; let r = w.R[p.team] - w.R[o] + (w.extra.get(p) || 0) + W.kill * (p.kills - q.k) - (p.deaths > q.d ? W.die : 0); if (win) r += W.tie !== undefined && w.c.score.blue === w.c.score.red ? (win === p.team ? 0.5 : -0.5) * W.win - W.tie : win === p.team ? W.win : -W.win; // (옵션 W.tie: 깃발 점수가 같은 채 킬로 갈린 판은 양쪽 다 이만큼 벌)
         S.kills += p.kills - q.k; S.deaths += p.deaths - q.d; S.steps++; if (q.was) { S.alive++; const v = Math.hypot(p.x - q.x, p.z - q.z); if (p.deaths === q.d) { S.speed += v / 0.495; if (v < 0.1) S.still++; } }
         flag[i] = q.was ? (w.fin ? 1 : 0) : w.fin ? 4 : 3; rew[i++] = r;
       }
