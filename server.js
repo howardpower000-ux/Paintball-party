@@ -15,6 +15,7 @@ const SnipeBrain = (() => { try { return require('./public/snipebrain.js'); } ca
 const FlagBrain = (() => { try { return require('./public/flagbrain.js'); } catch { return undefined; } })(); // 깃발 뺏기에서 판 전체를 보는 머리
 const FLAG_NET = (() => { try { return FlagBrain.loadNet(require('./public/flagnet.js')); } catch { return null; } })();
 const SNIPE_NET = (() => { try { return SnipeBrain.loadNet(require('./public/snipenet.js')); } catch { return null; } })(); // 배운 신경망
+const SNIPE_MAP = (() => { try { return require('./public/snipemap.js'); } catch { return null; } })(); // 맵마다 상대가 잘 나타나는 쪽 (tools/ai/know.js가 만듦. 없어도 돌아감)
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MAX_PLAYERS = 6;
@@ -890,8 +891,8 @@ const BOT_LEVELS = {
   // AI 봇 (저격전): 더 센 봇이 아니라 사람 같은 봇. 사람처럼 보고 겨누는 법은 public/snipebrain.js, 싸우는 법은 기존 봇들 · 자기 자신과 싸우며 스스로 배움 (tools/ai)
   //   flag 깃발 뺏기에서 판 전체를 보는 머리(public/flagbrain.js)를 씀
   //   nn 신경망 봇 · sk 솜씨 범위 (0 처음 해 보는 사람 ~ 1 아주 잘하는 사람. 봇마다 이 안에서 아무 값) · as 저격전이 아닌 판에서 대신 움직일 봇
-  ai1: { label: 'AI 초보', nn: 1, sk: [-2.5, -2.2], as: 'normal' },
-  ai2: { label: 'AI 보통', nn: 1, sk: [-0.84, -0.59], as: 'hard' },
+  ai1: { label: 'AI 초보', nn: 1, sk: [-1.9, -1.6], as: 'normal' },
+  ai2: { label: 'AI 보통', nn: 1, sk: [-0.4, -0.15], as: 'hard' },
   ai3: { label: 'AI 고수', nn: 1, sk: [0.85, 1], as: 'hell', flag: 1 },
 };
 const BOT_NAMES = ['번개', '도토리', '망고', '콩떡', '호떡', '감자', '치즈', '모찌', '쿠키', '두부', '라떼', '젤리', '만두', '누룽지'];
@@ -2720,6 +2721,7 @@ function aiBush(p, now, foe) { // 개인전: 가끔 덤불에 숨어 기다림 (
   AI_GOAL.bush = K.hide !== undefined ? K.hide : 0.06 + 0.26 * (1 - (K.aggr === undefined ? 0.5 : K.aggr)); const g = bushGoal(p, AI_GOAL, now); AI_GOAL.bush = 0.2; return g;
 }
 const snipe = SnipeBrain && SnipeBrain.create({
+  know: SNIPE_MAP,
   players, isEnemy, carrying, inBushS, bushBetween, onGround, floorY, rayBlocked, castWorld, settle, useItem, findPath, newBrain, snipeMs, flagOn, flag: flagger,
   routeSpots: (p, L, g, now) => (p.b.sn && p.b.sn.fl ? p.b.lane || null : routeSpots(p, L, g, now)),
   get MAP() { return MAP; }, get nav() { return nav; }, get rayHit() { return rayHit; }, get bridgeOpen() { return bridgeOpen; }, get bridgeLeftMs() { return bridgeLeftMs; },
@@ -2830,7 +2832,7 @@ function startGame() {
     if (p.ai) { // AI 봇: 훈련장에서는 쉬고, 깃발 뺏기에서는 공격·수비를 번갈아 맡음
       p.benched = mode === 'train';
       p.b = newBrain(p, Date.now());
-      const nn = BOT_LEVELS[p.lvl || botLevel]; p.sk = nn.nn && SnipeBrain ? SnipeBrain.persona(nn.sk[0] + Math.random() * (nn.sk[1] - nn.sk[0]), Math.random()) : null; // AI 봇: 판마다 솜씨와 성격이 조금씩 다름
+      const nn = BOT_LEVELS[p.lvl || botLevel]; const sk = nn.nn ? nn.sk[0] + Math.random() * (nn.sk[1] - nn.sk[0]) : 0; p.sk = nn.nn && SnipeBrain ? SnipeBrain.persona(sk, Math.random(), Math.max(0.85, sk)) : null; // AI 봇: 판마다 솜씨와 성격이 조금씩 다름
       p.b.role = roleN[p.team]++ % 2 === 1 ? 'def' : 'att'; p.b.roleSet = true;
       if (p.benched) { p.hp = 0; continue; }
     }

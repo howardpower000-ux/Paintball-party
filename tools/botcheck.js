@@ -33,6 +33,7 @@ const TICK = 33;
 const SnipeBrain = (dir) => { try { return require(path.resolve(dir, 'public', 'snipebrain.js')); } catch { return undefined; } }; // 저격전 AI 봇 (예전 server.js에는 없음)
 const SnipeNet = (dir) => { try { return require(process.env.NET ? path.resolve(process.env.NET) : path.resolve(dir, 'public', 'snipenet.js')); } catch { return undefined; } }; // NET=다른신경망.js 로 바꿔 끼워 볼 수 있음
 const Flag = (dir, f) => { try { return require(path.resolve(dir, 'public', f + '.js')); } catch { return undefined; } }; // 깃발 뺏기 머리와 그 신경망 (없을 수 있음)
+const SnipeMap = (dir) => { try { return require(path.resolve(dir, 'public', 'snipemap.js')); } catch { return undefined; } }; // 맵 경험
 // ---------- 가짜 시계 위에서 server.js 돌리기 ----------
 function boot(file, { seed = 1, env = {} } = {}) {
   let now = 1e12, seq = 0;
@@ -55,7 +56,7 @@ function boot(file, { seed = 1, env = {} } = {}) {
     perf_hooks: { performance: { now: () => now - 1e12 } },
     ws: { WebSocketServer: class { constructor() { emitter(this); this.clients = new Set(); wss = this; } } },
     'qrcode-generator': () => ({}),
-    './public/snipebrain.js': SnipeBrain(path.dirname(file)), './public/snipenet.js': SnipeNet(path.dirname(file)), './public/flagbrain.js': Flag(path.dirname(file), 'flagbrain'), './public/flagnet.js': Flag(path.dirname(file), 'flagnet'),
+    './public/snipebrain.js': SnipeBrain(path.dirname(file)), './public/snipenet.js': SnipeNet(path.dirname(file)), './public/flagbrain.js': Flag(path.dirname(file), 'flagbrain'), './public/flagnet.js': Flag(path.dirname(file), 'flagnet'), './public/snipemap.js': SnipeMap(path.dirname(file)),
     './public/maps.json': JSON.parse(fs.readFileSync(path.join(path.dirname(file), 'public', 'maps.json'), 'utf8')),
   };
   const names = ['require', '__dirname', 'process', 'console', 'setTimeout', 'setInterval', 'setImmediate', 'clearTimeout', 'clearInterval', '__hook'];

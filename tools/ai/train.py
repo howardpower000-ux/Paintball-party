@@ -13,6 +13,7 @@ ap.add_argument('--bc', type=float, default=1.0) # 시킨 걸음(env.js force)�
 ap.add_argument('--idle', type=float, default=0.3) # 보이는 상대가 없을 때의 엉뚱함(ent)은 이만큼만. 한가할 때 헤매는 것보다 싸울 때 이것저것 해 보는 것이 중요함
 ap.add_argument('--sure', type=float, default=3e-4) # 한 가지만 너무 굳게 믿지 않게 함 (싸울 때 다른 때 쏴 보기를 아예 안 하게 되는 것을 막음). ent와 같이 줄어듦
 ap.add_argument('--since', type=float, default=0); ap.add_argument('--until', type=float, default=0); ap.add_argument('--stop', type=float, default=0) # 시계로 정한 시작 · 끝 (초). 중간에 멈췄다 다시 켜도 줄어드는 속도가 이어짐. stop은 그만둘 때만 앞당김
+ap.add_argument('--warm', type=int, default=0) # 처음 몇 번은 채점하는 신경망(v)만 배움. 상대나 상이 확 바뀐 채로 이어 배우면 채점이 엉뚱한 동안 잘하던 것부터 망가짐
 ap.add_argument('--ema', type=float, default=0) # 신경망을 천천히 따라가는 평균(예: 0.995)을 ema.npz로 같이 저장. 배우는 동안의 흔들림이 빠져서 대개 그때그때의 것보다 잘함
 a = ap.parse_args()
 if a.until and not a.since: a.since = time.time() # 끝낼 때만 주면 지금부터 줄어듦
@@ -67,17 +68,17 @@ def policy(p, m, s, o, own, key):
     A = [jax.random.categorical(ks[h], L[h]) for h in range(H)]
     return jnp.stack(A, 1).astype(jnp.uint8), jnp.concatenate(L, 1), mlp(p['v'], x)[:, 0]
 HW = jnp.asarray([1.0, 0.5, 2.0][:H]) # 엉뚱함의 세기: 걷기 · 보기 · 단추
-def loss(p, o, act, lp0, adv, ret, use, own, ent): # own: 게임에서와 같은 망설임으로 고르게 하는 수 (env.js 옵션 own, 없으면 1)
+def loss(p, o, act, lp0, adv, ret, use, own, ent, go): # own: 게임에서와 같은 망설임으로 고르게 하는 수 (env.js 옵션 own, 없으면 1)
     y = mlp(p['pi'], o[:, :NOBS]) * own[:, None]; L = split(y); on = o[:, FOE + 2] > 0; ix = jnp.arange(o.shape[0]); lp = sum(L[h][ix, act[:, h]] for h in range(H)); r = jnp.exp(lp - lp0); w = use / jnp.maximum(1, use.sum()); ES = jnp.stack([-(jnp.exp(l) * l).sum(1) for l in L], 1); E = (ES * HW).sum(1) * jnp.where(on, 1.0, a.idle)
     gap = sum(jax.nn.relu(y[:, cuts[h]:cuts[h + 1]].max(1, keepdims=True) - y[:, cuts[h]:cuts[h + 1]] - 6).sum(1) for h in range(H)); we = w * on; he = (we[:, None] * ES).sum(0) / jnp.maximum(1e-6, we.sum())
     pg = -(w * jnp.minimum(r * adv, jnp.clip(r, 1 - a.clip, 1 + a.clip) * adv)).sum(); v = mlp(p['v'], o)[:, 0]; vl = (w * optax.huber_loss(v, ret, delta=2.0)).sum()
     bc = -((1 - use) * lp).mean() # 시킨 걸음은 흉내 내기로
-    return pg + vl * 0.5 - ent * (w * E).sum() + a.sure * (ent / a.ent) * (w * gap).sum() + a.bc * bc, jnp.stack([vl, (w * ES.sum(1)).sum(), (w * ((r - 1) - (lp - lp0))).sum(), bc / jnp.maximum(1e-6, (1 - use).mean()), *he])
+    return go * (pg - ent * (w * E).sum() + a.sure * (ent / a.ent) * (w * gap).sum() + a.bc * bc) + vl * 0.5, jnp.stack([vl, (w * ES.sum(1)).sum(), (w * ((r - 1) - (lp - lp0))).sum(), bc / jnp.maximum(1e-6, (1 - use).mean()), *he])
 tx = optax.chain(optax.clip_by_global_norm(0.7), optax.inject_hyperparams(optax.adam)(learning_rate=a.lr, eps=1e-5)); ost = tx.init(params)
 @jax.jit
-def epoch(p, ost, data, perm, ent):
+def epoch(p, ost, data, perm, ent, go):
     def one(c, ix):
-        p, ost = c; g, aux = jax.grad(loss, has_aux=True)(p, *[d[ix] for d in data], ent); u, ost = tx.update(g, ost, p); return (optax.apply_updates(p, u), ost), aux
+        p, ost = c; g, aux = jax.grad(loss, has_aux=True)(p, *[d[ix] for d in data], ent, go); u, ost = tx.update(g, ost, p); return (optax.apply_updates(p, u), ost), aux
     (p, ost), aux = jax.lax.scan(one, (p, ost), perm); return p, ost, aux.mean(0)
 @jax.jit
 def gae(rew, val, flag, last): # flag 1: 쓰러짐(뒤는 없음)  2: 쉬는 중이거나 판이 바뀜 → 배우지 않고, 앞 걸음은 여기까지의 어림으로 이어 줌
@@ -104,8 +105,9 @@ try:
         data = [jax.jit(nz)(o, m, s), jnp.asarray(A.reshape(-1, H).astype(np.int32)), jnp.asarray(LP.reshape(-1)), jnp.asarray(np.clip(adv, -5, 5)), jnp.asarray((ret - rm) / rsd), jnp.asarray(1 - FO.reshape(-1).astype(np.float32)), jnp.asarray(G.reshape(-1))]
         ost[1].hyperparams['learning_rate'] = jnp.asarray(lr, jnp.float32); M = max(1, len(ok) // a.mb)
         M = 1 << int(np.log2(M)) if M < 2 else M
+        if a.warm and it == a.warm: ost = tx.init(params); ost[1].hyperparams['learning_rate'] = jnp.asarray(lr, jnp.float32)
         for e in range(a.epochs):
-            params, ost, aux = epoch(params, ost, data, jnp.asarray(rs.permutation(ok)[:M * a.mb].reshape(M, -1)), ent); aux = np.asarray(aux)
+            params, ost, aux = epoch(params, ost, data, jnp.asarray(rs.permutation(ok)[:M * a.mb].reshape(M, -1)), ent, float(it >= a.warm)); aux = np.asarray(aux)
             if aux[2] > 0.025: break
         if a.ema: ema = slow(ema, params)
         live = float((C != 2).mean()); steps += N * T; it += 1; r0 = 0.05 if it > 5 else 0.5; norm['rm'] += r0 * (float(ret[ok].mean()) - norm['rm']); norm['rs'] += r0 * (float(ret[ok].std()) + 1e-3 - norm['rs'])

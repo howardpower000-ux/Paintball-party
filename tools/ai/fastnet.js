@@ -11,7 +11,7 @@ function fast(N, heads, sizes) {
   const raw = []; for (const l of N.L) { const w8 = new Int8Array(Uint8Array.from(Buffer.from(l.w, 'base64')).buffer), w = new Float32Array(l.n * l.m); for (let i = 0; i < l.n; i++) for (let j = 0; j < l.m; j++) w[i * l.m + j] = w8[i * l.m + j] * l.s[i]; raw.push(l.n, l.m, w, Float32Array.from(l.b)); }
   const h = C.make(Float32Array.from(N.mean), Float32Array.from(N.inv), raw), y = new Float32Array(N.L[N.L.length - 1].m), hs = heads || Snipe.HEADS;
   const pick = (a, n, temp) => { let m = -1e9, s = 0; for (let k = 0; k < n; k++) if (y[a + k] > m) m = y[a + k]; for (let k = 0; k < n; k++) s += Math.exp((y[a + k] - m) / temp); let r = Math.random() * s; for (let k = 0; k < n; k++) { r -= Math.exp((y[a + k] - m) / temp); if (r <= 0) return k; } return n - 1; };
-  const run = (o, out, waver = 1) => { C.run(h, o, y); let a = 0; for (let k = 0; k < hs.length; k++) { out[k] = pick(a, hs[k], waver); a += hs[k]; } }; run.old = js.old; run.n = js.n; run.y = y; return run;
+  const run = (o, out, waver = 1) => { C.run(h, o, y); let a = 0; for (let k = 0; k < hs.length; k++) { out[k] = pick(a, hs[k], waver); a += hs[k]; } }; run.old = js.old; run.lite = js.lite; run.bare = js.bare; run.n = js.n; run.y = y; return run;
 }
 module.exports = { fast, native: !!C };
 if (require.main === module) { // 두 계산이 같은지 · 얼마나 빠른지

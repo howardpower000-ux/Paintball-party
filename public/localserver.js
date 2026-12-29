@@ -108,15 +108,16 @@ const timers = {
 async function boot() {
   const get = (url) => fetch(url, { cache: 'no-cache' }).then((r) => { if (!r.ok) throw new Error(url + ' ' + r.status); return r; });
   const lib = (t, need) => { const m = { exports: {} }; new Function('module', 'require', t)(m, need); return m.exports; }, opt = (f) => get(new URL(f, self.location.href)).then((r) => r.text()).catch(() => undefined);
-  const [src, maps, brain, net, flagT, flagN] = await Promise.all([
+  const [src, maps, brain, net, flagT, flagN, know] = await Promise.all([
     get(new URL('../server.js', self.location.href)).then((r) => r.text()),
     get(new URL('maps.json', self.location.href)).then((r) => r.json()),
     get(new URL('snipebrain.js', self.location.href)).then((r) => r.text()).then(lib).catch(() => undefined), // 저격전 AI 봇의 눈 · 손 · 머리
     get(new URL('snipenet.js', self.location.href)).then((r) => r.text()).then(lib).catch(() => undefined), // 배운 신경망 (둘 중 하나라도 못 받으면 AI 봇만 빠짐)
     opt('flagbrain.js'), opt('flagnet.js'), // 깃발 뺏기에서 판 전체를 보는 머리와 그 신경망 (못 받으면 AI 봇이 예전 방식으로 깃발을 함)
+    get(new URL('snipemap.js', self.location.href)).then((r) => r.text()).then(lib).catch(() => undefined), // 맵 경험 (못 받아도 돌아감)
   ]);
   const mods = nodeModules(maps);
-  mods['./public/snipebrain.js'] = brain; mods['./public/snipenet.js'] = net;
+  mods['./public/snipebrain.js'] = brain; mods['./public/snipenet.js'] = net; mods['./public/snipemap.js'] = know;
   try { if (brain && flagT && flagN) { mods['./public/flagbrain.js'] = lib(flagT, () => brain); mods['./public/flagnet.js'] = lib(flagN); } } catch (e) { console.warn(e); }
   mods['./public/flagbrain.js'] = mods['./public/flagbrain.js'] || undefined; mods['./public/flagnet.js'] = mods['./public/flagnet.js'] || undefined;
   const require = (name) => { if (name in mods) return mods[name]; throw new Error('혼자 연습에 없는 모듈: ' + name); };
