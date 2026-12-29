@@ -21,7 +21,7 @@ function boot() {
   const emitter = (o) => { o.on = () => o; o.emit = () => {}; return o; }, noFile = () => { const e = new Error('ENOENT'); e.code = 'ENOENT'; throw e; }, none = () => ({ unref() {}, ref() {} });
   const mods = {
     http: { createServer: () => emitter({ listen() {} }), get: () => emitter({ setTimeout() {}, destroy() {} }) }, fs: { readFileSync: noFile, readFile() {}, writeFileSync() {}, mkdirSync() {}, renameSync() {} }, path, os: { networkInterfaces: () => ({}) }, child_process: { exec() {} },
-    perf_hooks: { performance: { now: () => clock.now - 1e12 } }, ws: { WebSocketServer: class { constructor() { emitter(this); this.clients = new Set(); } } }, 'qrcode-generator': () => ({}), './public/maps.json': MAPS, './public/snipebrain.js': Brain, './public/flagbrain.js': require('../../public/flagbrain.js'), './public/snipemap.js': (() => { try { return require('../../public/snipemap.js'); } catch { return undefined; } })(),
+    perf_hooks: { performance: { now: () => clock.now - 1e12 } }, ws: { WebSocketServer: class { constructor() { emitter(this); this.clients = new Set(); } } }, 'qrcode-generator': () => ({}), './public/maps.json': MAPS, './public/snipebrain.js': Brain, './public/flagbrain.js': require('../../public/flagbrain.js'), './public/sitebrain.js': require('../../public/sitebrain.js'), './public/snipemap.js': (() => { try { return require('../../public/snipemap.js'); } catch { return undefined; } })(),
   };
   let ev = null; make((n) => mods[n], ROOT, { env: {}, platform: 'test', exit() {} }, { log() {}, error: console.error, warn() {} }, none, none, none, () => {}, () => {}, navs, made++, (f) => { ev = f; });
   return ev;
@@ -121,7 +121,7 @@ class World {
   }
   reset(first) {
     const o = this.o, pick = (l) => l[Math.floor(Math.random() * l.length)], foe = (l) => { if (!o.adapt) return pick(l); for (;;) { const x = pick(l), [a, b] = LOSS[x] || [0, 0]; if (Math.random() < Math.max(0.3, Math.min(x === 'doom' || x === 'beyond' ? 0.5 : 1, 1.6 * (b + 3) / (a + b + 6)))) return x; } }, all = this.L + this.S >= 4;
-    this.mode = all && Math.random() < (o.team === undefined ? 0.35 : o.team) ? pick(['team', 'dm', 'ctf']) : 'ffa';
+    this.mode = all && Math.random() < (o.team === undefined ? 0.35 : o.team) ? pick(o.modes || ['team', 'dm', 'ctf']) : 'ffa'; // 옵션 modes: 여럿이 하는 판의 종류 (dm = 거점 없는 팀전)
     const can = () => Object.keys(MAPS).filter((id) => (!o.maps || o.maps.includes(id)) && this.supports(id, this.mode === 'dm' ? 'team' : this.mode)); let ok = can(); if (!ok.length) { this.mode = 'ffa'; ok = can(); }
     this.map = pick(ok.concat(ok.filter((id) => !MAPS[id].floors), ok.filter((id) => o.more && o.more.includes(id)))); // 한 층 맵을 두 배 자주 · 옵션 more = 더 연습할 맵
     this.ms = Math.random() < 0.7 ? 1100 : Math.round(400 * Math.exp(Math.random() * 2.2));

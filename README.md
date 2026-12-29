@@ -277,6 +277,8 @@ public/
   flagbrain.js       깃발 뺏기에서 AI 고수가 판 전체를 보고 맡을 일을 고르는 머리
   flagnet.js         그 머리가 배운 신경망 (tools/ai/export.py가 만듦)
   flagfight.js       깃발 뺏기에서 싸우는 신경망 (flagnet.js와 짝)
+  sitebrain.js       거점 있는 팀전에서 AI 고수가 판 전체를 보고 맡을 일을 고르는 머리
+  sitenet.js         그 머리가 배운 신경망 (tools/ai/export.py가 만듦)
   vendor/            three.js (3D 그리기 라이브러리)
   practice.html      웹 혼자 연습 (practice.js가 play.html을 불러와 씀)
   localserver.js     웹 혼자 연습에서 server.js를 브라우저 안에서 돌리는 일꾼

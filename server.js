@@ -14,6 +14,8 @@ const MAPS = require('./public/maps.json'); // 개인전(ffa) 경기장과 팀�
 const SnipeBrain = (() => { try { return require('./public/snipebrain.js'); } catch { return undefined; } })(); // 저격전 AI 봇의 눈 · 손 · 머리 (웹 혼자 연습에서 못 받았으면 AI 봇만 빠짐)
 const FlagBrain = (() => { try { return require('./public/flagbrain.js'); } catch { return undefined; } })(); // 깃발 뺏기에서 판 전체를 보는 머리
 const FLAG_NET = (() => { try { return FlagBrain.loadNet(require('./public/flagnet.js')); } catch { return null; } })();
+const SiteBrain = (() => { try { return require('./public/sitebrain.js'); } catch { return undefined; } })(); // 거점 있는 팀전에서 판 전체를 보는 머리
+const SITE_NET = (() => { try { return SiteBrain.loadNet(require('./public/sitenet.js')); } catch { return null; } })();
 const SNIPE_NET = (() => { try { return SnipeBrain.loadNet(require('./public/snipenet.js')); } catch { return null; } })(); // 배운 신경망
 const FLAG_FIGHT = (() => { try { return SnipeBrain.loadNet(require('./public/flagfight.js')); } catch { return null; } })(); // 깃발 뺏기 작전(flagnet.js)과 짝을 맞춰 배운 싸움 신경망 (없으면 SNIPE_NET으로)
 const SNIPE_MAP = (() => { try { return require('./public/snipemap.js'); } catch { return null; } })(); // 맵마다 상대가 잘 나타나는 쪽 (tools/ai/know.js가 만듦. 없어도 돌아감)
@@ -2051,16 +2053,18 @@ function ctfGoal(p, L, now, foe) {
 }
 
 // 깃발 뺏기 머리(flagbrain.js)가 고른 '맡을 일'을 실제로 걸어갈 자리로. 언제 무엇을 맡을지는 신경망이 정함
-function flagField(team) { // 그 팀 기지까지 걸어서 얼마나 먼지 (맵마다 한 번만 셈)
-  const f = nav.ff || (nav.ff = {}); if (f[team]) return f[team];
-  const N = nav.multi ? nav.nodes.length : nav.W * nav.D, d = new Float32Array(N).fill(1e4), b = ctf.flags[team], c = nav.multi ? nodeAt(b.bx, b.bz, b.by) : walkCell(b.bx, b.bz), q = [], back = nav.multi ? Array.from({ length: N }, () => []) : null;
+const flagField = (team) => { const b = ctf.flags[team]; return walkField(team, b.bx, b.bz, b.by); }; // 그 팀 기지까지 걸어서 얼마나 먼지
+function walkField(key, x0, z0, y0) { // 그 자리까지 걸어서 얼마나 먼지 (맵마다 한 번만 셈)
+  const f = nav.ff || (nav.ff = {}); if (f[key]) return f[key];
+  const N = nav.multi ? nav.nodes.length : nav.W * nav.D, d = new Float32Array(N).fill(1e4), c = nav.multi ? nodeAt(x0, z0, y0) : walkCell(x0, z0), q = [], back = nav.multi ? Array.from({ length: N }, () => []) : null;
   if (nav.multi) for (let k = 0; k < N; k++) for (let e = nav.eS[k]; e < nav.eS[k + 1]; e++) back[nav.eT[e]].push([k, nav.eC[e]]);
   if (c) { const s = nav.multi ? c.k : c[1] * nav.W + c[0]; d[s] = 0; q.push(s); }
   for (let h = 0; h < q.length; h++) { const k = q[h], put = (m, w) => { if (d[k] + w < d[m] - 1e-3) { d[m] = d[k] + w; q.push(m); } }; if (nav.multi) for (const [m, w] of back[k]) put(m, w); else for (let e = 0; e < 8; e++) if (nav.link[k] & (1 << e)) put(k + DIR8[e][1] * nav.W + DIR8[e][0], (DIR8[e][0] && DIR8[e][1] ? 1.414 : 1) * nav.CELL); }
-  return f[team] = d;
+  return f[key] = d;
 }
-function flagDist(team, x, z, y = 0) {
-  const d = flagField(team); if (nav.multi) { const n = nodeAt(x, z, y); return n ? Math.min(200, d[n.k]) : 200; }
+const flagDist = (team, x, z, y = 0) => fieldDist(flagField(team), x, z, y);
+function fieldDist(d, x, z, y = 0) {
+  if (nav.multi) { const n = nodeAt(x, z, y); return n ? Math.min(200, d[n.k]) : 200; }
   const i = Math.floor((x + MAP.w / 2) / nav.CELL), j = Math.floor((z + MAP.d / 2) / nav.CELL); let m = 1e4;
   for (let r = 0; r < 3 && m >= 1e4; r++) for (let b = -r; b <= r; b++) for (let a = -r; a <= r; a++) { const u = i + a, v = j + b; if (u >= 0 && v >= 0 && u < nav.W && v < nav.D) m = Math.min(m, d[v * nav.W + u]); }
   return Math.min(200, m);
@@ -2078,14 +2082,14 @@ function flagLane(p, g, side) { // 왼쪽(-1) · 오른쪽(1)으로 돌아가게
 const postNear = (p, now, key, cx, cz, cy, r0, r1, ex, ez) => { const el = Math.hypot(ex, ez) || 1; return postGoal(p, now, key, () => { const a = Math.random() * 6.283, r = r0 + Math.random() * (r1 - r0), x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r, y = !nav.multi ? 0 : levelAt(x, z, cy) !== null ? levelAt(x, z, cy) : levelAt(x, z, 0); return y !== null && walkableAt(x, z, undefined, undefined, y) && canSee(x, z, cx, cz, 1 + cy, y) ? [x, z, (Math.cos(a) * ex + Math.sin(a) * ez) / el * 2, y] : null; }, p.b.sn.gg === 3 ? 10000 : 4000, p.b.sn.gg === 3 ? 20000 : 8000); };
 // 지키기 좋은 자리: 볼 곳(깃발이나 길목)과 그 둘레는 잘 보이는데, 옆과 뒤에서는 내가 안 보이는 곳. 많이 해 본 사람이 맵마다 아는 자리 같은 것 (맵마다 한 번만 찾아 둠)
 const nookAt = new WeakMap(); // 맵 → { 이름: [[x, z, 높이, 점수], …] }
-function nooks(key, cx, cz, cy) {
+function nooks(key, cx, cz, cy, ok) { // ok(x, z): 이런 자리만 (없으면 다)
   let G = nookAt.get(MAP); if (!G) nookAt.set(MAP, G = {}); if (G[key]) return G[key];
   const eyes = [], near = [], L = [], up = (x, z) => (nav.multi ? levelAt(x, z, cy) !== null ? levelAt(x, z, cy) : levelAt(x, z, 0) : 0);
   for (let k = 0; k < 140; k++) { const q = randomWalkPoint(cx, cz, 32, cy); if (Math.hypot(q[0] - cx, q[1] - cz) > 7) eyes.push(q); }
   for (let k = 0; k < 60 && near.length < 24; k++) { const a = Math.random() * 6.283, r = 1 + Math.random() * 6, x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r, y = up(x, z); if (y !== null && walkableAt(x, z, undefined, undefined, y)) near.push([x, z, y]); }
   for (let k = 0; k < 400 && L.length < 90; k++) {
     const a = Math.random() * 6.283, r = 6 + Math.random() * 16, x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r, y = up(x, z);
-    if (y === null || !walkableAt(x, z, undefined, undefined, y) || !canSee(x, z, cx, cz, 1 + cy, y)) continue;
+    if (y === null || (ok && !ok(x, z)) || !walkableAt(x, z, undefined, undefined, y) || !canSee(x, z, cx, cz, 1 + cy, y)) continue;
     const to = Math.atan2(cx - x, cz - z); let side = 0, front = 0, all = 0; for (const q of near) if (canSee(x, z, q[0], q[1], 1.2 + (q[2] || 0), y)) all++;
     for (const q of eyes) if (canSee(x, z, q[0], q[1], 1.2 + (q[2] || 0), y)) { let d = Math.abs(Math.atan2(q[0] - x, q[1] - z) - to); if (d > Math.PI) d = 6.283 - d; if (d > 0.6) side++; else front++; }
     L.push([x, z, y, 1.2 * all / (near.length || 1) - (4 * side + front) / (eyes.length || 1) - (r < 9 ? (9 - r) * 0.06 : 0)]);
@@ -2101,8 +2105,9 @@ function flagNooks(kind, t) { // kind: base = t편 깃발 자리를 보는 곳 �
   }
   nookAt.get(MAP) || nookAt.set(MAP, {}); return (nookAt.get(MAP)[key] = out);
 }
-function nookGoal(p, now, kind, t) {
-  const b = p.b, L = flagNooks(kind, t), key = 'nook' + kind + t; if (!L.length) return null;
+const nookGoal = (p, now, kind, t) => nookAmong(p, now, flagNooks(kind, t), 'nook' + kind + t);
+function nookAmong(p, now, L, key) { // 그 가운데 좋고 가깝고 우리 편이 안 쓰는 자리
+  const b = p.b; if (!L.length) return null;
   if (!(b.post && b.post.key === key && now < b.post.until)) {
     let m = null, w = -99; for (const q of L) { let s = q[3] + Math.random() * 0.3 - Math.hypot(q[0] - p.x, q[1] - p.z) * 0.004; for (const o of players.values()) if (o !== p && o.hp > 0 && o.b && o.b.post && o.b.post.key === key && !isEnemy(p, o) && Math.hypot(o.b.post.x - q[0], o.b.post.z - q[1]) < 6) s -= 1; if (s > w) { w = s; m = q; } }
     b.post = { x: m[0], z: m[1], y: m[2], key, until: now + 20000 + Math.random() * 20000 + Math.hypot(m[0] - p.x, m[1] - p.z) / BOT_SPEED * 1000 };
@@ -2142,6 +2147,37 @@ function flagGoal(p, now) {
     }
   }
   const g = [theirs.x, theirs.z, theirs.y]; b.lane = lane && flagLane(p, g, lane); return g;
+}
+
+// 거점 팀전 머리(sitebrain.js)가 고른 '맡을 일'을 실제로 걸어갈 자리로. 언제 무엇을 맡을지는 신경망이 정함
+const siteMid = () => { const s = MAP.site; return [(s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2, s.y || 0]; };
+const homeAt = new WeakMap(); function homeOf(t) { // 그 편이 부활하는 자리들의 가운데에서 가장 가까운 부활 자리
+  let H = homeAt.get(MAP); if (!H) homeAt.set(MAP, H = {}); if (H[t]) return H[t]; const L = MAP.spawns[t], x = L.reduce((a, q) => a + q.x, 0) / L.length, z = L.reduce((a, q) => a + q.z, 0) / L.length, D = (q) => Math.hypot(q.x - x, q.z - z), m = L.reduce((a, q) => (D(q) < D(a) ? q : a)); return (H[t] = [m.x, m.z, m.y || 0]);
+}
+function siteView(p) { // 신경망이 보는 판 전체 (폰 화면에 나오는 것만)
+  const [x, z, y] = siteMid(), o = other(p.team), home = homeOf(p.team), away = homeOf(o), at = { site: ['mid', x, z, y], home: ['home' + p.team, ...home], away: ['home' + o, ...away] }, D = (k, a, b, c) => fieldDist(walkField(...at[k]), a, b, c);
+  return { map: MAP.name, x, z, y, in: inSite, state: siteState === 3 ? 3 : siteState === 0 ? 0 : (siteState === 1) === (p.team === 'blue') ? 1 : 2, home, away, dist: D, span: D('site', away[0], away[1], away[2]), my: teamScore[p.team], their: teamScore[o], target: teamTarget(), items };
+}
+function siteNooks(kind, t) { // near/far: 거점이 보이는 자리 가운데 t편 쪽 · 반대쪽 · cut: t편이 부활해서 거점으로 오는 길목이 보이는 자리
+  const key = 's' + kind + t, G = nookAt.get(MAP); if (G && G[key]) return G[key]; const [x, z, y] = siteMid(), h = homeOf(t), hx = h[0] - x, hz = h[1] - z, hl = Math.hypot(hx, hz) || 1, sd = (a, b) => ((a - x) * hx + (b - z) * hz) / hl;
+  if (kind === 'near') return nooks(key, x, z, y, (a, b) => !(a >= MAP.site.x0 && a <= MAP.site.x1 && b >= MAP.site.z0 && b <= MAP.site.z1) && sd(a, b) > 1); // (상대 쪽은 상대 편의 near)
+  const out = [], from = { x: h[0], z: h[1], y: h[2] };
+  for (const side of [0, -1, 1]) {
+    const w = findPath(h[0], h[1], x, z, side && flagLane(from, [x, z, y], side), 0, h[2], y) || []; let T = 0, X0 = h[0], Z0 = h[1]; for (const q of w) { T += Math.hypot(q[0] - X0, q[1] - Z0); X0 = q[0]; Z0 = q[1]; }
+    let L = 0; X0 = h[0]; Z0 = h[1]; for (const q of w) { const l = Math.hypot(q[0] - X0, q[1] - Z0), u = T * 0.55 - L; if (u <= l) { const X = X0 + (q[0] - X0) * u / (l || 1), Z = Z0 + (q[1] - Z0) * u / (l || 1); if (!out.some((o) => o.m && Math.hypot(o.m[0] - X, o.m[1] - Z) < 7)) for (const n of nooks(key + side, X, Z, q[2] || 0).slice(0, 3)) { const e = n.slice(); e.m = [X, Z]; out.push(e); } break; } L += l; X0 = q[0]; Z0 = q[1]; }
+  }
+  if (!nookAt.get(MAP)) nookAt.set(MAP, {}); return (nookAt.get(MAP)[key] = out);
+}
+function besideMate(p, k) { // 우리 편 곁에 붙어 다니기 (자기도 붙어 다니는 중인 우리 편은 빼고)
+  let m = null, w = 1e9; for (const q of players.values()) if (q !== p && q.team === p.team && q.hp > 0 && !q.benched && !(q.b && q.b.sn && q.b.sn.fl && q.b.sn.gl === k)) { const d = Math.hypot(q.x - p.x, q.z - p.z); if (d < w) { w = d; m = q; } } if (!m) return null;
+  const vx = m.vx || 0, vz = m.vz || 0, v = Math.hypot(vx, vz), h = v > 1 ? [vx / v, vz / v] : [-Math.sin(m.yaw || 0), -Math.cos(m.yaw || 0)], sd = p.id % 2 ? 1 : -1, x = m.x - h[0] * 1.5 - h[1] * sd * 2.6, z = m.z - h[1] * 1.5 + h[0] * sd * 2.6; return walkableAt(x, z, undefined, undefined, flY(m)) ? [x, z, flY(m)] : [m.x, m.z, flY(m)];
+}
+function siteTact(p, now) {
+  const b = p.b, s = b.sn, K = SiteBrain.GOAL, k = s.gl, st = MAP.site; b.lane = null; let g = null;
+  if (k === K.item) g = nearItem(p, now, 60); else if (k === K.mate) g = besideMate(p, K.mate); else if (k === K.hunt) { const e = s.slots[0]; g = e ? [e.x, e.z, e.y] : patrolGoal(p, now); }
+  else if (k === K.near || k === K.far) g = nookAmong(p, now, siteNooks('near', k === K.near ? p.team : other(p.team)), 'nook' + k + p.team); else if (k === K.cut || k === K.back) g = nookAmong(p, now, siteNooks('cut', k === K.cut ? other(p.team) : p.team), 'nook' + k + p.team);
+  if (g) return g; g = postGoal(p, now, 'site', () => [st.x0 + 0.6 + Math.random() * (st.x1 - st.x0 - 1.2), st.z0 + 0.6 + Math.random() * (st.z1 - st.z0 - 1.2), 0, st.y || 0], 3500, 7500);
+  if ((k === K.inL || k === K.inR) && !inSite(p)) b.lane = flagLane(p, g, k === K.inL ? -1 : 1); return g;
 }
 
 function newBrain(p, now) {
@@ -2753,8 +2789,9 @@ const aiSnipe = (p) => weapon === 'sniper' && !isBr() && !!(SNIPE_NET || aiExt) 
 let aiExt = false; // 학습장에서만 켬: 신경망 대신 밖에서 결정을 넣어 줌
 // 깃발 뺏기에서 flagbrain.js의 머리를 쓰는지 (BOT_LEVELS의 flag. p.fnet은 견주어 볼 때 신경망을 바꿔 끼우는 자리: tools/ai/flagcheck.js)
 const flagNet = (p) => (p.fnet !== undefined ? p.fnet : BOT_LEVELS[p.lvl || botLevel].flag ? FLAG_NET : null);
-const flagOn = (p) => !!ctf && !!FlagBrain && (aiExt && p.flagExt !== undefined ? p.flagExt : !!flagNet(p));
-const flagger = FlagBrain && FlagBrain.create({ players, isEnemy, ctf: flagView, net: (p) => flagNet(p) });
+const siteNet = (p) => (p.snet !== undefined ? p.snet : BOT_LEVELS[p.lvl || botLevel].flag ? SITE_NET : null); // 거점 있는 팀전도 같은 식 (sitebrain.js)
+const flagOn = (p) => (ctf ? !!FlagBrain : siteOn() && !!MAP.site && !!SiteBrain) && (aiExt && p.flagExt !== undefined ? p.flagExt : !!(ctf ? flagNet(p) : siteNet(p)));
+const flagger = FlagBrain && FlagBrain.create({ players, isEnemy, ctf: flagView, net: (p) => flagNet(p) }), siter = SiteBrain && SiteBrain.create({ players, isEnemy, view: siteView, net: (p) => siteNet(p) });
 const AI_GOAL = { wise: 1, bush: 0.2, loot: 16 }, AI_TEAM = [0, 0, 0, 0, 0];
 function aiBush(p, now, foe) { // 개인전: 가끔 덤불에 숨어 기다림 (숨는 성격일수록 자주). 쏘고 나면 자리를 옮김
   const b = p.b, a = b.amb, K = p.sk || {}; if (a && (p.lastShot || 0) > a.from) a.shot = true; if (foe && !a) return null;
@@ -2762,14 +2799,14 @@ function aiBush(p, now, foe) { // 개인전: 가끔 덤불에 숨어 기다림 (
 }
 const snipe = SnipeBrain && SnipeBrain.create({
   know: SNIPE_MAP,
-  players, isEnemy, carrying, inBushS, bushBetween, onGround, floorY, rayBlocked, castWorld, settle, useItem, findPath, newBrain, snipeMs, flagOn, flag: flagger,
+  players, isEnemy, carrying, inBushS, bushBetween, onGround, floorY, rayBlocked, castWorld, settle, useItem, findPath, newBrain, snipeMs, flagOn, flag: { think: (p, now, o) => (ctf ? flagger : siter).think(p, now, o) },
   routeSpots: (p, L, g, now) => (p.b.sn && p.b.sn.fl ? p.b.lane || null : routeSpots(p, L, g, now)),
   get MAP() { return MAP; }, get nav() { return nav; }, get rayHit() { return rayHit; }, get bridgeOpen() { return bridgeOpen; }, get bridgeLeftMs() { return bridgeLeftMs; },
   grid: () => (pgridOf === MAP ? pgrid : physGrid()),
   wet: () => !!(MAP.holes || MAP.pools || MAP.river || MAP.canyon),
   busy: () => pathsThisTick >= PATHS_PER_TICK && !aiExt,
   // 어디로 갈지: 가까운 아이템 → 거점 · 깃발(다른 봇과 같은 목표) → 돌아다니기
-  goal: (p, now, foe) => (ctf ? (p.b.sn && p.b.sn.fl ? flagGoal(p, now) : ctfGoal(p, AI_GOAL, now, foe)) : siteOn() && MAP.site ? (!foe && nearItem(p, now, 9)) || siteGoal(p, AI_GOAL, now, foe) : (!foe && nearItem(p, now, 16)) || aiBush(p, now, foe) || patrolGoal(p, now)),
+  goal: (p, now, foe) => (ctf ? (p.b.sn && p.b.sn.fl ? flagGoal(p, now) : ctfGoal(p, AI_GOAL, now, foe)) : siteOn() && MAP.site ? (p.b.sn && p.b.sn.fl ? siteTact(p, now) : (!foe && nearItem(p, now, 9)) || siteGoal(p, AI_GOAL, now, foe)) : (!foe && nearItem(p, now, 16)) || aiBush(p, now, foe) || patrolGoal(p, now)),
   team: (p) => { AI_TEAM[0] = teamish() ? 1 : 0; AI_TEAM[1] = siteOn() && MAP.site ? 1 : 0; AI_TEAM[2] = ctf ? 1 : 0; AI_TEAM[3] = carrying(p) ? 1 : 0; AI_TEAM[4] = AI_TEAM[1] && inSite(p) ? 1 : 0; return AI_TEAM; },
   stand: (p, x, z) => (nav.multi ? !bodyHit(x, z, p.y || 0, 0.41) : walkableAt(x, z, p.x, p.z)),
   shoot: (p, now, aim) => botShoot(p, null, BOT_LEVELS.normal, now, aim),
@@ -2798,7 +2835,7 @@ function botsTick(now, dt) {
   }
   for (let k = 0; k < list.length; k++) {
     const p = list[(k + botTurn) % list.length], L = BOT_LEVELS[p.lvl || botLevel];
-    if (L.ace) { if (!p.b) p.b = newBrain(p, now); if (!p.b.aceW) p.b.aceW = new Map(); aceThink(p, now, dt, L); } else if (L.nn && aiSnipe(p)) snipe.think(p, now, dt, aiExt ? null : (flagOn(p) && FLAG_FIGHT) || SNIPE_NET);
+    if (L.ace) { if (!p.b) p.b = newBrain(p, now); if (!p.b.aceW) p.b.aceW = new Map(); aceThink(p, now, dt, L); } else if (L.nn && aiSnipe(p)) snipe.think(p, now, dt, aiExt ? null : (ctf && flagOn(p) && FLAG_FIGHT) || SNIPE_NET);
     else botThink(p, now, dt);
   }
 }
