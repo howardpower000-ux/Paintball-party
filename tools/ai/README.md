@@ -102,9 +102,9 @@ tools/ai/night.sh /tmp/night 복사할폴더 /tmp/past $(date -d '08:00 tomorrow
 python3 tools/ai/train.py run --from 저격-train.npz --warm 8 --minutes 160 --hidden 384,224 --vhidden 384,256 --gamma 0.994 --lam 0.96 --T 384 --mb 8192 --ema 0.995 \
   --lr 5e-4 --lr1 3e-5 --ent 3e-3 --ent1 3e-4 --sure 0 --layout '[[1,1] 16개, [1,2],[1,2],[1,2],[1,3],[2,2],[2,2],[2,3],[3,2],[2,0]]' \
   --opt '{"gun":"normal","lv":"focus","own":0.5,"force":0,"real":0.75,"den":0.3,"fast":0.25,"direct":0.5,"team":0.15,"bands":1,"adapt":1,"ex":0.5,"top":0.8,"W":{"die":0.8,"dieCamp":0.25,"way":0.003,"hunt":0.002,"idle":0.004,"sit":0.005}}'
-python3 tools/ai/export.py run/ema.npz public/riflenet.js 0.5
-RIFLE=run1.js LVL=ai3 WEAPON=normal SKILL=good STYLE=rush,strafe,corner,camp SECS=60 GAMES=8 node tools/humancheck.js ffa:yard ffa:maze      # 사람 흉내와
-RIFLE=run1.js LVLS=ai3,doom WEAPON=normal BOTS=2 node tools/botcheck.js ffa:yard ffa:maze      # 기존 봇과 1:1
+python3 tools/ai/export.py run/ema.npz /tmp/riflenet.js 0.5      # 다 되면 public/riflenet.js로
+RIFLE=/tmp/riflenet.js LVL=ai3 WEAPON=normal SKILL=good STYLE=rush,strafe,corner,camp SECS=60 GAMES=8 node tools/humancheck.js ffa:yard ffa:maze      # 사람 흉내와
+RIFLE=/tmp/riflenet.js LVLS=ai3,doom WEAPON=normal BOTS=2 node tools/botcheck.js ffa:yard ffa:maze      # 기존 봇과 1:1
 ```
 
 - 난이도는 `BOT_LEVELS`의 `skN`(없으면 `sk`)이에요. 일반 총은 여러 발을 쏴서 손이 둔해도 잘 맞으니 저격보다 훨씬 낮춰야 원래만큼 쉬워요. `SK=-1.3,-1.05 LVL=ai2 … humancheck.js`로 값을 바꿔 가며 재 보세요.

@@ -435,9 +435,9 @@
     // ---------- 단추: 누르면 조준경, 떼면 발사 ----------
     function trigger(p, s, now, dt) {
       const press = s.act[2] === 1;
-      if (auto()) { // 일반 총: 누르고 있는 동안 계속 나감 (박자 사이에 늦은 만큼은 다음 발에서 빼 줌)
+      if (auto()) { // 일반 총: 누르고 있는 동안 계속 나감 (박자 사이에 늦은 만큼은 다음 발에서 빼 줌. p.b.fireAt은 방금 쏜 RPG의 쿨타임)
         if (press && !s.pressed) s.scopeAt = now; s.pressed = press; s.scoping = false; s.zoom = 0;
-        if (press && now >= s.fireAt) { const cp = cos(p.pitch), d = [-sin(p.yaw) * cp, sin(p.pitch), -cos(p.yaw) * cp]; if (G.shoot(p, now, { o: [p.x, EYE + (p.y || 0), p.z], d })) { s.shots++; s.fireAt = (now - s.fireAt < 60 ? s.fireAt : now) + G.autoMs; probed(p, s, d, now); } }
+        if (press && now >= max(s.fireAt, p.b.fireAt || 0)) { const cp = cos(p.pitch), d = [-sin(p.yaw) * cp, sin(p.pitch), -cos(p.yaw) * cp]; if (G.shoot(p, now, { o: [p.x, EYE + (p.y || 0), p.z], d })) { s.shots++; s.fireAt = (now - s.fireAt < 60 ? s.fireAt : now) + G.autoMs; probed(p, s, d, now); } }
         return;
       }
       if (press && !s.pressed) { s.scoping = true; s.scopeAt = now; }
