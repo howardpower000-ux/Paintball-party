@@ -4,20 +4,20 @@
 import argparse, json, os, shutil, subprocess, tempfile, time
 import numpy as np
 ap = argparse.ArgumentParser(); A = ap.add_argument
-A('out'); A('--from', dest='init'); A('--hours', type=float, default=8); A('--since', type=float, default=0); A('--workers', type=int, default=4); A('--T', type=int, default=48)
+A('out'); A('--env', default='flagenv.js'); A('--from', dest='init'); A('--hours', type=float, default=8); A('--since', type=float, default=0); A('--workers', type=int, default=4); A('--T', type=int, default=48)
 A('--layout', default='[[6,0],[6,0],[6,0],[6,0],[4,0],[2,0],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[2,3,1],[2,3,1],[2,2],[1,1],[1,3,2]]'); A('--opt', default='{}'); A('--seed', type=int, default=1)
 A('--lr', type=float, default=6e-4); A('--lr1', type=float, default=1e-4); A('--ent', type=float, default=0.012); A('--ent1', type=float, default=0.003); A('--gamma', type=float, default=0.985); A('--lam', type=float, default=0.95); A('--epochs', type=int, default=4); A('--mb', type=int, default=2048); A('--clip', type=float, default=0.2)
 A('--hidden', default='192,128'); A('--vhidden', default='256,192'); A('--ema', type=float, default=0.99); A('--freeze', type=float, default=3e6) # freeze: 여기까지만 본 것의 평균 · 퍼짐을 고침
 a = ap.parse_args(); a.since = a.since or time.time(); until = a.since + a.hours * 3600
 import jax, jax.numpy as jnp, optax
 here = os.path.dirname(os.path.abspath(__file__)); os.makedirs(a.out, exist_ok=True)
-NOBS, HEADS, NP, TICK = json.loads(subprocess.check_output(['node', '-e', f"const B=require('{here}/flagenv.js');console.log(JSON.stringify([B.NOBS,B.HEADS,B.NPRIV,B.TICK]))"])); NV = NOBS + NP
+NOBS, HEADS, NP, TICK, SHOW = json.loads(subprocess.check_output(['node', '-e', f"const B=require('{here}/{a.env}');console.log(JSON.stringify([B.NOBS,B.HEADS,B.NPRIV,B.TICK,B.SHOW||['caps','lost','takes','taken','saves','backs']]))"])); NV = NOBS + NP
 H = len(HEADS); cuts = np.cumsum([0] + HEADS); n = sum(q[0] for q in json.loads(a.layout)); W = a.workers; N = n * W; T = a.T
 shm = tempfile.mkdtemp(prefix='flagai', dir='/dev/shm' if os.path.isdir('/dev/shm') else None); procs = []; mo, mr, ma = [], [], []
 for i in range(W):
     for nm, b in (('obs', n * NV * 4), ('rew', n * 5), ('act', n * H)): open(f'{shm}/{nm}{i}', 'wb').write(bytes(b))
     mo.append(np.memmap(f'{shm}/obs{i}', np.float32, 'r', shape=(n, NV))); mr.append(np.memmap(f'{shm}/rew{i}', np.uint8, 'r')); ma.append(np.memmap(f'{shm}/act{i}', np.uint8, 'r+', shape=(n, H)))
-    procs.append(subprocess.Popen(['node', here + '/worker.js', shm, str(i), str(a.seed * 100 + i), a.layout, a.opt], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0, env={**os.environ, 'AI_ENV': './flagenv.js'}))
+    procs.append(subprocess.Popen(['node', here + '/worker.js', shm, str(i), str(a.seed * 100 + i), a.layout, a.opt], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0, env={**os.environ, 'AI_ENV': './' + a.env}))
 def sync():
     for p in procs:
         if p.stdout.read(1) != b'k': raise SystemExit('일꾼이 멈춤')
@@ -91,7 +91,7 @@ try:
                 for k, v in j.pop('vs').items(): q = vs.setdefault(k, [0, 0]); q[0] += v[0]; q[1] += v[1]
                 for k, v in j.items(): S[k] = S.get(k, 0) + v
             g = max(1, S['alive']); mn = g / 120; q = max(1, S['games'])
-            rec = dict(M=round(steps / 1e6, 2), min=round((time.time() - a.since) / 60, 1), kpm=round(S['kills'] / mn, 2), dpm=round(S['deaths'] / mn, 2), spd=round(S['speed'] / g, 2), still=round(S['still'] / g, 3), games=S['games'], caps=round(S['caps'] / q, 2), lost=round(S['lost'] / q, 2), takes=round(S['takes'] / q, 2), taken=round(S['taken'] / q, 2), saves=round(S['saves'] / q, 2), backs=round(S['backs'] / q, 2),
+            rec = dict(M=round(steps / 1e6, 2), min=round((time.time() - a.since) / 60, 1), kpm=round(S['kills'] / mn, 2), dpm=round(S['deaths'] / mn, 2), spd=round(S['speed'] / g, 2), still=round(S['still'] / g, 3), games=S['games'], **{k: round(S[k] / q, 2) for k in SHOW},
                 goal=[round(S[f'g{k}'] / max(1, S['pick']), 2) for k in range(HEADS[0])], gait=[round(S[f'w{k}'] / g, 2) for k in range(HEADS[1])], vs=vs, r=round(float(R.mean()), 4), ev=round(float(ev), 3), vl=round(float(aux[0]), 3), kl=round(float(aux[1]), 4), bc=round(float(aux[2]), 2), H=[round(float(q), 2) for q in aux[3:]], live=round(float(al.mean()), 2), sps=int((steps - base) / (time.time() - t0)), roll=round(tr / 10, 2), learn=round(tl / 10, 2)); tr = tl = 0.0
             log.write(json.dumps(rec, ensure_ascii=False) + '\n'); log.flush(); print(json.dumps(rec, ensure_ascii=False), flush=True)
         if it % 20 == 0: save(a.out + '/last.npz', steps, params); save(a.out + '/ema.npz', steps, ema)

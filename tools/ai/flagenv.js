@@ -21,12 +21,13 @@ function human(h, dt) {
   const s = h.sounds[h.sounds.length - 1]; if (s) h.look(HC.yawTo(s.x - h.x, s.z - h.z)); else if (h.mx || h.mz) h.look(HC.yawTo(h.mx, h.mz)); else { if (h.now > (m.scan || 0)) { m.scan = h.now + u(700, 1800); m.sy = m.yaw + u(-1, 1); } h.look(m.sy); }
 }
 const VS = {}, met = (k, w) => { const q = VS[k] || (VS[k] = [1, 2]); q[0] += w; q[1]++; if (q[1] > 60) { q[0] /= 2; q[1] /= 2; } }, hard = (k) => { const q = VS[k] || [1, 2]; return 0.2 + 1.2 * (1 - q[0] / q[1]); }; // 자주 지는 상대를 더 자주 만남
-let pastN = 0, pastL = []; const pasts = (o) => { if (o.pastDir && pastN++ % 40 === 0) pastL = fs.readdirSync(o.pastDir).filter((f) => f.endsWith('.js')).map((f) => path.join(o.pastDir, f)).filter((f) => flagNet(f)); return pastL; };
+let pastN = 0, pastL = []; const pasts = (o, B = Flag) => { if (o.pastDir && pastN++ % 40 === 0) pastL = fs.readdirSync(o.pastDir).filter((f) => f.endsWith('.js')).map((f) => path.join(o.pastDir, f)).filter((f) => flagNet(f, B)); return pastL; };
 const fights1 = new Map(), fightNet = (f) => { if (!fights1.has(f)) fights1.set(f, fast(require(path.resolve(f)))); return fights1.get(f); };
-const fnets = new Map(), flagNet = (f) => { if (!fnets.has(f)) fnets.set(f, fast(require(path.resolve(f)), HEADS, [NOBS])); return fnets.get(f); };
+const fnets = new Map(), flagNet = (f, B = Flag) => { if (!fnets.has(f)) fnets.set(f, fast(require(path.resolve(f)), B.HEADS, [B.NOBS])); return fnets.get(f); };
 const base = new Float32Array(NOBS), out2 = [0, 0], out3 = [0, 0, 0];
 
 class World extends E.World {
+  get B() { return Flag; } // (siteenv.js는 여기를 sitebrain.js로)
   constructor([L, S, M], o) {
     super(L, S, o); this.M = M || 0; this.W = { ...FW, ...o.W }; this.team = true; this.mode = 'ctf';
     this.cfg = this.ev('((map, ms, target) => { mode = "ctf"; weapon = "sniper"; mapSel.ctf = map; settings.ctfTarget = target; settings.ctfSec = 300; settings.rpg = false; settings.snipeMs = ms; botLevel = "normal"; aiExt = true; for (const k of [...players.keys()]) players.delete(k); phase = "lobby"; })');
@@ -35,7 +36,7 @@ class World extends E.World {
     this.maps = Object.keys(MAPS).filter((id) => (!o.maps || o.maps.includes(id)) && this.supports(id, 'ctf')).flatMap((id) => Array((o.mapW && o.mapW[id]) || 1).fill(id)); /* 옵션 mapW: 맵마다 몇 배로 자주 할지 (지는 맵 위주로 배우기) */ this.net = fightNet(o.net || path.join(__dirname, '..', '..', 'public', 'flagfight.js')); // 싸우는 신경망
   }
   foes() { // 이번 판 상대 한 편의 종류
-    const o = this.o, P = pasts(o), F = o.foes || { past: 3, old: 0.8, bot: 3.4, human: 2.8 }, k = wpick(Object.entries(F).filter(([q]) => q !== 'past' || P.length));
+    const o = this.o, P = pasts(o, this.B), F = o.foes || { past: 3, old: 0.8, bot: 3.4, human: 2.8 }, k = wpick(Object.entries(F).filter(([q]) => q !== 'past' || P.length));
     if (k === 'past') return ['past', pick(P)]; if (k === 'old') return ['old', '예전']; if (k === 'human') return ['human', '사람'];
     return ['bot', o.only || wpick(['hell', 'god', 'beyond', 'doom', 'doom', 'impossible'].map((l) => [l, hard(l) * (l === 'impossible' ? 0.5 : 1)]))];
   }
@@ -74,16 +75,17 @@ class World extends E.World {
 
 const STAT = ['steps', 'alive', 'kills', 'deaths', 'speed', 'still', 'games', 'caps', 'lost', 'takes', 'taken', 'saves', 'backs', 'pick'].concat(Array.from({ length: Flag.GOALS }, (_, k) => 'g' + k), Array.from({ length: Flag.GAITS }, (_, k) => 'w' + k));
 class Fleet extends E.Fleet {
+  get B() { return Flag; } get STAT() { return STAT; } make(l, o) { return new World(l, o); } // (siteenv.js가 거점 팀전 것으로 바꿔 끼움)
   constructor(layout, seed, o = {}) {
-    super([], seed, o); this.X = NOBS + (o.priv ? NPRIV : 0); this.w = layout.map((l) => new World(l, o)); this.N = layout.reduce((s, q) => s + q[0], 0); this.T = 0; this.own = null; if (o.warm) this.fb = new Uint8Array(this.N); /* 본보기대로 시킨 걸음 */ for (const w of this.w) w.reset(true);
+    super([], seed, o); this.NP = E.NPRIV + FOES * (1 + this.B.GOALS); this.X = this.B.NOBS + (o.priv ? this.NP : 0); this.w = layout.map((l) => this.make(l, o)); this.N = layout.reduce((s, q) => s + q[0], 0); this.T = 0; this.own = null; if (o.warm) this.fb = new Uint8Array(this.N); /* 본보기대로 시킨 걸음 */ for (const w of this.w) w.reset(true);
   }
-  clear() { this.stat = {}; for (const k of STAT) this.stat[k] = 0; this.vs = {}; }
+  clear() { this.stat = {}; for (const k of this.STAT) this.stat[k] = 0; this.vs = {}; }
   tally(k, a, b) { const q = this.vs[k] || (this.vs[k] = [0, 0]); q[0] += a; q[1] += b; }
   see(q, w, obs, at) {
     const p = q.p, s = p.b && p.b.sn, on = p.hp > 0 && s && s.life === p.life; if (on) w.snipe.observe(p, clock.now, obs, at); else obs.fill(0, at, at + this.X);
-    w.flagger.see(p, clock.now, obs, at + Brain.NOBS); if (!this.o.priv) return; this.priv(p, w, obs, at + NOBS);
+    w.flagger.see(p, clock.now, obs, at + Brain.NOBS); if (!this.o.priv) return; const { NOBS, GOALS } = this.B; this.priv(p, w, obs, at + NOBS);
     let i = at + NOBS + E.NPRIV; const L = []; for (const t of w.players.values()) if (t !== p && w.foe(p, t)) L.push([t.hp > 0 ? Math.hypot(t.x - p.x, t.z - p.z) : 999, t]); L.sort((a, b) => a[0] - b[0]);
-    for (let k = 0; k < FOES; k++) { const t = L[k] && L[k][1], z = t && t.b && t.b.sn; obs[i++] = t && t.hp <= 0 ? 0.2 + Math.max(0, t.respawnAt - clock.now) / 5000 : 0; for (let j = 0; j < Flag.GOALS; j++) obs[i++] = t && t.hp > 0 && z && z.fl && z.gl === j ? 1 : 0; }
+    for (let k = 0; k < FOES; k++) { const t = L[k] && L[k][1], z = t && t.b && t.b.sn; obs[i++] = t && t.hp <= 0 ? 0.2 + Math.max(0, t.respawnAt - clock.now) / 5000 : 0; for (let j = 0; j < GOALS; j++) obs[i++] = t && t.hp > 0 && z && z.fl && z.gl === j ? 1 : 0; }
   }
   fight(b, w, n) { // 0.1초마다: 싸우는 신경망 (배우는 봇 · 예전의 나 · 예전 AI 고수가 모두 같은 것). 예전의 나는 작전도 스스로 고름
     const p = b.p, s = p.b && p.b.sn, now = clock.now; if (!(p.hp > 0) || !s || s.life !== p.life) return; s.old = !!b.net.old; s.lite = !!b.net.lite; s.bare = !!b.net.bare; w.snipe.observe(p, now, base, 0);
@@ -130,7 +132,7 @@ class Fleet extends E.Fleet {
     }); for (const q of w.a) q.k1 = q.p.kills;
   }
 }
-module.exports = { NPRIV, NOBS, HEADS, Fleet, World, Brain, Flag, TICK: Flag.TICK, flagNet, human, VS, FW, wpick, met, hard }; // (뒤의 넷은 flagfight.js가 씀)
+module.exports = { NPRIV, NOBS, HEADS, Fleet, World, Brain, Flag, TICK: Flag.TICK, flagNet, human, VS, FW, FOES, STAT, wpick, met, hard }; // (뒤의 넷은 flagfight.js가 씀)
 if (require.main === module) { // 빠르기 · 이상한 값 재기: node tools/ai/flagenv.js [짜임] [걸음] [옵션]
   const F = new Fleet(JSON.parse(process.argv[2] || '[[6,0],[3,3],[3,3],[2,3,1],[2,2]]'), 1, { priv: 1, ...JSON.parse(process.argv[4] || '{}') }), n = F.N, H = HEADS.length, obs = new Float32Array(n * F.X), rew = new Float32Array(n), flag = new Uint8Array(n), act = new Uint8Array(n * H); F.observe(obs);
   const t = process.hrtime.bigint(), T = Number(process.argv[3] || 600); let bad = 0, sum = 0; const fl = [0, 0, 0, 0, 0], mx = new Float32Array(F.X);
