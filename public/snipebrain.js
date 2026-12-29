@@ -48,6 +48,7 @@
       slow: lerp(1.55, 0.56, skill),       // 손놀림 시간 배수
       stick: lerp(0.115, 0.05, skill),     // 스틱을 가운데에서 끝까지 미는 시간 (초)
       waver: lerp(1, 0.25, clamp(skill, 0, 1)), // 망설임: 1 = 배운 대로 이것저것 섞어 고름, 작을수록 가장 낫다고 믿는 것을 고름. 싸우다 엉뚱한 쪽으로 한 걸음 내딛는 것이 줄어 덜 죽음
+      lead: lerp(0.4, 0.95, clamp(skill, 0, 1)), // 탄환이 날아가는 동안 상대가 갈 만큼 앞질러 겨누는 정도 (일반 총)
       roam: lerp(1, 0.6, clamp(skill, 0, 1)),   // 상대가 어디 있는지 모를 때의 망설임: 이때도 뾰족하면 한곳에 서서 기다리기만 하고, 숨어 있는 상대를 안 찾아감
     };
   }
@@ -55,7 +56,7 @@
   function newState(p, now, K) {
     return {
       K, t: 0, life: p.life, act: [0, 5, 0], next: null, nextAt: 0, cmd: LOOK.way, tid: 0, tid2: 0, relYaw: 0, side: 1,
-      mx: 0, mz: 0, wob: 0, sw: [], trav: 0, swEnd: 0, planAt: 0, py: 0, pp: 0, zoom: 0, scoping: false, scopeAt: 0, pressed: false,
+      mx: 0, mz: 0, wob: 0, sw: [], trav: 0, swEnd: 0, planAt: 0, py: 0, pp: 0, zoom: 0, scoping: false, scopeAt: 0, pressed: false, fireAt: 0,
       en: new Map(), slots: [null, null, null], snd: null, step: null, way: null, wayAt: 0, wayG: null, wi: 0, foePath: null, foeAt: 0, foeKey: 0, corner: null, open: false,
       vx: 0, vz: 0, still: 0, hold: false, duty: false, free: 0, out: null, oi: 0, ot: 0, pin: 0, px: 0, pz: 0, tx: 0, ty: 0, stuck: 0, bl: null, bs: [], buAt: 0, bk: -1, box: 0, boh: 1, bc: new Map(), probe: 0, probeK: -1, probeNew: 0, probeSus: -1e9, shots: 0, early: 0, seenAny: now, ax: 0, ay: 0, atw: 0, hn: 0, hz: null, old: false, lite: false, bare: false, kn: rnd() < lerp(0.3, 1, clamp(K.skill, 0, 1)), kw: 0, kt: 0, seenDir: new Float64Array(16).fill(-1e9),
       fl: false, gl: 0, gg: 0, gn: 1e9, gk: 1e9, gt: false, gs: '', gsig: '', // fl: 깃발 뺏기 머리(flagbrain.js)를 쓰는지 · gl: 맡은 일 · gg: 걸음새 · gn · gk: 고른 지 얼마나 됐는지
@@ -64,6 +65,9 @@
 
   function create(G) {
     const { players } = G;
+    // 일반 총(누르고 있으면 계속 나가고, 탄환이 날아가는 데 시간이 걸리고, 여러 발 맞혀야 잡음)인지. 저격총과 다른 것은 단추 · 앞질러 겨누기 · 보는 칸 둘뿐이고 나머지 몸은 같음
+    const auto = () => !!G.auto && G.auto(), gapMs = () => (auto() ? G.autoMs : G.snipeMs()), lastMs = (p) => (auto() ? p.lastShot : p.snipeAt) || 0;
+    const flyT = (p, e, K) => (auto() ? hypot(e.x - p.x, e.z - p.z) / G.ballSpeed * (K.lead === undefined ? 0.9 : K.lead) : 0);
     // ---------- 몸: 폰의 collide()와 같은 규칙 ----------
     let X = 0, Z = 0;
     function collide(x, z, y) {
@@ -378,7 +382,7 @@
       if ((c === LOOK.foe || c === LOOK.corner) && lurkAim(s, s.slots[0], now)) { const q = lurkYaw(p, s.slots[0]), d = q[2]; s.ax = q[0]; s.ay = q[1]; s.atw = 0.3 * atan2(0.56, d); WY = (q[3] * s.vz - q[4] * s.vx) / (d * d) * (d > 2 ? 1 : 0); return true; }
       const foe = c === LOOK.foe ? s.en.get(s.tid) : c === LOOK.foe2 ? s.en.get(s.tid2) : null;
       if (foe && (foe.on || now - foe.at < 350)) {
-        const lead = LAG * TICK / 1000 + (now - foe.at) / 1000, x = foe.x + foe.vx * lead + foe.sx, z = foe.z + foe.vz * lead + foe.sz, dx = x - p.x, dz = z - p.z, d = max(0.8, hypot(dx, dz));
+        const lead = LAG * TICK / 1000 + (now - foe.at) / 1000 + flyT(p, foe, s.K), x = foe.x + foe.vx * lead + foe.sx, z = foe.z + foe.vz * lead + foe.sz, dx = x - p.x, dz = z - p.z, d = max(0.8, hypot(dx, dz));
         const h = foe.h > 1.2 ? foe.h : (foe.p.shield > 0 && s.K.skill > 0.5 ? 1.4 : 1.1);
         s.ax = yawTo(dx, dz); s.ay = atan2(foe.y + h - EYE - (p.y || 0), d); s.atw = 0.42 * atan2(0.56, d);
         const rx = foe.vx - s.vx, rz = foe.vz - s.vz; WY = (dz * rx - dx * rz) / (d * d); // yawTo가 바뀌는 빠르기 (내가 움직이는 것까지)
@@ -431,6 +435,11 @@
     // ---------- 단추: 누르면 조준경, 떼면 발사 ----------
     function trigger(p, s, now, dt) {
       const press = s.act[2] === 1;
+      if (auto()) { // 일반 총: 누르고 있는 동안 계속 나감 (박자 사이에 늦은 만큼은 다음 발에서 빼 줌)
+        if (press && !s.pressed) s.scopeAt = now; s.pressed = press; s.scoping = false; s.zoom = 0;
+        if (press && now >= s.fireAt) { const cp = cos(p.pitch), d = [-sin(p.yaw) * cp, sin(p.pitch), -cos(p.yaw) * cp]; if (G.shoot(p, now, { o: [p.x, EYE + (p.y || 0), p.z], d })) { s.shots++; s.fireAt = (now - s.fireAt < 60 ? s.fireAt : now) + G.autoMs; probed(p, s, d, now); } }
+        return;
+      }
       if (press && !s.pressed) { s.scoping = true; s.scopeAt = now; }
       if (!press && s.pressed) {
         s.scoping = false;
@@ -455,9 +464,9 @@
       s.duty = duty(p, s, now);
       const e0 = s.slots[0]; s.open = false; if (e0) chase(p, s, e0, now); else s.corner = null;
       const rel = (dx, dz) => { const l = hypot(dx, dz) || 1; o[i++] = (cy * dx - sy * dz) / l; o[i++] = (-sy * dx - cy * dz) / l; }; // [오른쪽, 앞]
-      const cool = max(0, (p.snipeAt || 0) + G.snipeMs() - now) / 1000;
+      const cool = max(0, lastMs(p) + gapMs() - now) / 1000, gun = auto();
       // 나
-      o[i++] = p.hp / 100; o[i++] = (p.shield || 0) / 50; o[i++] = min(3, cool); o[i++] = cool > 0 ? 0 : 1; o[i++] = min(3, G.snipeMs() / 1000);
+      o[i++] = p.hp / 100; o[i++] = (p.shield || 0) / 50; o[i++] = min(3, cool); o[i++] = cool > 0 ? 0 : 1; o[i++] = min(3, gapMs() / 1000);
       o[i++] = s.zoom; o[i++] = s.pressed ? 1 : 0; o[i++] = s.pressed ? min(3, (now - s.scopeAt) / 1000) : 0;
       o[i++] = clamp((p.safeUntil - now) / 1000, 0, 1.5); o[i++] = p.invisUntil > now ? 1 : 0;
       o[i++] = s.mx; o[i++] = s.mz; o[i++] = (cy * s.vx - sy * s.vz) / SPEED; o[i++] = (-sy * s.vx - cy * s.vz) / SPEED;
@@ -483,10 +492,10 @@
         const t = e.p, dx = e.x - p.x, dz = e.z - p.z, d = hypot(dx, dz) || 1, age = (now - e.at) / 1000, w = atan2(0.56, max(0.8, d));
         o[i++] = 1; o[i++] = clamp((e.y - py) / 3, -2, 2); o[i++] = e.on ? 1 : 0; o[i++] = e.on ? 0 : min(3, age / 2); o[i++] = e.src; rel(dx, dz); o[i++] = d / 30; o[i++] = exp(-d / 7);
         const vx = e.vx - s.vx, vz = e.vz - s.vz; o[i++] = e.on ? (dx * e.vx + dz * e.vz) / d / SPEED : 0; o[i++] = e.on ? (dz * e.vx - dx * e.vz) / d / SPEED : 0;
-        const lead = LAG * TICK / 1000, lk = lurkAim(s, e, now), lq = lk ? lurkYaw(p, e) : null, er = wrap((lk ? lq[0] : yawTo(dx + e.vx * lead + e.sx, dz + e.vz * lead + e.sz)) - y), ep = (lk ? lq[1] : atan2(e.y + e.h - EYE - py, d)) - (p.pitch || 0), see = e.on || lk; // (숨은 자리를 아는 상대는 그 자리에서 조준이 얼마나 벗어났는지)
+        const lead = LAG * TICK / 1000 + flyT(p, e, K), lk = lurkAim(s, e, now), lq = lk ? lurkYaw(p, e) : null, er = wrap((lk ? lq[0] : yawTo(dx + e.vx * lead + e.sx, dz + e.vz * lead + e.sz)) - y), ep = (lk ? lq[1] : atan2(e.y + e.h - EYE - py, d)) - (p.pitch || 0), see = e.on || lk; // (숨은 자리를 아는 상대는 그 자리에서 조준이 얼마나 벗어났는지)
         o[i++] = see ? clamp(er / w, -4, 4) : 0; o[i++] = see ? clamp(ep / (1.2 * w), -3, 3) : 0; o[i++] = see && abs(er) < w && abs(ep) < 1.5 * w ? 1 : 0; o[i++] = e.on ? min(1.5, (now - e.onAt) / 1000) : 0;
         o[i++] = e.on ? cos(wrap(yawTo(-dx, -dz) - (t.yaw || 0))) : 0; o[i++] = e.on && abs(wrap(yawTo(-dx, -dz) - (t.yaw || 0))) < 0.15 ? 1 : 0; // 나를 보고 있는지
-        o[i++] = clamp((e.shot + G.snipeMs() - now) / 1000, 0, 3); // 방금 쐈으면 다음 발까지 남은 시간을 셈
+        o[i++] = gun ? clamp(2 - G.guessHp(p, t, now) / 50, 0, 2) : clamp((e.shot + G.snipeMs() - now) / 1000, 0, 3); // (일반 총: 내가 얼마나 맞혀 놓은 상대인지) 방금 쐈으면 다음 발까지 남은 시간을 셈
         o[i++] = e.on && t.shield > 0 ? 1 : 0; o[i++] = e.on && now < t.safeUntil ? 1 : 0; o[i++] = e.on || !e.lurk ? 0 : lk ? 1 : k === 0 && s.open && !s.old ? 0.75 : 0.5; // 가만히 숨어 있는 것으로 아는 상대인지 (1 = 그 자리까지 벽이 없음)
       }
       // 소리

@@ -20,12 +20,12 @@ class World extends F.World {
   get B() { return Site; }
   constructor(l, o) {
     super(l, { ...o, maps: ['team'], mapW: null, net: o.net || path.join(__dirname, '..', '..', 'public', 'snipenet.js') }); this.o = o; this.W = { ...SW, ...o.W }; this.mode = 'team';
-    this.cfg = this.ev('((map, ms, target) => { mode = "team"; weapon = "sniper"; mapSel.team = map; settings.site = true; settings.target = target; settings.rpg = false; settings.snipeMs = ms; botLevel = "normal"; aiExt = true; for (const k of [...players.keys()]) players.delete(k); phase = "lobby"; })');
+    this.cfg = this.ev('((map, ms, target) => { mode = "team"; weapon = __GUN__; mapSel.team = map; settings.site = true; settings.target = target; settings.rpg = false; settings.snipeMs = ms; botLevel = "normal"; aiExt = true; for (const k of [...players.keys()]) players.delete(k); phase = "lobby"; })'.replace('__GUN__', JSON.stringify(o.gun || 'sniper'))); // 옵션 gun: "normal"이면 일반 총으로 (net에 일반 총 싸움 신경망을 줄 것)
     this.init = this.ev('((a, b) => { teamScore.blue = a; teamScore.red = b; })'); this.peek = this.ev('(() => ({ phase, teamScore, winner }))'); this.flagger = this.ev('siter'); this.inSite = this.ev('inSite'); this.late = () => {};
     this.maps = Object.keys(MAPS).filter((id) => MAPS[id].site && (!o.maps || o.maps.includes(id)) && this.supports(id, 'team')).flatMap((id) => Array((o.mapW && o.mapW[id]) || 1).fill(id));
   }
   reset(first) {
-    const o = this.o; this.map = o.deck ? this.maps[(this.at = (this.at === undefined ? Math.floor(Math.random() * this.maps.length) : this.at + 1)) % this.maps.length] : pick(this.maps);
+    const o = this.o; this.air.length = 0; this.map = o.deck ? this.maps[(this.at = (this.at === undefined ? Math.floor(Math.random() * this.maps.length) : this.at + 1)) % this.maps.length] : pick(this.maps);
     this.ms = Math.random() < 0.85 ? 1100 : Math.round(400 * Math.exp(Math.random() * 2.2)); const target = o.target || pick([1000, 1500, 2000, 2000, 2000, 3000]); this.cfg(this.map, this.ms, target);
     const [kind, l] = this.S ? this.foes() : ['self', '자신'], list = [], side = Math.random() < 0.5 ? ['blue', 'red'] : ['red', 'blue']; this.kind = l === '예전' || kind === 'past' ? kind : l; this.side = side[0];
     for (let k = 0; k < this.L; k++) list.push([this.S ? side[0] : side[k % 2], null]); if (this.S) { const mk = this.M && this.foes(); for (let k = 0; k < this.M; k++) list.push([side[0], mk]); for (let k = 0; k < this.S; k++) list.push([side[1], [kind, l]]); }

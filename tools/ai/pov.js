@@ -1,13 +1,13 @@
 // 봇이 보는 화면을 폰 화면처럼 영상으로 찍기 (저격전 개인전)
-//   node tools/ai/pov.js 나올파일.mp4      LVL=ai3 VS=hell(나머지 봇) MAP=yard BOTS=4 SECS=40 FROM=5(이때부터 찍음) SEED=1 NET=다른신경망.js FPS=20 WHO=0
+//   node tools/ai/pov.js 나올파일.mp4      LVL=ai3 VS=hell(나머지 봇) MAP=yard BOTS=4 SECS=40 FROM=5(이때부터 찍음) SEED=1 NET=다른신경망.js FPS=20 WHO=0 · 일반 총은 WEAPON=normal (RIFLE=다른신경망.js)
 //   PICK=1 이면 씨앗을 바꿔 가며 킬이 많고 볼 만한 판을 먼저 고름      준비: playwright, ffmpeg
 'use strict';
 const fs = require('fs'), path = require('path'), http = require('http'), { spawn } = require('child_process'), { boot } = require('../botcheck.js');
 const E = process.env, ROOT = path.join(__dirname, '..', '..'), LVL = E.LVL || 'ai3', VS = E.VS || LVL, MAP = E.MAP || 'yard', BOTS = Number(E.BOTS || 4), SECS = Number(E.SECS || 40), FROM = Number(E.FROM || 4), FPS = Number(E.FPS || 20), WHO = Number(E.WHO || 0), W = 960, H = 444;
 function record(seed) {
   const S = boot(path.join(ROOT, 'server.js'), { seed, env: { ROUND_SEC: String(SECS + FROM + 2), SNIPE_SEC: E.SNIPE_SEC } }), host = S.sock(), rec = [], me = [];
-  if ([LVL, VS].some((l) => (S.ev('BOT_LEVELS')[l] || {}).nn) && !S.ev('SNIPE_NET')) throw new Error('신경망을 못 읽음 (public/snipenet.js 또는 NET=)');
-  for (const m of [{ t: 'host' }, { t: 'mode', mode: 'ffa' }, { t: 'map', map: MAP }, { t: 'weapon', w: 'sniper' }]) host.say(m);
+  if ([LVL, VS].some((l) => (S.ev('BOT_LEVELS')[l] || {}).nn) && !S.ev(E.WEAPON === 'normal' ? 'RIFLE_NET' : 'SNIPE_NET')) throw new Error('신경망을 못 읽음 (public/snipenet.js 또는 NET=)');
+  for (const m of [{ t: 'host' }, { t: 'mode', mode: 'ffa' }, { t: 'map', map: MAP }, { t: 'weapon', w: E.WEAPON || 'sniper' }]) host.say(m);
   for (let i = 0; i < BOTS; i++) host.say({ t: 'bot', op: 'add', team: 'blue', lvl: i === WHO ? LVL : VS });
   host.got.push = (d) => { const m = JSON.parse(d); if (rec.length || (m.t === 'state' && m.phase === 'game')) rec.push([S.now() - 1e12, m]); return 0; };
   host.say({ t: 'start' });
@@ -24,7 +24,7 @@ function record(seed) {
 const HTML = `<!DOCTYPE html><meta charset=utf8><style>body{margin:0;overflow:hidden;background:#000;font-family:sans-serif;color:#fff}#cast{position:absolute;inset:0}#cast>*:not(:first-child){display:none!important}
 .h{position:absolute;text-shadow:0 1px 3px #000c;font-weight:800}#sc{position:absolute;inset:0;background:radial-gradient(circle at 50% 50%,transparent 146px,#000 148px);display:none}#sc:before{content:'';position:absolute;left:50%;top:0;bottom:0;width:1px;background:#000a}#sc:after{content:'';position:absolute;top:50%;left:0;right:0;height:1px;background:#000a}
 #x{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:9px;background:#fff;box-shadow:0 0 3px #000}.pad{position:absolute;border-radius:50%;border:3px solid #fff8;background:#0003}#k{position:absolute;width:44px;height:44px;border-radius:50%;background:#fffc;margin:-22px}#b{right:60px;bottom:50px;width:84px;height:84px;display:grid;place-items:center;font-weight:900}#b.on{background:#ff3d8bdd;transform:scale(.92)}#dead{position:absolute;inset:0;background:#200a;display:none;place-items:center;font-size:30px;font-weight:900}#msg{left:0;right:0;top:92px;text-align:center;font-size:26px;color:#ffe14a}</style>
-<div id=cast class=cast></div><div id=sc></div><div id=x></div><div class=pad style="left:46px;bottom:36px;width:116px;height:116px"></div><div id=k></div><div class=pad id=b>SNIPE</div><div class=h id=t style="left:16px;top:12px;font-size:19px"></div><div class=h id=s style="right:16px;top:12px;font-size:19px"></div><div class=h id=msg></div><div id=dead></div><script>window.SFX={play(){},unlock(){}}</script>`;
+<div id=cast class=cast></div><div id=sc></div><div id=x></div><div class=pad style="left:46px;bottom:36px;width:116px;height:116px"></div><div id=k></div><div class=pad id=b>${E.WEAPON && E.WEAPON !== 'sniper' ? 'SHOOT' : 'SNIPE'}</div><div class=h id=t style="left:16px;top:12px;font-size:19px"></div><div class=h id=s style="right:16px;top:12px;font-size:19px"></div><div class=h id=msg></div><div id=dead></div><script>window.SFX={play(){},unlock(){}}</script>`;
 function setup() {
   let clock = 1000; window.requestAnimationFrame = () => 0; performance.now = () => clock; const $ = (i) => document.getElementById(i);
   return import('/caster.js').then(async (C) => {

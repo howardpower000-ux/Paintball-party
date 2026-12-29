@@ -1,4 +1,4 @@
-# 저격전 AI 봇 배우는 곳
+# AI 봇(저격 · 일반 총) 배우는 곳
 
 기존 봇은 사람이 적어 둔 규칙대로 움직여요. AI 봇은 **보고 겨누는 몸만 사람처럼 만들어 두고, 어떻게 싸울지는 수없이 싸워 보며 스스로 배워요** (강화학습). 목표는 더 센 봇이 아니라 사람 같은 봇이에요.
 
@@ -6,6 +6,7 @@
 | --- | --- |
 | `public/snipebrain.js` | 봇의 눈 · 귀 · 손 · 신경망 읽기. 게임과 학습장이 같은 파일을 씀 |
 | `public/snipenet.js` | 배운 신경망 (`export.py`가 만듦. 손으로 고치지 않음) |
+| `public/riflenet.js` | 일반 총으로 싸우는 신경망. 몸은 저격과 같은 `snipebrain.js` ([일반 총](#일반-총)) |
 | `tools/ai/env.js` | 학습장: 진짜 `server.js`를 여러 벌 빨리 감기로 돌리고, 상과 벌을 매김 |
 | `tools/ai/worker.js` · `train.py` | 일꾼 네 개가 싸우고, `train.py`(PPO)가 신경망을 고침 |
 | `tools/ai/night.sh` | 밤새 학습: 멈추면 마지막 저장본에서 다시 켜고, 5분마다 다른 폴더에 복사하고, 한 시간마다 지금 신경망을 '예전' 상대로 끼워 넣음 |
@@ -88,6 +89,28 @@ tools/ai/night.sh /tmp/night 복사할폴더 /tmp/past $(date -d '08:00 tomorrow
 - **상대가 어느 쪽에서 나올지 모르면 손이 아무리 좋아도 져요.** 벽이 많은 맵에서는 처음 보는 순간 엉뚱한 쪽을 보고 있던 것이 죽는 까닭의 절반쯤이었어요. 짐작 점은 이런 맵에서 거의 찍는 수준(맞는 때 13~24%)이었는데, 맵마다 '이 자리에서는 저쪽'이라는 표는 67~88%를 맞혀요. 표를 넣기만 해서는 별로 안 늘고, 세 시간쯤 다시 배운 뒤에 늘었어요.
 - 새 맵을 만들거나 길을 크게 바꾸면 맵 경험을 다시 뽑으세요: `node tools/ai/know.js public/snipenet.js 1 900 '{"lv":"focus","real":0.75,"maps":["새맵"]}' '[[1,1],[1,1],[2,2],[1,3]]' /tmp/a.csv`를 씨앗을 바꿔 가며 여러 번 돌리고, 모든 맵의 기록을 `python3 tools/ai/know.py public/snipemap.js /tmp/*.csv`에 같이 줘요. 표가 없는 맵에서는 봇이 맵 경험 없이 싸워요.
 - **재는 도구도 게임과 같은 파일을 읽는지 보세요.** `tools/botcheck.js`는 `server.js`가 쓰는 파일을 하나씩 적어 주는데, 새 파일을 안 적으면 조용히 빠진 채로 돌아서 나아진 것이 안 보여요.
+
+## 일반 총
+
+일반 총도 몸(`snipebrain.js`)은 저격과 같고, 신경망만 따로예요(`public/riflenet.js`). 저격 신경망에서 이어 배웠어요. 몸에서 다른 것은 셋뿐이에요.
+
+- **단추**: 누르고 있는 동안 0.192초마다 나가요(폰과 같음). 조준경은 없어요.
+- **앞질러 겨누기**: 탄환이 날아가는 동안 상대가 갈 만큼 앞을 겨눠요. 얼마나 잘하는지는 솜씨를 따라요(`persona`의 `lead`).
+- **보는 칸 둘의 뜻**: 다음 발까지 남은 시간은 일반 총의 박자로, '상대가 방금 쐈는지'는 '내가 얼마나 맞혀 놓은 상대인지'로 바꿔 써요. 칸 수는 그대로라 저격 신경망에서 바로 이어 배울 수 있어요.
+
+```
+python3 tools/ai/train.py run --from 저격-train.npz --warm 8 --minutes 160 --hidden 384,224 --vhidden 384,256 --gamma 0.994 --lam 0.96 --T 384 --mb 8192 --ema 0.995 \
+  --lr 5e-4 --lr1 3e-5 --ent 3e-3 --ent1 3e-4 --sure 0 --layout '[[1,1] 16개, [1,2],[1,2],[1,2],[1,3],[2,2],[2,2],[2,3],[3,2],[2,0]]' \
+  --opt '{"gun":"normal","lv":"focus","own":0.5,"force":0,"real":0.75,"den":0.3,"fast":0.25,"direct":0.5,"team":0.15,"bands":1,"adapt":1,"ex":0.5,"top":0.8,"W":{"die":0.8,"dieCamp":0.25,"way":0.003,"hunt":0.002,"idle":0.004,"sit":0.005}}'
+python3 tools/ai/export.py run/ema.npz public/riflenet.js 0.5
+RIFLE=run1.js LVL=ai3 WEAPON=normal SKILL=good STYLE=rush,strafe,corner,camp SECS=60 GAMES=8 node tools/humancheck.js ffa:yard ffa:maze      # 사람 흉내와
+RIFLE=run1.js LVLS=ai3,doom WEAPON=normal BOTS=2 node tools/botcheck.js ffa:yard ffa:maze      # 기존 봇과 1:1
+```
+
+- 난이도는 `BOT_LEVELS`의 `skN`(없으면 `sk`)이에요. 일반 총은 여러 발을 쏴서 손이 둔해도 잘 맞으니 저격보다 훨씬 낮춰야 원래만큼 쉬워요. `SK=-1.3,-1.05 LVL=ai2 … humancheck.js`로 값을 바꿔 가며 재 보세요.
+- 탄환은 `setTimeout`으로 날아가요. 학습장의 가짜 시계에서는 `setTimeout`이 아무것도 안 해서, 처음에는 한 발도 안 맞는 판에서 배울 뻔했어요. `env.js`의 `flyAll`이 걸음마다 날아가는 탄환을 옮겨 줘요. 새 학습장을 만들면 꼭 부르세요.
+- 한 시간이면 거의 다 배워요(한 번 잡는 동안 죽는 수: 배우기 전 0.31 → 30분 0.14 → 한 시간 0.10 → 세 시간 0.08). 그 뒤의 저장본 여섯 개는 사람 흉내 · 초월 · 종말에게 모두 오차 안이었어요.
+- 저격전에서 배운 거점 · 깃발 작전(`sitenet.js` · `flagnet.js`)을 그대로 얹어 봤지만 나아지지 않아서(사람 흉내에게 이긴 판이 거점 94 → 91%, 깃발 89 → 91%) 일반 총에는 안 써요. `flagenv.js` · `siteenv.js`에 `{"gun":"normal","net":"riflenet.js의 전체 경로"}`를 주면 일반 총으로 작전을 배우고 잴 수 있어요.
 
 ## 깃발 뺏기 작전 (AI 고수)
 

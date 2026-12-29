@@ -17,7 +17,9 @@ const FLAG_NET = (() => { try { return FlagBrain.loadNet(require('./public/flagn
 const SiteBrain = (() => { try { return require('./public/sitebrain.js'); } catch { return undefined; } })(); // 거점 있는 팀전에서 판 전체를 보는 머리
 const SITE_NET = (() => { try { return SiteBrain.loadNet(require('./public/sitenet.js')); } catch { return null; } })();
 const SNIPE_NET = (() => { try { return SnipeBrain.loadNet(require('./public/snipenet.js')); } catch { return null; } })(); // 배운 신경망
+const RIFLE_NET = (() => { try { return SnipeBrain.loadNet(require('./public/riflenet.js')); } catch { return null; } })(); // 일반 총으로 싸우는 신경망
 const FLAG_FIGHT = (() => { try { return SnipeBrain.loadNet(require('./public/flagfight.js')); } catch { return null; } })(); // 깃발 뺏기 작전(flagnet.js)과 짝을 맞춰 배운 싸움 신경망 (없으면 SNIPE_NET으로)
+const AI_GUNS = [...(SNIPE_NET ? ['sniper'] : []), ...(RIFLE_NET ? ['normal'] : [])];
 const SNIPE_MAP = (() => { try { return require('./public/snipemap.js'); } catch { return null; } })(); // 맵마다 상대가 잘 나타나는 쪽 (tools/ai/know.js가 만듦. 없어도 돌아감)
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -415,7 +417,7 @@ function snapshot() {
     max: capacity(),
     teamScore, target: teamTarget(), rpgAt: teamRpgAt(), roundSec: settings.ffaSec, winner, mvp, settings,
     ctf: ctf ? { score: ctf.score, kills: ctf.kills, target: settings.ctfTarget, sec: settings.ctfSec, bases: { blue: [ctf.flags.blue.bx, ctf.flags.blue.bz, ctf.flags.blue.by], red: [ctf.flags.red.bx, ctf.flags.red.bz, ctf.flags.red.by] }, sudden: ctf.sudden } : { target: settings.ctfTarget, sec: settings.ctfSec },
-    solo, botLevel, botLevels: Object.fromEntries(Object.keys(BOT_LEVELS).filter((k) => !BOT_LEVELS[k].nn || SNIPE_NET).map((k) => [k, levelName(k)])), snipeLevels: Object.keys(BOT_LEVELS).filter((k) => BOT_LEVELS[k].nn), // snipeLevels: 저격전에서만 고르는 AI 봇
+    solo, botLevel, botLevels: Object.fromEntries(Object.keys(BOT_LEVELS).filter((k) => !BOT_LEVELS[k].nn || AI_GUNS.length).map((k) => [k, levelName(k)])), snipeLevels: Object.keys(BOT_LEVELS).filter((k) => BOT_LEVELS[k].nn), aiWeapons: AI_GUNS, // snipeLevels: 스스로 배운 AI 봇 · aiWeapons: AI 봇이 배운 전투
     net: netMs(), // 폰이 내 위치를 보내는 간격(ms)
     players: [...players.values()].filter((p) => !(p.benched && phase !== 'lobby')).map((p) => ({
       id: p.id, name: p.name, color: p.color, team: p.team, connected: p.connected, bot: !!p.bot, ai: p.ai ? 1 : 0,
@@ -891,11 +893,11 @@ const BOT_LEVELS = {
   doom: { label: '종말', react: 65, sigma: 0.0025, distK: 0.00008, lead: 1.0, head: 1, strafe: 1.0, fov: 200, hear: 60, retreat: 50, turn: 24, scope: 270, keep: 9, wise: 1, bush: 0.48, aim: 2, juke: 1, focus: 1, hold: 0.5, mem: 12000, cover: 1, heal: 1, flank: 0.6, call: 1, step: 20, read: 1, gang: 1, steady: 0.1, see: 33, rate: 1, duel: 1.5, weave: 0.8, dance: 250, habit: 1, fly: 1, weak: 1, ready: 1, loot: 30, peek: 500, margin: 1, brave: 1, track: 0.15, range: 60, sight: 75 },
   // 맨 위: 정말 아무도 못 이기게. 생각하는 방법이 따로 있음 (ace → aceThink). 아래 숫자는 다른 봇과 같이 쓰는 목표 고르기(botGoal)에만 쓰임
   impossible: { label: '불가능', ace: 1, react: 0, sigma: 0, distK: 0, lead: 1, head: 1, strafe: 1, fov: 360, hear: 0, retreat: 0, turn: 45, scope: 0, keep: 0, wise: 1, bush: 0, aim: 2, mem: 5000, rate: 1, fly: 1, loot: 26, sight: 130 },
-  // AI 봇 (저격전): 더 센 봇이 아니라 사람 같은 봇. 사람처럼 보고 겨누는 법은 public/snipebrain.js, 싸우는 법은 기존 봇들 · 자기 자신과 싸우며 스스로 배움 (tools/ai)
+  // AI 봇 (저격 · 일반 총): 더 센 봇이 아니라 사람 같은 봇. 사람처럼 보고 겨누는 법은 public/snipebrain.js, 싸우는 법은 기존 봇들 · 자기 자신과 싸우며 스스로 배움 (tools/ai)
   //   flag 깃발 뺏기에서 판 전체를 보는 머리(public/flagbrain.js)를 씀
-  //   nn 신경망 봇 · sk 솜씨 범위 (0 처음 해 보는 사람 ~ 1 아주 잘하는 사람. 봇마다 이 안에서 아무 값) · as 저격전이 아닌 판에서 대신 움직일 봇
-  ai1: { label: 'AI 초보', nn: 1, sk: [-1.9, -1.6], as: 'normal' },
-  ai2: { label: 'AI 보통', nn: 1, sk: [-0.4, -0.15], as: 'hard' },
+  //   nn 신경망 봇 · sk 솜씨 범위 (0 처음 해 보는 사람 ~ 1 아주 잘하는 사람. 봇마다 이 안에서 아무 값) · skN 일반 총에서의 솜씨 범위 (없으면 sk) · as AI 봇이 안 배운 판에서 대신 움직일 봇
+  ai1: { label: 'AI 초보', nn: 1, sk: [-1.9, -1.6], skN: [-3, -2.7], as: 'normal' },
+  ai2: { label: 'AI 보통', nn: 1, sk: [-0.4, -0.15], skN: [-1.3, -1.05], as: 'hard' },
   ai3: { label: 'AI 고수', nn: 1, sk: [0.85, 1], as: 'hell', flag: 1 },
 };
 const BOT_NAMES = ['번개', '도토리', '망고', '콩떡', '호떡', '감자', '치즈', '모찌', '쿠키', '두부', '라떼', '젤리', '만두', '누룽지'];
@@ -2783,20 +2785,21 @@ function aceMove(p, b, seen, foe, kind, now, way, ready, duck) {
   return best;
 }
 
-// ======================= AI 봇 (저격전) =======================
+// ======================= AI 봇 (저격 · 일반 총) =======================
 // 사람처럼 보고 겨누는 봇. 눈 · 손 · 머리는 public/snipebrain.js, 배운 신경망은 public/snipenet.js, 배우는 곳은 tools/ai. 저격전이 아닌 판에서는 as에 적힌 봇처럼 움직임
-const aiSnipe = (p) => weapon === 'sniper' && !isBr() && !!(SNIPE_NET || aiExt) && !(rpg && rpg.holder === p.id); // 지금 AI 봇답게 움직이는지 (RPG를 들면 as에 적힌 봇처럼)
+const aiSnipe = (p) => (weapon === 'sniper' ? !!(SNIPE_NET || aiExt) : weapon === 'normal' && !!(RIFLE_NET || aiExt)) && !isBr() && !(rpg && rpg.holder === p.id); // 지금 AI 봇답게 움직이는지 (RPG를 들면 as에 적힌 봇처럼)
 let aiExt = false; // 학습장에서만 켬: 신경망 대신 밖에서 결정을 넣어 줌
 // 깃발 뺏기에서 flagbrain.js의 머리를 쓰는지 (BOT_LEVELS의 flag. p.fnet은 견주어 볼 때 신경망을 바꿔 끼우는 자리: tools/ai/flagcheck.js)
 const flagNet = (p) => (p.fnet !== undefined ? p.fnet : BOT_LEVELS[p.lvl || botLevel].flag ? FLAG_NET : null);
 const siteNet = (p) => (p.snet !== undefined ? p.snet : BOT_LEVELS[p.lvl || botLevel].flag ? SITE_NET : null); // 거점 있는 팀전도 같은 식 (sitebrain.js)
-const flagOn = (p) => (ctf ? !!FlagBrain : siteOn() && !!MAP.site && !!SiteBrain) && (aiExt && p.flagExt !== undefined ? p.flagExt : !!(ctf ? flagNet(p) : siteNet(p)));
+const flagOn = (p) => (weapon === 'sniper' || aiExt) && (ctf ? !!FlagBrain : siteOn() && !!MAP.site && !!SiteBrain) && (aiExt && p.flagExt !== undefined ? p.flagExt : !!(ctf ? flagNet(p) : siteNet(p)));
 const flagger = FlagBrain && FlagBrain.create({ players, isEnemy, ctf: flagView, net: (p) => flagNet(p) }), siter = SiteBrain && SiteBrain.create({ players, isEnemy, view: siteView, net: (p) => siteNet(p) });
 const AI_GOAL = { wise: 1, bush: 0.2, loot: 16 }, AI_TEAM = [0, 0, 0, 0, 0];
 function aiBush(p, now, foe) { // 개인전: 가끔 덤불에 숨어 기다림 (숨는 성격일수록 자주). 쏘고 나면 자리를 옮김
   const b = p.b, a = b.amb, K = p.sk || {}; if (a && (p.lastShot || 0) > a.from) a.shot = true; if (foe && !a) return null;
   AI_GOAL.bush = K.hide !== undefined ? K.hide : 0.06 + 0.26 * (1 - (K.aggr === undefined ? 0.5 : K.aggr)); const g = bushGoal(p, AI_GOAL, now); AI_GOAL.bush = 0.2; return g;
 }
+const AI_SHOT = { ...BOT_LEVELS.normal, fly: 1 }; // 일반 총의 탄환을 사람 것처럼 날려 보냄
 const snipe = SnipeBrain && SnipeBrain.create({
   know: SNIPE_MAP,
   players, isEnemy, carrying, inBushS, bushBetween, onGround, floorY, rayBlocked, castWorld, settle, useItem, findPath, newBrain, snipeMs, flagOn, flag: { think: (p, now, o) => (ctf ? flagger : siter).think(p, now, o) },
@@ -2809,7 +2812,8 @@ const snipe = SnipeBrain && SnipeBrain.create({
   goal: (p, now, foe) => (ctf ? (p.b.sn && p.b.sn.fl ? flagGoal(p, now) : ctfGoal(p, AI_GOAL, now, foe)) : siteOn() && MAP.site ? (p.b.sn && p.b.sn.fl ? siteTact(p, now) : (!foe && nearItem(p, now, 9)) || siteGoal(p, AI_GOAL, now, foe)) : (!foe && nearItem(p, now, 16)) || aiBush(p, now, foe) || patrolGoal(p, now)),
   team: (p) => { AI_TEAM[0] = teamish() ? 1 : 0; AI_TEAM[1] = siteOn() && MAP.site ? 1 : 0; AI_TEAM[2] = ctf ? 1 : 0; AI_TEAM[3] = carrying(p) ? 1 : 0; AI_TEAM[4] = AI_TEAM[1] && inSite(p) ? 1 : 0; return AI_TEAM; },
   stand: (p, x, z) => (nav.multi ? !bodyHit(x, z, p.y || 0, 0.41) : walkableAt(x, z, p.x, p.z)),
-  shoot: (p, now, aim) => botShoot(p, null, BOT_LEVELS.normal, now, aim),
+  shoot: (p, now, aim) => botShoot(p, null, AI_SHOT, now, aim),
+  auto: () => weapon === 'normal', autoMs: HAND_MS.basic, ballSpeed: SPEED_BASIC, guessHp,
 });
 
 let botTurn = 0;
@@ -2835,7 +2839,7 @@ function botsTick(now, dt) {
   }
   for (let k = 0; k < list.length; k++) {
     const p = list[(k + botTurn) % list.length], L = BOT_LEVELS[p.lvl || botLevel];
-    if (L.ace) { if (!p.b) p.b = newBrain(p, now); if (!p.b.aceW) p.b.aceW = new Map(); aceThink(p, now, dt, L); } else if (L.nn && aiSnipe(p)) snipe.think(p, now, dt, aiExt ? null : (ctf && flagOn(p) && FLAG_FIGHT) || SNIPE_NET);
+    if (L.ace) { if (!p.b) p.b = newBrain(p, now); if (!p.b.aceW) p.b.aceW = new Map(); aceThink(p, now, dt, L); } else if (L.nn && aiSnipe(p)) snipe.think(p, now, dt, aiExt ? null : weapon === 'normal' ? RIFLE_NET : (ctf && flagOn(p) && FLAG_FIGHT) || SNIPE_NET);
     else botThink(p, now, dt);
   }
 }
@@ -2909,7 +2913,7 @@ function startGame() {
     if (p.ai) { // AI 봇: 훈련장에서는 쉬고, 깃발 뺏기에서는 공격·수비를 번갈아 맡음
       p.benched = mode === 'train';
       p.b = newBrain(p, Date.now());
-      const nn = BOT_LEVELS[p.lvl || botLevel]; const sk = nn.nn ? nn.sk[0] + Math.random() * (nn.sk[1] - nn.sk[0]) : 0; p.sk = nn.nn && SnipeBrain ? SnipeBrain.persona(sk, Math.random(), Math.max(0.85, sk)) : null; // AI 봇: 판마다 솜씨와 성격이 조금씩 다름
+      const nn = BOT_LEVELS[p.lvl || botLevel]; const R = (weapon === 'normal' && nn.skN) || nn.sk, sk = nn.nn ? R[0] + Math.random() * (R[1] - R[0]) : 0; p.sk = nn.nn && SnipeBrain ? SnipeBrain.persona(sk, Math.random(), Math.max(0.85, sk)) : null; // AI 봇: 판마다 솜씨와 성격이 조금씩 다름
       p.b.role = roleN[p.team]++ % 2 === 1 ? 'def' : 'att'; p.b.roleSet = true;
       if (p.benched) { p.hp = 0; continue; }
     }
