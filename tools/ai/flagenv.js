@@ -30,7 +30,7 @@ class World extends E.World {
   get B() { return Flag; } // (siteenv.js는 여기를 sitebrain.js로)
   constructor([L, S, M], o) {
     super(L, S, o); this.M = M || 0; this.W = { ...FW, ...o.W }; this.team = true; this.mode = 'ctf';
-    this.cfg = this.ev('((map, ms, target) => { mode = "ctf"; weapon = "sniper"; mapSel.ctf = map; settings.ctfTarget = target; settings.ctfSec = 300; settings.rpg = false; settings.snipeMs = ms; botLevel = "normal"; aiExt = true; for (const k of [...players.keys()]) players.delete(k); phase = "lobby"; })');
+    this.cfg = this.ev('((map, ms, target) => { mode = "ctf"; weapon = __GUN__; mapSel.ctf = map; settings.ctfTarget = target; settings.ctfSec = 300; settings.rpg = false; settings.snipeMs = ms; botLevel = "normal"; aiExt = true; for (const k of [...players.keys()]) players.delete(k); phase = "lobby"; })'.replace('__GUN__', JSON.stringify(o.gun || 'sniper'))); // 옵션 gun: "normal"이면 일반 총으로 (net에 일반 총 싸움 신경망을 줄 것)
     this.init = this.ev('((a, b, secs) => { ctf.score.blue = a; ctf.score.red = b; endsAt = Date.now() + secs * 1000; })'); this.peek = this.ev('(() => ({ phase, ctf, winner }))'); this.flagAt = this.ev('flagAt'); this.flagger = this.ev('flagger'); this.dist = this.ev('flagDist');
     this.late = this.ev('(() => { const k = ctf.kills; if (phase === "game" && ctf.sudden && k.blue !== k.red) endGame(k.blue > k.red ? "blue" : "red"); })'); // 연장전에서 킬이 나면 끝 (server.js는 setTimeout으로 하는데 학습장에는 그 시계가 없음)
     this.maps = Object.keys(MAPS).filter((id) => (!o.maps || o.maps.includes(id)) && this.supports(id, 'ctf')).flatMap((id) => Array((o.mapW && o.mapW[id]) || 1).fill(id)); /* 옵션 mapW: 맵마다 몇 배로 자주 할지 (지는 맵 위주로 배우기) */ this.net = fightNet(o.net || path.join(__dirname, '..', '..', 'public', 'flagfight.js')); // 싸우는 신경망
@@ -41,7 +41,7 @@ class World extends E.World {
     return ['bot', o.only || wpick(['hell', 'god', 'beyond', 'doom', 'doom', 'impossible'].map((l) => [l, hard(l) * (l === 'impossible' ? 0.5 : 1)]))];
   }
   reset(first) {
-    const o = this.o; this.map = o.deck ? this.maps[(this.at = (this.at === undefined ? Math.floor(Math.random() * this.maps.length) : this.at + 1)) % this.maps.length] : pick(this.maps); // (옵션 deck: 맵을 차례대로, 재기용)
+    const o = this.o; this.air.length = 0; this.map = o.deck ? this.maps[(this.at = (this.at === undefined ? Math.floor(Math.random() * this.maps.length) : this.at + 1)) % this.maps.length] : pick(this.maps); // (옵션 deck: 맵을 차례대로, 재기용)
     this.ms = Math.random() < 0.85 ? 1100 : Math.round(400 * Math.exp(Math.random() * 2.2)); const target = o.target || pick([1, 2, 3, 3, 3, 3, 4, 5]); this.cfg(this.map, this.ms, target);
     const [kind, l] = this.S ? this.foes() : ['self', '자신'], list = [], side = Math.random() < 0.5 ? ['blue', 'red'] : ['red', 'blue']; this.kind = l === '예전' || kind === 'past' ? kind : l; this.side = side[0];
     if (!this.S) for (let k = 0; k < this.L; k++) list.push([side[k % 2], null]); else { for (let k = 0; k < this.L; k++) list.push([side[0], null]); const mk = this.M && this.foes(); for (let k = 0; k < this.M; k++) list.push([side[0], mk]); for (let k = 0; k < this.S; k++) list.push([side[1], [kind, l]]); }
@@ -102,7 +102,7 @@ class Fleet extends E.Fleet {
     const t0 = clock.now, T0 = this.w.map((w) => this.before(w, t0)); for (const w of this.w) { w.fin = null; w.R = { blue: 0, red: 0 }; w.extra = new Map(); }
     for (let n = 0; n < Flag.EVERY; n++) {
       for (const w of this.w) if (!w.fin) { for (const q of w.a) this.fight(q, w, n); for (const b of w.bots) if (b.net) this.fight(b, w, n); }
-      for (let m = 0; m < EVERY; m++) { clock.now += DT; for (const w of this.w) { if (w.fin) continue; for (const b of w.bots) if (b.real) E.phone(b); w.tick(); for (const b of w.bots) if (b.real) { b.flush(b.ws); b.S.t = clock.now; b.h.snap(); } w.late(); const g = w.peek(); if (g.phase !== 'game') w.fin = g; } }
+      for (let m = 0; m < EVERY; m++) { clock.now += DT; for (const w of this.w) { if (w.fin) continue; for (const b of w.bots) if (b.real) E.phone(b); if (w.air.length) E.flyAll(w.air); w.tick(); for (const b of w.bots) if (b.real) { b.flush(b.ws); b.S.t = clock.now; b.h.snap(); } w.late(); const g = w.peek(); if (g.phase !== 'game') w.fin = g; } }
       this.w.forEach((w, wi) => { if (!w.done) this.team(w, T0[wi]); w.done = !!w.fin; });
     }
     i = 0;

@@ -1,19 +1,19 @@
 // 봇이 얼마나 사람 같은지 재기 (저격전 개인전): 어떤 봇이든 자리 · 고개 · 쏜 때만 보고 잼
 //   node tools/ai/look.js ai2 hell doom …        난이도마다 한 줄 (그 난이도끼리만 싸움)
 //   VS=hell node tools/ai/look.js ai1 ai2 ai3    절반은 VS 봇 → 맞대결 성적도 나옴
-//   MAPS=yard,maze  GAMES=2(맵마다)  SECS=120  BOTS=4  SEED=1  NET=다른신경망.js  SNIPE_SEC=1.1  JSON=1
+//   MAPS=yard,maze  GAMES=2(맵마다)  SECS=120  BOTS=4  SEED=1  NET=다른신경망.js  WEAPON=normal RIFLE=일반총신경망.js  SNIPE_SEC=1.1  JSON=1
 //  보고쏨  상대가 화면에 처음 들어온 때부터 첫 발까지 (초, 가운뎃값 [빠른 10% ~ 느린 10%])      0.2초보다 빠르면 사람은 못 하는 일
 //  최고회전 고개를 가장 빨리 돌릴 때 (도/초, 위 1%)      기계고정 상대가 움직이는데 조준이 0.4도 안에 붙어 있던 시간(%): 사람은 거의 0
 //  꺾기    1초에 걷는 방향을 90도 넘게 바꾼 횟수 (싸울 때 / 평소)      옆걸음  평소에 보는 쪽과 다른 쪽으로 걷는 시간(%)
-//  빠르기  평균 걷는 속도 (m/초)      멈춤  평소에 1.5초 넘게 서 있던 시간(%)      명중  쏜 것 중 맞은 비율(%)      킬/분 · 킬/데스
+//  빠르기  평균 걷는 속도 (m/초)      멈춤  평소에 1.5초 넘게 서 있던 시간(%)      명중  쏜 것 중 맞은 비율(%, 한 발에 잡는 저격전만)      킬/분 · 킬/데스
 'use strict';
 const path = require('path'), { Worker, isMainThread, parentPort, workerData } = require('worker_threads'), { boot } = require('../botcheck.js');
 const yawTo = (dx, dz) => Math.atan2(-dx, -dz), wrap = (d) => Math.atan2(Math.sin(d), Math.cos(d));
 const newR = () => ({ first: [], rot: [], lockN: 0, lockT: 0, flipF: 0, fT: 0, flipC: 0, cT: 0, side: 0, sideN: 0, spd: 0, n: 0, still: 0, shots: 0, k: 0, d: 0, vk: 0, vd: 0, wall: 0 });
 function game({ lvl, vs, map, secs, bots, seed, trace }) {
   const S = boot(path.join(__dirname, '..', '..', 'server.js'), { seed, env: { ROUND_SEC: String(secs), SNIPE_SEC: process.env.SNIPE_SEC } }), host = S.sock(); host.got.push = () => 0;
-  if ([lvl, vs].some((l) => l && (S.ev('BOT_LEVELS')[l] || {}).nn) && !S.ev('SNIPE_NET')) throw new Error('신경망을 못 읽음 (public/snipenet.js 또는 NET=)');
-  for (const m of [{ t: 'host' }, { t: 'mode', mode: 'ffa' }, { t: 'map', map }, { t: 'weapon', w: 'sniper' }]) host.say(m);
+  if ([lvl, vs].some((l) => l && (S.ev('BOT_LEVELS')[l] || {}).nn) && !S.ev(process.env.WEAPON === 'normal' ? 'RIFLE_NET' : 'SNIPE_NET') && !['mg', 'rpg'].includes(process.env.WEAPON)) throw new Error('신경망을 못 읽음 (public/snipenet.js 또는 NET=)');
+  for (const m of [{ t: 'host' }, { t: 'mode', mode: 'ffa' }, { t: 'map', map }, { t: 'weapon', w: process.env.WEAPON || 'sniper' }]) host.say(m);
   for (let i = 0; i < bots; i++) host.say({ t: 'bot', op: 'add', team: 'blue', lvl: vs && i % 2 ? vs : lvl });
   host.say({ t: 'start' });
   const players = S.ev('players'), canSee = S.ev('canSee'), inBush = S.ev('inBushS'), find = S.ev('findPlayer'), R = newR(), M = new Map(), rows = [];
@@ -49,7 +49,7 @@ function game({ lvl, vs, map, secs, bots, seed, trace }) {
 const q = (a, f) => (a.length ? a.sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * f))] : NaN);
 function row(R, vs) {
   const f = (v, n = 1) => (Number.isFinite(v) ? +v.toFixed(n) : '-');
-  return { 보고쏨: `${f(q(R.first, 0.5), 2)} [${f(q(R.first, 0.1), 2)}~${f(q(R.first, 0.9), 2)}]`, 최고회전: f(q(R.rot, 0.99) * 57.3, 0), 기계고정: f(R.lockN / R.lockT * 100), 꺾기: `${f(R.flipF / R.fT * 30, 2)} / ${f(R.flipC / R.cT * 30, 2)}`, 옆걸음: f(R.side / R.sideN * 100), 빠르기: f(R.spd / R.n), 멈춤: f(R.still / R.cT * 100), 명중: f(R.k / R.shots * 100, 0), '킬/분': f(R.k / R.n * 1800, 1), '킬/데스': f(R.k / R.d, 2), ...(vs ? { 맞대결: `${R.vk}:${R.vd} (${f(R.vk / Math.max(1, R.vd), 2)})` } : {}) };
+  return { 보고쏨: `${f(q(R.first, 0.5), 2)} [${f(q(R.first, 0.1), 2)}~${f(q(R.first, 0.9), 2)}]`, 최고회전: f(q(R.rot, 0.99) * 57.3, 0), 기계고정: f(R.lockN / R.lockT * 100), 꺾기: `${f(R.flipF / R.fT * 30, 2)} / ${f(R.flipC / R.cT * 30, 2)}`, 옆걸음: f(R.side / R.sideN * 100), 빠르기: f(R.spd / R.n), 멈춤: f(R.still / R.cT * 100), 명중: (process.env.WEAPON || 'sniper') === 'sniper' ? f(R.k / R.shots * 100, 0) : '-', '킬/분': f(R.k / R.n * 1800, 1), '킬/데스': f(R.k / R.d, 2), ...(vs ? { 맞대결: `${R.vk}:${R.vd} (${f(R.vk / Math.max(1, R.vd), 2)})` } : {}) };
 }
 if (!isMainThread && workerData && workerData.look) { for (const j of workerData.look) parentPort.postMessage([j.lvl, game(j)]); }
 else if (require.main === module) {

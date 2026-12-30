@@ -108,7 +108,7 @@ const timers = {
 async function boot() {
   const get = (url) => fetch(url, { cache: 'no-cache' }).then((r) => { if (!r.ok) throw new Error(url + ' ' + r.status); return r; });
   const lib = (t, need) => { const m = { exports: {} }; new Function('module', 'require', t)(m, need); return m.exports; }, opt = (f) => get(new URL(f, self.location.href)).then((r) => r.text()).catch(() => undefined);
-  const [src, maps, brain, net, flagT, flagN, know, flagF, siteT, siteN] = await Promise.all([
+  const [src, maps, brain, net, flagT, flagN, know, flagF, siteT, siteN, rifle] = await Promise.all([
     get(new URL('../server.js', self.location.href)).then((r) => r.text()),
     get(new URL('maps.json', self.location.href)).then((r) => r.json()),
     get(new URL('snipebrain.js', self.location.href)).then((r) => r.text()).then(lib).catch(() => undefined), // 저격전 AI 봇의 눈 · 손 · 머리
@@ -116,10 +116,11 @@ async function boot() {
     opt('flagbrain.js'), opt('flagnet.js'), // 깃발 뺏기에서 판 전체를 보는 머리와 그 신경망 (못 받으면 AI 봇이 예전 방식으로 깃발을 함)
     get(new URL('snipemap.js', self.location.href)).then((r) => r.text()).then(lib).catch(() => undefined), // 맵 경험 (못 받아도 돌아감)
     opt('flagfight.js'), // 깃발 뺏기에서 싸우는 신경망 (못 받으면 snipenet.js로)
-    opt('sitebrain.js'), opt('sitenet.js'), // 거점 있는 팀전도 같은 식 (못 받으면 예전처럼 거점으로 곧장 감)
+    opt('sitebrain.js'), opt('sitenet.js'), opt('riflenet.js'), // 거점 있는 팀전도 같은 식 (못 받으면 예전처럼 거점으로 곧장 감)
   ]);
   const mods = nodeModules(maps);
   mods['./public/snipebrain.js'] = brain; mods['./public/snipenet.js'] = net; mods['./public/snipemap.js'] = know;
+  try { mods['./public/riflenet.js'] = rifle ? lib(rifle) : undefined; } catch (e) { mods['./public/riflenet.js'] = undefined; } // 일반 총으로 싸우는 신경망 (못 받으면 일반 총에서는 비슷한 기존 봇이 대신함)
   try { if (brain && flagT && flagN) { mods['./public/flagbrain.js'] = lib(flagT, () => brain); mods['./public/flagnet.js'] = lib(flagN); if (flagF) mods['./public/flagfight.js'] = lib(flagF); } } catch (e) { console.warn(e); }
   try { if (brain && siteT && siteN) { mods['./public/sitebrain.js'] = lib(siteT, () => brain); mods['./public/sitenet.js'] = lib(siteN); } } catch (e) { console.warn(e); }
   mods['./public/sitebrain.js'] = mods['./public/sitebrain.js'] || undefined; mods['./public/sitenet.js'] = mods['./public/sitenet.js'] || undefined;

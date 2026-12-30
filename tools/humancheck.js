@@ -287,7 +287,8 @@ const STYLES = {
 function play(job) {
   const { file, mode, map, lvl, bots, mates, weapon, secs, seed, skill, style, K } = job, md = mode === 'dm' ? 'team' : mode;
   const S = boot(file, { seed, env: { ROUND_SEC: String(secs), CTF_SEC: String(secs), SNIPE_SEC: process.env.SNIPE_SEC } });
-  if ((S.ev('BOT_LEVELS')[lvl] || {}).nn && !S.ev('SNIPE_NET')) throw new Error('신경망을 못 읽음 (public/snipenet.js 또는 NET=)');
+  if (process.env.SK) { const L = S.ev('BOT_LEVELS')[lvl]; L.sk = L.skN = process.env.SK.split(',').map(Number); } // SK=-0.4,-0.1  AI 봇의 솜씨 범위를 바꿔 보기
+  const N = { sniper: 'SNIPE_NET', normal: 'RIFLE_NET' }[weapon]; if (N && (S.ev('BOT_LEVELS')[lvl] || {}).nn && !S.ev(`typeof ${N} === 'undefined' ? '예전' : ${N}`)) throw new Error('신경망을 못 읽음 (저격 public/snipenet.js 또는 NET= · 일반 총 public/riflenet.js 또는 RIFLE=)'); // ('예전' = 일반 총을 못 쏘던 때의 server.js: 비슷한 기존 봇이 대신함)
   if (skill && !SKILLS[skill]) throw new Error('없는 솜씨: ' + skill);
   const host = S.sock(); host.got.push = () => 0; host.say({ t: 'host' }); host.say({ t: 'mode', mode: md }); if (map) host.say({ t: 'map', map }); host.say({ t: 'weapon', w: weapon });
   if (mode === 'dm') host.say({ t: 'set', k: 'site', v: false });

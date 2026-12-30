@@ -12,7 +12,7 @@ function game({ map, a, b, na, nb, secs, target, seed, swap, weapon }) {
   host.got.push = (d) => { if (d.includes('"t":"flag"')) for (const m of [].concat(JSON.parse(d))) if (m.t === 'flag') { if (m.ev === 'cap') R.cap[side(m.team)]++; if (m.ev === 'take') R.take[1 - side(m.team)]++; } return 0; };
   for (const m of [{ t: 'host' }, { t: 'mode', mode: 'ctf' }, { t: 'map', map }, { t: 'weapon', w: weapon }]) host.say(m);
   for (let i = 0; i < Math.max(na, nb); i++) for (const [s, n, l] of [[0, na, a], [1, nb, b]]) if (i < n) host.say({ t: 'bot', op: 'add', team: s === (swap ? 1 : 0) ? 'blue' : 'red', lvl: l.split('@')[0] });
-  const P = [...S.ev('players').values()]; for (const p of P) { const l = side(p.team) ? b : a; if (l.includes('@')) p.fnet = netOf(l.slice(l.indexOf('@') + 1)); }
+  const P = [...S.ev('players').values()]; if ((a + b).includes('@') && weapon !== 'sniper') throw new Error('깃발 신경망은 저격전에서만 씀 (WEAPON=sniper)'); for (const p of P) { const l = side(p.team) ? b : a; if (l.includes('@')) p.fnet = netOf(l.slice(l.indexOf('@') + 1)); }
   host.say({ t: 'start' }); const t0 = S.now(), last = new Map();
   S.run(secs * 2000, () => { if (S.ev('phase') !== 'game') return false; for (const p of P) if (p.hp > 0) { const q = last.get(p), s = side(p.team); R.n[s]++; if (q && Math.hypot(p.x - q[0], p.z - q[1]) < 0.02) R.still[s]++; last.set(p, [p.x, p.z]); } });
   R.secs = (S.now() - t0) / 1000; for (const p of P) { R.k[side(p.team)] += p.kills; R.d[side(p.team)] += p.deaths; }

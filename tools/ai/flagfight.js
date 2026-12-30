@@ -8,7 +8,7 @@ const fights = new Map(), fight = (f) => { if (!fights.has(f)) fights.set(f, fas
 const FOES = { past: 2.2, old: 0.4, bot: 3, human: 3.4 };
 
 class World extends F.World {
-  constructor(l, o) { super(l, o); this.W = { ...F.FW, ...E.W0, ...o.W }; if (o.more) this.maps = this.maps.concat(this.maps.filter((m) => o.more.includes(m))); this.macro = F.flagNet(o.macro || path.join(PUB, 'flagnet.js')); }
+  constructor(l, o) { if (o.gun && o.gun !== 'sniper') throw new Error('flagfight.js는 저격전만 (날아가는 탄환을 안 옮김)'); super(l, o); this.W = { ...F.FW, ...E.W0, ...o.W }; if (o.more) this.maps = this.maps.concat(this.maps.filter((m) => o.more.includes(m))); this.macro = F.flagNet(o.macro || path.join(PUB, 'flagnet.js')); }
   foes() {
     const o = this.o; if (o.pastDir && (o.pn = (o.pn || 0) + 1) % 40 === 1) o.pl = fs.readdirSync(o.pastDir).filter((f) => f.endsWith('.js')).map((f) => path.join(o.pastDir, f));
     const w = { ...FOES, ...o.foes }; let s = 0; for (const k in w) s += w[k]; let r = Math.random() * s, k = 'bot'; for (const q in w) if ((r -= w[q]) <= 0) { k = q; break; }

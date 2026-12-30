@@ -558,8 +558,8 @@
     $('so-teams').textContent = mine;
     premap();
   }
-  // AI 봇은 저격전에서만 고름. 다른 전투로 바꾸면 비슷한 봇이 대신하고, 저격전으로 돌아오면 고른 것이 그대로 있음
-  function soloLvOk(k) { return !!snap.botLevels[k] && ((soloCfg.weapon === 'sniper' && soloCfg.mode !== 'br') || (snap.snipeLevels || []).indexOf(k) < 0); }
+  // AI 봇은 배운 전투(일반 · 저격)에서만 고름. 다른 전투로 바꾸면 비슷한 봇이 대신하고, 돌아오면 고른 것이 그대로 있음
+  function soloLvOk(k) { return !!snap.botLevels[k] && (((snap.aiWeapons || ['sniper']).indexOf(soloCfg.weapon) >= 0 && soloCfg.mode !== 'br') || (snap.snipeLevels || []).indexOf(k) < 0); }
   function soloLv() { var k = soloCfg.level; return !snap.botLevels || soloLvOk(k) ? k : { ai2: 'hard', ai3: 'hell' }[k] || 'normal'; }
   $('solo-open').addEventListener('click', function () { soloOpen = !soloOpen; renderSolo(); });
   $('so-minus').addEventListener('click', function () { soloCfg.n = Math.max(1, soloCfg.n - 1); soloSave(); renderSolo(); });
